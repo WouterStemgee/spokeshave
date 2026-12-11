@@ -9,8 +9,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) when written in capitals.
 
 Decisions behind this specification are recorded in [architecture decision records](adr/README.md).
-Where this document and an ADR disagree, the ADR with the later date wins until this document is
-corrected.
+Where this document and an accepted ADR disagree, the ADR wins until this document is corrected.
 
 ## Contents
 
@@ -46,9 +45,9 @@ these costs at the moment it could still avoid them, and reviewers catch only pa
 
 Commercial software-quality platforms solve this with a measurement model, a server that analyses
 the code, and an agent plugin that asks the agent to check its changes before it reports done. They
-need an account and a paid token, and they send analysis results to a vendor.
+need an account and a paid licence, and their hosted editions send analysis results to the vendor.
 
-**Spokeshave is an open-source, local-first equivalent.** It:
+**Spokeshave is an open-source, local-first alternative.** It:
 
 1. **measures** a repository's maintainability, architecture, security, reliability and
    open-source health with a documented, open model ([§9](#9-quality-models)),
@@ -76,13 +75,14 @@ need an account and a paid token, and they send analysis results to a vendor.
 | G6 | **Local-first and private.** No account, no telemetry, no network unless enabled, never execute analysed code. |
 | G7 | **Agent-agnostic.** First-class Claude Code and Codex support; any MCP-capable agent; git hooks and CI for humans. |
 | G8 | **Fast enough for every turn.** A change check on a typical change finishes within the budgets in [§17](#17-performance). |
-| G9 | **Deterministic.** The same input produces byte-identical output. |
+| G9 | **Deterministic.** The same input produces byte-identical output. Input includes the repository at its revision, the configuration, tool versions and any cached network data; ages and periods are measured from the committer date of `HEAD`, never from the wall clock. |
 
 ### 2.2 Non-goals
 
 - **Not a linter or formatter.** Spokeshave does not enforce style. It may *import* linter results
   as reliability or security findings ([ADR 0008](adr/0008-external-scanners-via-sarif.md)).
-- **No gate by default.** Hooks never refuse a commit, a push or the end of a turn
+- **No gate by default.** Hooks never refuse a commit or a push. At the end of an agent turn they
+  may hand findings back to the agent, at most once per user prompt
   ([ADR 0003](adr/0003-advisory-by-default.md)). Gating is opt-in, in CI.
 - **No LLM calls in the engine.** All measurements are deterministic. Judgement (is this worth
   fixing, is this a false positive) belongs to the agent and the people using it.
@@ -114,10 +114,10 @@ These definitions are normative. Metrics in [§9](#9-quality-models) are defined
 | **Repository** | A git working tree. Spokeshave always runs relative to the repository root (`git rev-parse --show-toplevel`). Worktrees are repositories. |
 | **Source root** | A directory below the repository root whose contents are analysed. Default: the repository root. A repository MAY have several. |
 | **File category** | Every file in a source root is exactly one of: `production`, `test`, `generated`, `vendored`, `excluded`, or `non-code` ([§6](#6-analysis-scope)). Only `production` code counts towards ratings by default. |
-| **Line of code (LOC)** | A physical line that contains at least one character that is neither whitespace nor part of a comment. Blank lines and comment-only lines are not LOC. A line with code and a trailing comment is one LOC. |
+| **Line of code (LOC)** | A physical line that contains at least one character that is neither whitespace nor part of a comment. Blank lines and comment-only lines are not LOC. A line with code and a trailing comment is one LOC. LOC is counted with the reference extractor's tokenizer ([§8](#8-language-support)), so comment markers inside strings are not comments, and standalone string literals used as documentation (Python docstrings) count as comments. |
 | **Unit** | The smallest separately invocable piece of code with a body: a function, method, constructor or property accessor, including nested functions and, in languages where they have a block body (for example JavaScript callbacks), anonymous functions. Expression lambdas without a block body belong to their enclosing unit. A nested unit's lines and decision points are *not* counted in the unit that encloses it. Code outside any unit (module-level statements, field initialisers) belongs to no unit. |
 | **Module** | A source file. Language-specific nuances (for example several classes in one file) do not change this. |
-| **Component** | A directory together with everything below it. The *top-level components* used by component-level maintainability properties are the directories at the configured component depth ([§14](#14-configuration)). |
+| **Component** | A directory together with everything below it. The *top-level components* used by component-level maintainability properties are the directories `maintainability.component_depth` levels below each source root, or the components defined explicitly in `architecture.components` ([§14](#14-configuration)). Files in a directory shallower than the component depth belong to a top-level component named after their own directory; files directly in a source root form the component `(root)`. |
 | **System** | All `production` code in all source roots of the repository, as measured at one revision. |
 | **Dependency** | A reference from one module to a definition in another module that Spokeshave resolved to exactly one target module ([§9.2.1](#921-dependency-graph)). Dependencies are counted per referencing statement. |
 | **Risk category** | One of `low`, `moderate`, `high`, `very_high`, assigned to a unit or module by comparing a metric with the model's thresholds. |
@@ -126,8 +126,9 @@ These definitions are normative. Metrics in [§9](#9-quality-models) are defined
 | **Finding** | A specific, located problem reported by a rule, with a stable fingerprint ([§10](#10-findings)). |
 | **Base revision** | The commit a change is judged against: the merge base of `HEAD` and the base branch ([§7](#7-change-detection)). |
 | **Change** | The difference between the base revision and the working tree (committed, staged, unstaged and untracked, non-ignored files). |
-| **Model** | A quality model: maintainability, architecture, security, reliability or open-source health. |
-| **Handover** | A Markdown file that carries a plan from a diagnosing or triaging workflow to a fixing workflow, across sessions ([§12.8](#128-handovers)). |
+| **Model** | A quality model. Canonical identifiers, used in rule IDs, `--models`, `--fail-on` and JSON: `maintainability`, `architecture`, `security`, `reliability`, `open-source`. Configuration sections and keys spell the last one `open_source`. |
+| **Handover** | A Markdown file that carries a plan from a diagnosing or triaging workflow to a fixing workflow, across sessions in one checkout ([§12.8](#128-handovers)). |
+| **Not measured** | The state of a metric whose inputs are missing or whose denominator is zero (for example cohesion of a component without edges). A metric that is not measured has no rating and is left out of every mean. |
 
 ## 5. Architecture
 
@@ -177,13 +178,15 @@ for integrations. Integrations MUST NOT import engine internals.
 
 Spokeshave analyses files that git knows about: tracked files plus untracked files that are not
 ignored (`git ls-files --cached --others --exclude-standard`). It never walks ignored directories
-such as `node_modules/` or `.venv/`. Files larger than 1 MiB or detected as binary are `excluded`.
+such as `node_modules/` or `.venv/`.
 
 ### 6.2 Categories
 
 Each file gets one category, decided in this order; the first match wins:
 
-1. `excluded`: matches `scope.exclude` patterns.
+1. `excluded`: larger than 1 MiB, binary (contains a NUL byte in its first 4 KiB), or matches
+   `scope.exclude` or, unless `scope.default_excludes = false`, the default excludes (build output,
+   version-control, IDE and virtual-environment directories, and `.spokeshave/`).
 2. `vendored`: matches `scope.vendored` or a default vendored pattern (`vendor/`, `third_party/`,
    `third-party/`, `node_modules/`, `bower_components/`, `*.min.js`, `*.min.css`).
 3. `generated`: matches `scope.generated`, or its first 5 lines contain a generated-file marker
@@ -192,20 +195,25 @@ Each file gets one category, decided in this order; the first match wins:
 4. `test`: matches `scope.test` or a default test pattern for its language (for example
    `test_*.py`, `*_test.py`, `*_test.go`, `*.test.ts`, `*.spec.ts`, `*Test.java`, `*Tests.cs`,
    files under `test/`, `tests/`, `__tests__/`, `spec/`, `src/test/`).
-5. `non-code`: not a supported language ([§8](#8-language-support)).
+5. `non-code`: no unit extractor exists for its language ([§8](#8-language-support)).
 6. `production`: everything else.
 
-Patterns are gitignore-style globs relative to the repository root.
+Scope patterns are gitignore-style globs relative to the repository root. A pattern without a slash
+matches a name at any depth; a trailing slash matches everything below a directory; `**` matches
+any number of directories.
 
 ### 6.3 What each category contributes
 
-| Category | Ratings | Change findings | Test-code ratio | Architecture graph | Security, reliability scanners |
-|---|---|---|---|---|---|
-| production | yes | yes | denominator | yes | yes |
-| test | no | maintainability rules off by default (`scope.check_tests`) | numerator | no | yes |
-| generated | no | no | no | no | no |
-| vendored | no | no | no | no (but counted as external dependency) | secrets only |
-| excluded, non-code | no | no | no | no | secrets only |
+| Category | Ratings | Change findings | Test-code ratio | Architecture graph |
+|---|---|---|---|---|
+| production | yes | yes | denominator | yes |
+| test | no | maintainability rules off by default (`scope.check_tests`) | numerator | no |
+| generated, vendored, excluded, non-code | no | no | no | no (vendored code counts as an external dependency) |
+
+Security and reliability scanners have their own scope ([§9.3.1](#931-sources)): by default they
+scan production and test code, and secret scanning covers every file git knows about, in every
+category. `security.include` and `security.exclude` change that scope independently of the
+maintainability scope.
 
 ## 7. Change detection
 
@@ -229,7 +237,8 @@ tree, including staged, unstaged and untracked non-ignored files. `--staged` res
 side to the index. For each changed file Spokeshave records:
 
 - its status (`added`, `modified`, `deleted`, `renamed` with similarity ≥ 50%),
-- the added and modified line ranges in the working version,
+- the added and modified line ranges in the working version, and the working-version lines next
+  to which lines were deleted,
 - the base path (for renames) and base content (read with `git show <base>:<path>`).
 
 ### 7.3 Session scope
@@ -249,7 +258,8 @@ Support has two layers. A language is **supported** when both have fixtures in t
 | **Units** | units with LOC, McCabe complexity, parameters, location | Lizard |
 | **Dependencies** | imports, references and resolution to modules | tree-sitter grammars plus a per-language resolver |
 
-LOC counting and duplication use a per-language comment syntax table and need no parser.
+LOC counting and duplication use the unit extractor's tokenizer, so they work for every language
+with a unit extractor.
 
 Initial support targets, in this order: Python, TypeScript, JavaScript, Java, Kotlin, C#, Go, Rust,
 PHP, Ruby, C, C++, Swift, Scala. Languages that have units but no dependency resolver yet are
@@ -303,7 +313,10 @@ onto the maintainability sub-characteristics, and combined into one rating.
 | Volume | system | production LOC | no (reported) |
 | Test code ratio | system | test LOC ÷ production LOC | no (reported, usable as an objective) |
 
-Measurements are made per language and aggregated to the system weighted by each language's LOC.
+Unit properties and duplication are rated per language; the system rating of such a property is
+the mean of its language ratings weighted by each language's production LOC. Risk profiles shown
+for the system are computed over all production LOC. Module coupling and the component properties
+are measured on the whole system.
 
 #### 9.1.2 Risk categories
 
@@ -323,49 +336,58 @@ For module coupling, a module's weight is its LOC.
 
 #### 9.1.3 Duplication
 
-A **clone** is a block of at least 6 consecutive LOC that occurs identically, modulo whitespace, at
-least twice in the system, within one file or across files. Lines are compared after removing
-leading and trailing whitespace; blank lines and comment-only lines are skipped (a block may span
-them). Import, include, using and package declarations are skipped. A block must contain at least 3
-lines with a letter or digit, so runs of closing brackets never form a clone.
+Duplication is detected on the **comparable lines** of each production file: its lines of code,
+with leading and trailing whitespace removed (whitespace inside a line is significant), excluding
+lines that start an import, include, using or package declaration. Blank and comment-only lines are
+not lines of code, so a clone may span them.
 
-Clones are grouped into **clone classes**: maximal blocks that are identical across all their
-instances. A clone class's **redundant LOC** is its length times (occurrences − 1). The duplication
-percentage is the system's redundant LOC divided by its production LOC; overlapping instances are
-counted once. Each clone class finding reports its length, occurrences, redundant LOC, and whether
-the instances are in the same file and in the same component.
+1. A **window** is a run of 6 consecutive comparable lines of one file. A window counts only if at
+   least 3 of its lines contain a letter or digit, so runs of closing brackets never form a clone.
+2. A window is **duplicated** when the same 6 lines occur at another position in the system. In one
+   file, an occurrence that overlaps the previous occurrence of the same window is ignored.
+3. Occurrences of each duplicated window are ordered by path, then line. The first is the original;
+   the lines of every other occurrence are **redundant**. The **duplication percentage** is the
+   number of distinct redundant lines divided by production LOC. (For a block of *n* lines that
+   occurs *k* times, this is *n* × (*k* − 1) redundant lines.)
+4. In each file, consecutive comparable lines covered by duplicated windows form a **clone
+   instance**. Instances connected by sharing a duplicated window form a **clone class**. Each clone
+   class is one finding, reporting its instances, the largest instance's length, the number of
+   occurrences, its redundant lines, and whether all instances are in the same file and in the same
+   top-level component.
 
 #### 9.1.4 Module coupling
 
 A module's **fan-in** is the number of references from other production modules into it, counted
-per referencing statement in the dependency graph ([§9.2.1](#921-dependency-graph)).
+per referencing statement over the `CODE_CALL` and `INTERFACE_CALL` edges of the dependency graph
+([§9.2.1](#921-dependency-graph)).
 
 #### 9.1.5 Component independence
 
-A module is **hidden** when no module in another top-level component depends on it, and **exposed**
-otherwise. Outgoing dependencies do not matter. Component independence is the percentage of
-production LOC in hidden modules. With a single top-level component it is 100%.
+A module is **hidden** when no module in another top-level component depends on it through a
+`CODE_CALL` or `INTERFACE_CALL` edge, and **exposed** otherwise. Outgoing dependencies do not matter.
+Component independence is the percentage of production LOC in hidden modules. With a single
+top-level component it is 100%.
 
 #### 9.1.6 Component entanglement
 
 Consider the **communication lines** between top-level components: a line A → B exists when some
-module in A depends on a module in B, and its weight is the number of references. Lines are checked
-for violations in this order; a line has at most one violation type:
+module in A depends on a module in B through `CODE_CALL` or `INTERFACE_CALL` edges, and its weight
+is the number of references. Violations are marked with this algorithm; a line gets at most one
+violation type, and its violation weight is its own weight:
 
-1. **Cyclic dependency**: A → B and B → A both exist. The violation weight is the weight of the
-   lighter line (both lines when equal).
-2. **Indirect cyclic dependency**: a longer cycle, found after removing the lightest line of each
-   direct cycle. The violation weight is the weight of the lightest line on the cycle.
-3. **Transitive dependency**: a direct line B → D while an indirect path B → C → D also exists, D
-   has at least one outgoing line (components without outgoing lines are treated as libraries and
-   exempt), and B → D is the lowest-weighted line on the alternative paths. The violation weight is
-   the weight of B → D.
+1. **Cycles.** While the graph of unmarked lines contains a cycle, take the lightest line that lies
+   on any cycle (ties broken by source name, then target name), mark it, and remove it. It is a
+   **cyclic dependency** when its reverse line exists, otherwise an **indirect cyclic dependency**.
+2. **Transitive dependencies.** In the remaining (acyclic) graph, mark B → D as a **transitive
+   dependency** when D has at least one outgoing line (components without outgoing lines are
+   treated as libraries and exempt) and there is another path from B to D of at least two lines
+   whose every line is heavier than B → D.
 
 The **violation degree** is the sum of violation weights divided by the total weight of all
 communication lines. The **communication density** is the number of communication lines divided by
-the number of connected components; it is reported but not part of the rating in
-`spokeshave-2026`. Component entanglement is the violation degree, as a percentage. Without
-communication lines it is reported as `not measured`.
+the number of top-level components that have at least one line; it is reported but not part of the
+rating in `spokeshave-2026`. Component entanglement is the violation degree, as a percentage.
+Without communication lines it is `not measured`.
 
 #### 9.1.7 Volume and test code ratio
 
@@ -395,17 +417,17 @@ defines the interpolation). The `spokeshave-2026` tables:
 
 The **bold 4-star columns** are the 4-star limits published in public maintainability guidance for
 producers ([§21](#21-references)), except component entanglement, whose published limit applies to
-a combined metric whose normalisation is not public; Spokeshave's 5% is its own. The other columns
-are derived from the 4-star column (5 stars: × 0.5; 3 stars: × 1.5; 2 stars: × 2.25, capped at 100%;
-for component independence the factors apply to the exposed share) until the open benchmark
-calibrates them ([ADR 0006](adr/0006-open-quality-model.md)). Tables show values rounded to one
-decimal; the model data file holds the exact derived values. Every output that shows a rating names
+a combined metric whose normalisation is not publicly documented; Spokeshave's 5% is its own. The
+other columns are derived from the 4-star column (5 stars: × 0.5; 3 stars: × 1.5; 2 stars: × 2.25,
+capped at 100%; for component independence the factors apply to the exposed share) until the open
+benchmark calibrates them ([ADR 0006](adr/0006-open-quality-model.md)). Tables show values rounded
+half up to one decimal; the model data file holds the exact derived values. Every output that shows a rating names
 the model and marks it `uncalibrated` until then.
 
 #### 9.1.9 Sub-characteristics and overall rating
 
 Property ratings map onto the ISO/IEC 25010 maintainability sub-characteristics as in the published
-model:
+2026 model, which no longer rates volume:
 
 | Sub-characteristic | Properties |
 |---|---|
@@ -423,11 +445,11 @@ per language.
 
 #### 9.1.10 Refactoring candidates
 
-Every unit or module above low risk, every clone class, every exposed module that contributes to a
-low component-independence rating, and every entanglement violation is a **refactoring candidate**:
-a maintainability finding with status `RAW` until triaged (`WILL_FIX` or `ACCEPTED`). Candidates are
-ranked by **LOC-weighted contribution**: the candidate's LOC in its risk category divided by the
-system's LOC (for entanglement violations: violation weight divided by total line weight). A rating
+Every unit or module above low risk, every clone class, every exposed module and every
+entanglement violation is a **refactoring candidate**: a maintainability finding with status `RAW`
+until triaged (`WILL_FIX` or `ACCEPTED`). Candidates are ranked by their **weight**
+([§10.2](#102-rules) defines it per rule), which is the share of the system that carries the
+candidate's risk. A rating
 improves in exactly two ways: a metric value crosses a category edge, or the LOC carrying a risk
 category shrinks. Both are legitimate; splitting code arbitrarily to cross an edge is not
 ([§12.5](#125-agent-facing-report)).
@@ -437,9 +459,12 @@ category shrinks. Both are legitimate; splitting code arbitrarily to cross an ed
 `spokeshave delta <from> <to>` rates the code that changed between two revisions, in four views:
 **new code** (files added), **changed code** (files modified, before and after), **new and changed
 code**, and **removed code**. Each view reports ratings and risk profiles per property, LOC and file
-counts, and per file the rating before and after and the **risk change** (file LOC × rating change).
-Whole files are rated, not only the changed lines, so leaving a touched file better counts (the
-boy-scout rule). Deleted code does not influence the new-and-changed rating.
+counts. Per file it reports the **file rating** before and after (the maintainability rating
+computed from the file alone, using the unit properties and the file's redundant lines; component
+properties are not measured per file) and the **risk change**: the file's LOC after the change (its
+LOC before, for a deleted file) times the change in file rating. Whole files are rated, not only the
+changed lines, so leaving a touched file better counts (the boy-scout rule). Deleted code does not
+influence the new-and-changed rating.
 
 ### 9.2 Architecture
 
@@ -471,11 +496,10 @@ The graph is exported with `spokeshave architecture graph` as JSON, CSV or Graph
 
 #### 9.2.2 Components and roles
 
-Every directory is an **architecture component**; components nest. Loose files in a directory that
-also has subdirectories form a synthetic child component `<dir>/$files`. Configuration can define
-components explicitly (`architecture.components`, by include and exclude patterns), group them
-(`architecture.groups`), and flatten directories that add no structure
-(`architecture.flatten`).
+Every directory is an **architecture component**; components nest. Configuration can define
+components explicitly (`architecture.components`, each with a name and include and exclude globs;
+they also become the top-level components of the maintainability model), group them
+(`architecture.groups`), and flatten directories that add no structure (`architecture.flatten`).
 
 A component has the **utility role** when its path, or an ancestor's, matches
 `architecture.utility` (default: a path segment named `common`, `core`, `shared`, `util`, `utils`,
@@ -495,21 +519,29 @@ Detection is per framework and documented with fixtures; unsupported stacks repo
 
 #### 9.2.4 Architecture properties
 
+Graph properties use `CODE_CALL` and `INTERFACE_CALL` edges; data coupling uses `DATA_ACCESS` edges.
+
 | Property | Level | Definition | Better | 4-star limit |
 |---|---|---|---|---|
-| **Code breakdown** | component | source files directly in the component while it also has subcomponents | lower | ≤ 10 files |
+| **Code breakdown** | component | source files directly in the component while it also has subcomponents (0 for a leaf directory) | lower | ≤ 10 files |
 | **Component coupling** | component | sum of the weights of external edges (edges with exactly one endpoint inside the component; edges to and from ancestors count, edges to utility components do not) | lower | ≤ 42 |
 | **Component adjacency** | component | distinct components at the far end of external edges, excluding ancestors and utility components | lower | ≤ 6 |
 | **Component cohesion** | component | internal edge weight ÷ (internal + external edge weight) | higher | ≥ 70% |
 | **Communication centralization** | component | percentage of the component's LOC in files without any external edge | higher | ≥ 47% |
-| **Data coupling** | data store | average number of components accessing each entity of the store | lower | ≤ 1 |
+| **Data coupling** | data store | average number of top-level components accessing each accessed entity of the store | lower | ≤ 1 |
 | **Bounded evolution** | component | percentage of the component's commits that also change another component | lower | ≤ 16% |
 | **Knowledge distribution** | component | authors with significant contributions (≥ 5% of the component's changed lines in the period) per 1,000 LOC | higher | ≥ 0.26 |
 | **Component freshness** | component | changed LOC in the period, annualised, as a percentage of the component's LOC | higher | ≥ 26% |
 
 The 4-star limits are those of the published architecture quality guidance ([§21](#21-references));
-the other rating points are derived as in [§9.1.8](#918-ratings), with the 0.5 point at twice the
-2-star value for unbounded counts. The history period is the last 12 months (`architecture.history_months`).
+the other rating points are derived as in [§9.1.8](#918-ratings) and interpolated as in
+[§9.6.1](#961-rating-scale-and-interpolation): code breakdown, component coupling and component
+adjacency as unbounded "lower is better" counts; cohesion, centralization and bounded evolution as
+percentages; knowledge distribution and component freshness (which can exceed 100%) as unbounded
+"higher is better" values. Data coupling cannot be below 1, so its published limit leaves no room
+for higher stars; Spokeshave uses its own points: 1.0 → 5.5, 1.25 → 4.5, 1.5 → 3.5, 2.0 → 2.5,
+3.0 → 1.5, 6.0 → 0.5. The history period is the 12 months before the committer date of `HEAD`
+(`architecture.history_months`).
 Process properties (bounded evolution, knowledge distribution, component freshness) can be switched
 off with `architecture.process_metrics = false`, which is advisable when agents or squash merges
 distort authorship.
@@ -535,25 +567,31 @@ components as `DUPLICATION` edges, so agents can see coupling the call graph can
 
 For each component:
 
-- its **structure rating** is the geometric mean of the ratings of its five graph properties (code
-  breakdown, coupling, adjacency, cohesion, centralization), blended with its children's structure
-  ratings by LOC: `(own × own_loc + Σ child × child_loc) / (own_loc + Σ child_loc)`, where `own_loc`
-  is the LOC directly in the component;
-- each **sub-characteristic rating** is the mean of its available properties, blended with the
-  children the same way;
-- its **architecture rating** is the geometric mean of its sub-characteristic ratings.
+A component's own ratings are measured on the component as a whole (its external edges, its
+files). When it has subcomponents, its **internal** rating is the mean of its children's ratings
+weighted by their LOC, and its rating is the mean of its own and its internal rating. Applied
+bottom-up, this gives for each component:
 
-The system's architecture rating is that of the source root. `architecture_get_worst_dirs` ranks
-components by structure rating, excluding test, generated and vendored directories and components
-below a minimum volume (default 1% of system LOC).
+- each **sub-characteristic rating**: the arithmetic mean of its available properties, aggregated
+  over children as above;
+- its **architecture rating**: the geometric mean of its sub-characteristic ratings;
+- its **structure rating**: the geometric mean of its five graph properties (code breakdown,
+  coupling, adjacency, cohesion, centralization), aggregated over children as above. The structure
+  rating is not the Structure sub-characteristic: it is the single number used to rank directories
+  for diagnosis, and it includes the coupling properties.
+
+The system's architecture rating is the mean of its source roots' architecture ratings weighted by
+LOC. `architecture_get_worst_dirs` ranks components by structure rating, excluding test, generated
+and vendored directories and components below a minimum volume (default 1% of system LOC).
 
 #### 9.2.7 Rules and drift
 
 Teams express the intended architecture as rules in `architecture.rules`:
 
-- **Undesirable dependencies**: `{ from = "<regex>", to = "<regex>", type = "CODE_CALL", bidirectional = false, reason = "…" }`.
-- **Layers** (shorthand for a set of undesirable dependencies): an ordered list of path patterns
-  where a layer may only depend on layers below it.
+- **Undesirable dependencies**: `{ from = "<regex>", to = "<regex>", type = "CODE_CALL", bidirectional = false, reason = "…" }`,
+  where `from` and `to` are regular expressions matched against repository-relative module paths.
+- **Layers** (shorthand for a set of undesirable dependencies): an ordered list of path regular
+  expressions, top layer first, where a layer may only depend on layers below it.
 
 Cyclic dependencies between components are flagged automatically.
 
@@ -563,11 +601,11 @@ working tree and classifies every edge whose weight changed, in this order of pr
 | Qualification | When |
 |---|---|
 | `UNDESIRABLE` | the edge matches a rule |
-| `CYCLIC` | the edge is part of a cycle between components at the configured depth |
+| `CYCLIC` | the edge is part of a cycle between top-level components (`maintainability.component_depth`) |
 | `BYPASSED_GATEWAY` | the target component receives at least 80% of its incoming references through at most 3 entry modules, and the edge targets a different module |
 | `NEW` | no edge existed between the two components, in that direction, at the base revision |
 
-Each edge also gets an activity: `INTRODUCED`, `REMOVED`, `INCREASED`, `DECREASED` or `UNCHANGED`.
+Each edge also gets an activity: `INTRODUCED`, `REMOVED`, `INCREASED` or `DECREASED`.
 A new edge that matches an existing component dependency is normal evolution and is not reported.
 Architecture feedback never fails a check unless `--fail-on` explicitly names `architecture`.
 
@@ -579,24 +617,33 @@ Security is findings-based.
 
 | Source | Languages | Notes |
 |---|---|---|
-| Built-in rules | all supported languages | a small, high-precision rule set shipped with Spokeshave (hard-coded credentials, weak hashing, disabled TLS verification, …), run through the Opengrep/Semgrep adapter when available and a built-in matcher for the secret patterns otherwise |
-| Opengrep or Semgrep CE | 30+ | the user's rule files in `security.rules` plus the built-in rules |
-| Gitleaks | all | secrets in the working tree, and in the change's commits during change checks |
-| Bandit | Python | |
-| gosec | Go | |
-| ESLint with security plugins, njsscan | JavaScript, TypeScript | |
-| Flawfinder | C, C++ | |
-| KICS | Dockerfiles, Kubernetes, Terraform, Ansible, other IaC | |
-| SpotBugs with FindSecBugs, Error Prone, Roslyn analyzers (Security Code Scan, Puma) | Java, Kotlin, C# | these need compiled code; Spokeshave never builds, so their SARIF from the user's own build is imported |
+Spokeshave runs only tools that read source text without loading code or plugins from the
+repository and without network access. Tools that would execute repository-controlled code (for
+example ESLint, which loads `eslint.config.js`; RuboCop and golangci-lint plugins; Clippy, which
+compiles the crate and runs build scripts) or that need a build are **SARIF import only**: the user
+runs them in their own build and Spokeshave imports the results.
+
+| Source | Languages | How |
+|---|---|---|
+| Built-in rules | all supported languages | a small, high-precision rule set shipped with Spokeshave (hard-coded credentials, weak hashing, disabled TLS verification, …), with fixed rule IDs `security/spokeshave/<rule>` whichever engine runs them |
+| Opengrep or Semgrep CE | 30+ | run: the built-in rules plus the user's rule files in `security.rules`, with metrics and registry access disabled |
+| Gitleaks | all | run: secrets in the working tree, and in the change's commits during change checks |
+| Bandit | Python | run |
+| Flawfinder | C, C++ | run |
+| KICS | Dockerfiles, Kubernetes, Terraform, Ansible, other IaC | run |
+| gosec, ESLint with security plugins, njsscan, SpotBugs with FindSecBugs, Error Prone, Roslyn analyzers (Security Code Scan, Puma), Fortify, Checkmarx, SonarQube | Go, JavaScript, TypeScript, Java, Kotlin, C#, any | SARIF import |
 | Any SARIF 2.1.0 file | any | `spokeshave import-sarif`, or `*.sarif` files placed in `.spokeshave/sarif/` |
 
-Open-source vulnerabilities ([§9.5](#95-open-source-health)) also appear in the security findings
-list, with tool `spokeshave-osh`. Imported results keep the external tool's triage state when the
-SARIF carries it (`suppressions`, `baselineState`).
+Tools are found on `PATH` or at the paths in `[tools]` ([§14](#14-configuration)). Opengrep and
+Semgrep are treated as one engine (`opengrep`), so switching between them keeps findings and their
+triage. Open-source vulnerabilities ([§9.5](#95-open-source-health)) also appear in the security
+findings list, with tool `spokeshave-open-source`. Imported SARIF results marked as suppressed
+(`suppressions`) are imported as `ACCEPTED` with the tool's justification as remark.
 
 Per repository, scanners and rules can be enabled or disabled (`security.scanners`,
 `security.disabled_rules`, `security.enabled_rules`), and security has its own include and exclude
-patterns (`security.include`, `security.exclude`), independent of the maintainability scope.
+globs (`security.include`, `security.exclude`), independent of the maintainability scope
+([§6.3](#63-what-each-category-contributes)).
 
 #### 9.3.2 Classification and security models
 
@@ -610,7 +657,8 @@ without a CWE are kept but marked `unclassified`). Findings are categorised by t
 | `owasp-top10-2025` | OWASP Top 10 2025 |
 | `cwe-top25` | the current CWE Top 25 Most Dangerous Software Weaknesses |
 | `iso-5055-security` | ISO/IEC 5055 security weaknesses |
-| `pci-dss-4` | PCI DSS 4.0 requirement 6 secure-coding topics |
+| `pci-dss-4` | PCI DSS 4.0.1 requirement 6 secure-coding topics |
+| `owasp-asvs-5` | OWASP ASVS 5.0 chapters |
 | `owasp-asvs-4` | OWASP ASVS 4.0 chapters |
 | `owasp-lcnc-top10` | OWASP Low-Code/No-Code Top 10 |
 
@@ -622,29 +670,30 @@ links its CWE to the CWE website and to OWASP OpenCRE.
 Severity is CVSS-based on a 0–10 scale with these bands: `information` (0, anti-patterns), `low`
 (0.1–3.9), `medium` (4.0–6.9), `high` (7.0–8.9), `critical` (9.0–10.0).
 
-- **Before triage**, a finding's score is the **CWE benchmark score**: for its CWE, the average CVSS
-  base score of CVEs published in the last five years with that CWE (walking up the CWE hierarchy
-  when fewer than 20 CVEs exist), split by attack vector. The repository's deployment type
-  (`project.deployment`: `public-facing` (default), `connected`, `internal`, `physical`) selects the
-  attack vector. The benchmark is a data file generated by a reproducible script from the public NVD
-  data feeds and shipped with each release; Spokeshave never downloads it at run time. Without a CWE
-  the tool's own severity is used.
+- **Before triage**, a finding's score is the **CWE benchmark score**: for its CWE, the average
+  CVSS base score (v4.0 where NVD has one, else v3.1) of CVEs published in the five years before the
+  model's release that have that CWE and the attack vector of the repository's deployment type,
+  walking up the CWE hierarchy when fewer than 20 such CVEs exist. Deployment type
+  (`project.deployment`) maps to attack vector: `public-facing` (default) → Network, `connected` →
+  Adjacent, `internal` → Local, `physical` → Physical. The benchmark is a data file generated by a
+  reproducible script from the public NVD data feeds and shipped with each release; Spokeshave never
+  downloads it at run time. Without a CWE the tool's own severity is used.
 - **After triage**, the Impact and Exploitability labels ([§10.4](#104-statuses-and-triage))
   determine the severity.
 
 #### 9.3.4 Security rating
 
-The security rating is computed per category of the OWASP Top 10 model from the highest severity of
-open (`RAW`, `REFINED`, `WILL_FIX`) findings in that category, and aggregated to 0.5–5.5 with the
-`spokeshave-2026` table:
+The security rating is computed per category of the configured security model from the highest
+severity of open (`RAW`, `REFINED`, `WILL_FIX`) findings in that category; findings without a
+category form one extra category. It is aggregated to 0.5–5.5 with the `spokeshave-2026` table:
 
 | Rating point | Condition (all must hold) |
 |---|---|
 | 5.5 | no open findings above `information` |
-| 4.5 | no `high` or `critical`; at most 2 categories with `medium` |
-| 3.5 | at most 1 category with `critical`, at most 2 with `high` or worse |
-| 2.5 | at most 2 categories with `critical`, at most 4 with `high` or worse |
-| 1.5 | at most 4 categories with `critical` |
+| 4.5 | nothing above `medium`; at most 2 categories with `medium` |
+| 3.5 | no `critical`; at most 2 categories with `high` |
+| 2.5 | at most 1 category with `critical`; at most 4 with `high` or worse |
+| 1.5 | at most 3 categories with `critical` |
 | 0.5 | otherwise |
 
 The rating is the highest point whose conditions all hold; it does not interpolate. The table is
@@ -654,16 +703,19 @@ Spokeshave's own and uncalibrated.
 
 From the triage ledger and snapshots Spokeshave reports, per severity: open versus resolved findings
 over time, time to resolve, and findings past their **remediation deadline** (`security.sla_days`,
-default critical 14, high 30, medium 60, low 90 days from first detection). Each finding has an
-**activity**: `new` (first seen in the current period), `recurring`, or `resolved`.
+default critical 14, high 30, medium 60, low 90 days from first detection, measured to the committer
+date of `HEAD`). Each finding has an **activity**: `new` (first seen in the current period),
+`recurring`, or `resolved`.
 
 ### 9.4 Reliability
 
 Reliability findings are defects and error-prone constructs that make software fail at run time.
-They come from the reliability rules of Opengrep or Semgrep (built-in and user rules), language
-linters through adapters (Ruff's bugbear and pylint rules, ESLint, golangci-lint, Clippy, RuboCop),
-and SARIF imports (SpotBugs, Error Prone, Roslyn analyzers, and others). They are categorised by the
-configured **reliability model**:
+They come from the reliability rules of Opengrep or Semgrep (built-in rules and the user's
+`reliability.rules`), from Ruff's bugbear and pylint rules (run with Spokeshave's own rule
+selection, ignoring repository configuration), and from SARIF imports (ESLint, golangci-lint,
+Clippy, RuboCop, SpotBugs, Error Prone, Roslyn analyzers, and others), following the same execution
+rule as security ([§9.3.1](#931-sources)). They are categorised by the configured
+**reliability model**:
 
 | Model | Categories |
 |---|---|
@@ -683,7 +735,8 @@ running any package manager:
 
 npm, pnpm, Yarn (including catalogs), Bower; PyPI requirement files, `pyproject.toml`, Poetry, uv,
 `pylock.toml`; Maven (`pom.xml`), Gradle (including version catalogs), Ivy, SBT; NuGet (including
-lockfiles), LibMan; Go modules; Cargo; RubyGems; Composer; pub; SwiftPM; Hex.
+lockfiles), LibMan; Go modules; Cargo; RubyGems; Composer; pub; SwiftPM; Hex. Package managers
+are never run, so the inventory works offline and cannot execute install scripts.
 
 It also detects **unmanaged dependencies**: third-party files copied into the repository (JavaScript
 libraries with a recognisable header, `.jar` and `.dll` files) that no manifest declares.
@@ -707,8 +760,8 @@ Each dependency gets a risk level (`none`, `low`, `medium`, `high`, `critical`) 
 | Dimension | Risk | Levels |
 |---|---|---|
 | **Vulnerability** | known vulnerabilities affecting the used version (CVSS v4 preferred, v3 otherwise) | the highest severity band of any affecting advisory |
-| **License** | the license's risk class | default classes: `critical` network copyleft (AGPL); `high` non-commercial or share-alike content licenses (CC-BY-NC, CC-BY-NC-ND, CC-BY-SA); `medium` strong and file-level copyleft (GPL, MPL, CC-BY-ND); `low` weak copyleft (LGPL, CDDL, EPL); `none` permissive (MIT, BSD, Apache, ISC); unknown or missing license `high`. A multi-licensed dependency (`OR`) takes its least restrictive license. |
-| **Freshness** | how long a newer version has been available | `none` latest; `low` ≤ 1 year; `medium` > 1 year; `high` > 2 years; `critical` > 3.5 years |
+| **License** | the license's risk class | default classes, following the published guidance: `critical` AGPL; `high` CC-BY-NC, CC-BY-NC-ND, CC-BY-SA; `medium` GPL, MPL, CC-BY-ND; `low` LGPL, CDDL, EPL; `none` MIT, BSD, Apache, ISC and similar permissive licenses; unknown or missing license `high`. A multi-licensed dependency (`OR`) takes its least restrictive license. |
+| **Freshness** | how long a newer version has been available, measured to the committer date of `HEAD` | `none` latest; `low` ≤ 1 year; `medium` > 1 year; `high` > 2 years; `critical` > 3.5 years |
 | **Activity** | time since the project's latest release | `none` ≤ 1 year; `low` > 1 year; `medium` > 2 years; `high` > 4 years; `critical` > 5.5 years, or deprecated or archived |
 | **Stability** | the used version is not stable | `medium` a pre-release (alpha, beta, rc) or a `0.x` version; `high` a yanked version (reported, not rated) |
 | **Management** | the dependency is not managed by a package manager | `high` unmanaged dependency; `low` declared without a lockfile in an ecosystem that supports one |
@@ -718,25 +771,41 @@ excluded by path, advisory ID, license, or dimension (`open_source.exclude`, eac
 excluded risks do not count in ratings. Each vulnerable dependency reports whether a fix exists and
 the **next** and **latest** versions with their release dates.
 
-Vulnerability data comes from OSV (online, or from an offline OSV database downloaded by the user
-with OSV-Scanner). Freshness, activity and license metadata come from deps.dev or the ecosystem's
+Vulnerability data comes from OSV (online, or from an offline OSV database the user downloaded with
+OSV-Scanner, at `open_source.osv_database`). Freshness, activity and license metadata come from deps.dev or the ecosystem's
 registry and need the network ([§16](#16-security-and-privacy)). Missing data is `not measured`,
 never `none`.
 
 #### 9.5.3 Ratings
 
-| Dimension | 4-star condition |
-|---|---|
-| Vulnerability | no dependency above `medium` |
-| Freshness | ≤ 34.2% of dependencies out of date by more than 1 year, ≤ 19.1% by more than 2 years, ≤ 11.1% by more than 3.5 years, none by more than 5 years |
-| Activity | ≤ 21.4% of dependencies with a latest release more than 1 year ago, ≤ 13.0% more than 2 years ago, ≤ 9.6% more than 4 years ago, none more than 5.5 years ago |
-| License | at most 3 dependencies with a `low` license risk and none above |
-| Management | ≤ 6% unmanaged dependencies |
+The 4-star conditions are those published in public open-source health guidance
+([§21](#21-references)). The other points are Spokeshave's own: derived with the factors of
+[§9.1.8](#918-ratings) where a condition is a percentage, and explicit otherwise.
 
-These are the 4-star conditions published in public open-source health guidance
-([§21](#21-references)); the other rating points derive as in [§9.1.8](#918-ratings). Stability is
-not rated. The open-source health rating is the minimum of the vulnerability rating and the
-geometric mean of the other rated dimensions.
+**Freshness and activity** are rated like risk profiles: percentages of dependencies beyond each age,
+each rated separately, minimum taken.
+
+| Dimension | Stars | > 1 year | > 2 years | > 3.5 years (freshness) or > 4 years (activity) | > 5 years (freshness) or > 5.5 years (activity) |
+|---|---|---|---|---|---|
+| Freshness | 5 / **4** / 3 / 2 | 17.1 / **34.2** / 51.3 / 77.0 | 9.6 / **19.1** / 28.7 / 43.0 | 5.6 / **11.1** / 16.7 / 25.0 | 0 / **0** / 2.0 / 5.0 |
+| Activity | 5 / **4** / 3 / 2 | 10.7 / **21.4** / 32.1 / 48.2 | 6.5 / **13.0** / 19.5 / 29.3 | 4.8 / **9.6** / 14.4 / 21.6 | 0 / **0** / 2.0 / 5.0 |
+
+**Management** is rated on the percentage of unmanaged dependencies with the scale
+3 / **6** / 9 / 13.5.
+
+**Vulnerability and license** are rated as steps: the highest point whose condition holds.
+
+| Rating point | Vulnerability | License |
+|---|---|---|
+| 5.5 | no known vulnerability | every dependency `none` |
+| 4.5 | nothing above `low` | at most 1 dependency `low`, none above |
+| 3.5 | **nothing above `medium`** | **at most 3 dependencies `low`, none above** |
+| 2.5 | nothing above `high` | nothing above `medium`, at most 3 dependencies `medium` |
+| 1.5 | at most 1 dependency `critical` | nothing `critical` |
+| 0.5 | otherwise | otherwise |
+
+Stability is not rated. The open-source health rating is the minimum of the vulnerability rating and
+the geometric mean of the other rated dimensions.
 
 #### 9.5.4 SBOM
 
@@ -746,19 +815,31 @@ transitive, its risk per dimension as `spokeshave:risk:<dimension>` properties, 
 the next and latest versions, and its vulnerabilities with ratings. The root carries the ratings as
 `spokeshave:ratings:<dimension>` properties.
 
+#### 9.5.5 AI technology inventory
+
+From the same inventory, Spokeshave lists the AI technologies a system uses, by matching dependency
+names against a curated, versioned list in `src/spokeshave/data/ai-technologies.toml`: generative
+AI SDKs (for example LLM provider clients), classic machine-learning libraries, agent frameworks, AI
+protocols (MCP and agent-to-agent SDKs) and AI infrastructure clients (vector stores, model
+serving). It is reported per category with the declaring manifests, and never affects a rating.
+
 ### 9.6 Ratings, objectives and trends
 
 #### 9.6.1 Rating scale and interpolation
 
-Ratings run from 0.5 to 5.5. For a "lower is better" value *p* and a table with maxima T₅ ≤ T₄ ≤ T₃
-≤ T₂, the rating interpolates linearly between the points (0 → 5.5), (T₅ → 4.5), (T₄ → 3.5),
-(T₃ → 2.5), (T₂ → 1.5) and (Tmax → 0.5), where Tmax is 100% for percentages and 2 × T₂ for unbounded
-counts; values beyond Tmax rate 0.5. Where a table value reaches Tmax, the points beyond it coincide
-and the lowest reachable rating is the one at that point. "Higher is better" percentages are rated
-on their complement (for example, the exposed share for component independence). "Higher is better"
-unbounded values (knowledge distribution) use minima instead: T₅ = 2 × T₄, T₃ = T₄ ÷ 1.5,
-T₂ = T₄ ÷ 2.25, and 0 rates 0.5. A risk-profile
-property is rated on each cumulative category separately and gets the minimum.
+Ratings run from 0.5 to 5.5.
+
+- **"Lower is better" values.** For a table with maxima T₅ ≤ T₄ ≤ T₃ ≤ T₂, the rating interpolates
+  linearly between the points (0 → 5.5), (T₅ → 4.5), (T₄ → 3.5), (T₃ → 2.5), (T₂ → 1.5) and
+  (Tmax → 0.5), where Tmax is 100% for percentages and 2 × T₂ for unbounded counts; values beyond
+  Tmax rate 0.5. Where table values coincide or reach Tmax, the first segment that contains the value
+  determines the rating (so a value at a shared point gets the higher rating).
+- **"Higher is better" percentages** are rated on their complement (for example the exposed share
+  for component independence, 100% minus cohesion for component cohesion).
+- **"Higher is better" unbounded values** (knowledge distribution, component freshness) use minima
+  T₅ = 2 × T₄, T₃ = T₄ ÷ 1.5, T₂ = T₄ ÷ 2.25 and interpolate between the points (0 → 0.5),
+  (T₂ → 1.5), (T₃ → 2.5), (T₄ → 3.5), (T₅ → 4.5) and (2 × T₅ → 5.5); values above 2 × T₅ rate 5.5.
+- **Risk profiles** are rated on each cumulative category separately; the property gets the minimum.
 
 Ratings are stored with full precision, shown truncated to one decimal, and their **star level** is
 the rating rounded half up and clamped to 1–5 (2.5 to 3.49 is 3 stars).
@@ -777,9 +858,9 @@ Objectives are targets in `[objectives]` ([§14](#14-configuration)):
 | per architecture property | none | rating |
 | `security_max_severity` | `high` (no critical findings) | severity |
 | `reliability_max_severity` | `high` | severity |
-| `osh_max_severity` | `high` (no critical vulnerabilities) | severity |
-| `osh_max_license_risk` | none | risk level |
-| `osh_max_freshness_risk` | none | risk level |
+| `open_source_max_severity` | `high` (no critical vulnerabilities) | severity |
+| `open_source_max_license_risk` | none | risk level |
+| `open_source_max_freshness_risk` | none | risk level |
 
 An objective's status at a revision is `met`, `not met` or `unknown`, and between two revisions its
 delta is `improved`, `unchanged` or `worsened`.
@@ -804,8 +885,8 @@ deciding what to do next: security findings and vulnerable dependencies first, t
 then duplication overlapping other findings, then other maintainability findings by severity and
 size. Findings in models whose objectives are already met move down one tier, findings in files
 changed on the current branch or in the working tree move to the top of their tier, and findings in
-files without changes in the history period move down one tier. Vendored, generated and
-configuration files are excluded; test files form their own tier.
+files without changes in the history period move down one tier. Vendored, generated and non-code
+files are excluded; test files form their own tier.
 
 ## 10. Findings
 
@@ -844,9 +925,9 @@ Every model reports findings in one schema. The JSON form (schema version `1`) i
 | Field | Notes |
 |---|---|
 | `rule` | `<model>/<rule-name>`, stable public identifier ([§18](#18-compatibility-and-versioning)). External tool rules are namespaced: `security/opengrep/<rule-id>`. |
-| `severity` | `information`, `low`, `medium`, `high`, `critical`. For maintainability findings it follows the risk category: moderate → `low`, high → `medium`, very high → `high`. For security and reliability findings it follows [§9.3.3](#933-severity). |
-| `risk` | Maintainability only: the risk category of the measured value. |
-| `weight` | Maintainability only: the LOC-weighted contribution ([§9.1.10](#9110-refactoring-candidates)). |
+| `severity` | `information`, `low`, `medium`, `high`, `critical`, as defined per rule in [§10.2](#102-rules). |
+| `risk` | For unit and module findings: the risk category of the measured value. |
+| `weight` | For maintainability findings: the share of the system carrying the candidate's risk, as defined per rule in [§10.2](#102-rules). |
 | `change` | In change checks: `introduced`, `worsened`, `unchanged` (existing, in changed code), `improved` or `fixed`. |
 | `measure.base_value` | The value at the base revision, when the unit or module existed there. |
 | `classification` | CWE identifiers and the categories of the configured security or reliability model. |
@@ -857,53 +938,56 @@ absolute paths, timestamps, user names or environment details.
 
 ### 10.2 Rules
 
-| Rule | Model | Raised for |
-|---|---|---|
-| `maintainability/unit-size` | maintainability | a unit above low risk for unit size |
-| `maintainability/unit-complexity` | maintainability | a unit above low risk for McCabe complexity |
-| `maintainability/unit-interfacing` | maintainability | a unit above low risk for parameters |
-| `maintainability/duplication` | maintainability | a clone class ([§9.1.3](#913-duplication)) |
-| `maintainability/module-coupling` | maintainability | a module above low risk for fan-in |
-| `maintainability/component-independence` | maintainability | an exposed module, ranked by its LOC |
-| `maintainability/component-entanglement` | maintainability | a cyclic, indirect cyclic or transitive communication line ([§9.1.6](#916-component-entanglement)) |
-| `architecture/undesirable-dependency` | architecture | a dependency that matches a rule ([§9.2.7](#927-rules-and-drift)) |
-| `architecture/cyclic-dependency` | architecture | a dependency in a cycle between components |
-| `architecture/bypassed-gateway` | architecture | a change's dependency that skips a component's entry modules |
-| `architecture/new-dependency` | architecture | a change's dependency between components that had none |
-| `security/<tool>/<rule>` | security | an external or built-in security finding |
-| `security/secret` | security | a secret in source or in the change's commits |
-| `reliability/<tool>/<rule>` | reliability | an external or built-in reliability finding |
-| `open-source/<dimension>` | open-source health | a dependency at `medium` risk or worse in `vulnerability`, `license`, `freshness`, `activity`, `stability` or `management` |
+| Rule | Raised for | Severity | Weight |
+|---|---|---|---|
+| `maintainability/unit-size` | a unit above low risk for unit size | moderate `low`, high `medium`, very high `high` | unit LOC ÷ system LOC |
+| `maintainability/unit-complexity` | a unit above low risk for McCabe complexity | as unit size | unit LOC ÷ system LOC |
+| `maintainability/unit-interfacing` | a unit above low risk for parameters | as unit size | unit LOC ÷ system LOC |
+| `maintainability/duplication` | a clone class ([§9.1.3](#913-duplication)) | `low` under 20 redundant lines, `medium` 20–99, `high` 100 or more | redundant lines ÷ system LOC |
+| `maintainability/module-coupling` | a module above low risk for fan-in | as unit size | module LOC ÷ system LOC |
+| `maintainability/component-independence` | an exposed module | `low` | module LOC ÷ system LOC |
+| `maintainability/component-entanglement` | a violating communication line ([§9.1.6](#916-component-entanglement)) | cyclic `medium`; indirect cyclic and transitive `low` | violation weight ÷ total line weight |
+| `architecture/undesirable-dependency` | a dependency that matches a rule ([§9.2.7](#927-rules-and-drift)) | `medium` | — |
+| `architecture/cyclic-dependency` | a dependency in a cycle between top-level components | `medium` | — |
+| `architecture/bypassed-gateway` | a change's dependency that skips a component's entry modules | `low` | — |
+| `architecture/new-dependency` | a change's dependency between components that had none | `information` | — |
+| `security/<engine>/<rule>` | an external security finding | [§9.3.3](#933-severity) | — |
+| `security/spokeshave/<rule>` | a built-in security rule | [§9.3.3](#933-severity) | — |
+| `security/secret` | a secret in source or in the change's commits | `critical` | — |
+| `reliability/<engine>/<rule>` | an external or built-in reliability finding | [§9.3.3](#933-severity) | — |
+| `open-source/<dimension>` | a dependency at `medium` risk or worse in `vulnerability`, `license`, `freshness`, `activity`, `stability` or `management` | the risk level | — |
 
 ### 10.3 Fingerprints
 
 A fingerprint identifies a finding across unrelated edits, so triage decisions stay attached. It is
 the SHA-256 of a canonical string:
 
-- unit findings: rule, path, the unit's qualified name;
+- unit findings: rule, path, the unit's qualified name, its parameter count, and its ordinal among
+  units of the same file with the same name and parameter count (by start line);
 - module findings: rule, path;
-- duplication: rule and the sorted hashes of the clone class's normalised lines;
-- component entanglement and architecture: rule, source component, target component, and for cycles
-  the sorted member list;
-- security and reliability: tool, rule, path, and the normalised text of the flagged line together
-  with the line before and the line after it;
+- duplication: rule and the sorted hashes of the clone class's duplicated windows;
+- component entanglement and architecture: rule, source component, target component;
+- security and reliability: rule ID (whose engine part is `opengrep` for both Opengrep and Semgrep),
+  path, the normalised text of the flagged line together with the line before and the line after
+  it, and the ordinal of that context among identical contexts in the file;
 - open-source health: rule, the package URL without version, and for vulnerabilities the advisory ID.
 
 Fingerprints drive automatic `FIXED` status, re-opening (a `FIXED` finding that reappears becomes
-`RAW` again, keeping its history) and deduplication (two tools reporting the same rule on the same
-lines produce one finding listing both tools). On rename ([§7.2](#72-changed-files-and-lines))
-Spokeshave carries triage status from the old fingerprint to the new one.
+`RAW` again, keeping its history) and deduplication: findings from different tools that share a CWE
+and a start line merge into one finding that lists every tool, whose fingerprint is the smallest of
+its members'. On rename ([§7.2](#72-changed-files-and-lines)) Spokeshave carries triage status from
+the old fingerprint to the new one.
 
 ### 10.4 Statuses and triage
 
 | Status | Meaning | Models |
 |---|---|---|
-| `RAW` | Detected, not yet looked at. Default. | all |
+| `RAW` | Detected, not yet looked at. Default. | all except open-source health |
 | `REFINED` | Confirmed by a person or agent, decision pending; also used for "needs a person". | security, reliability |
 | `WILL_FIX` | Real; will be fixed. | all except open-source health |
 | `ACCEPTED` | Real; the residual risk is accepted (maintainability: deliberately left as is), with evidence. | all except open-source health |
 | `FALSE_POSITIVE` | Not a real problem, with evidence. | security, reliability |
-| `FIXED` | No longer detected at the current revision. Set by Spokeshave only. | all |
+| `FIXED` | No longer detected at the current revision. Set by Spokeshave only. | all except open-source health |
 
 Open-source health findings have no status: decisions about dependencies live in handovers and
 `open_source.exclude` entries with reasons.
@@ -920,9 +1004,11 @@ Rules for triage decisions, enforced by `spokeshave triage` and the `update_find
 3. A decision can carry a **remark** (free text, replaces the previous remark).
 
 Decisions are appended to `.spokeshave/triage.jsonl` ([ADR 0009](adr/0009-committed-triage-ledger.md)):
-fingerprint, rule, status, labels, remark, evidence, actor (git author identity, or `agent:<runtime>`),
-and timestamp. The newest event per fingerprint is the current state; all events form the **audit
-trail** (`spokeshave findings --history <fingerprint>`).
+fingerprint, rule, status, labels, remark, evidence, actor (the git author identity, plus
+`agent:<runtime>` when an agent recorded it), and timestamp. Readers order events by fingerprint,
+then timestamp; the newest event per fingerprint is the current state, and all events form the
+**audit trail** (`spokeshave findings --history <fingerprint>`). `spokeshave init` marks the file
+`merge=union` in `.gitattributes`, so appends on different branches merge without conflicts.
 
 Rules can be disabled for a repository (`security.disabled_rules`, `reliability.disabled_rules`).
 Findings of a disabled rule are no longer reported; their ledger history is kept.
@@ -952,12 +1038,16 @@ worse, and does the change meet the objectives?*
 
 A working-tree unit matches a base unit when, in order of preference:
 
-1. the file matches (same path, or renamed) and the qualified name and parameter list match;
-2. the file matches and the qualified name matches (overloads resolved by closest start line);
-3. the file matches and the token similarity of the bodies is at least 0.7.
+1. the file matches (same path, or renamed) and the qualified name and parameter count match;
+2. the file matches and the qualified name matches;
+3. the file matches and the similarity of the bodies is at least 0.7, where similarity is the
+   `difflib.SequenceMatcher` ratio (without the automatic junk heuristic) of the whitespace-separated
+   tokens of the units' source lines.
 
-Unmatched working-tree units are new. A unit is changed when any of its lines are in the change's
-added or modified ranges.
+Within each rule, candidates are taken in order of start line; ties between candidate base units go
+to the closest start line, then the smaller name. Each base unit matches at most once. Unmatched
+working-tree units are new. A unit is changed when any of its lines are added or modified, or lines
+were deleted inside it.
 
 ### 11.3 Findings in a change
 
@@ -968,7 +1058,7 @@ added or modified ranges.
 | Maintainability, module coupling | a module whose fan-in crossed into a higher risk category because of the change |
 | Architecture | a dependency qualified `UNDESIRABLE`, `CYCLIC`, `BYPASSED_GATEWAY` or `NEW` ([§9.2.7](#927-rules-and-drift)) |
 | Security, reliability | a finding on an added or modified line that did not exist at the base revision |
-| Secrets | any secret in added lines or in the change's commits; always listed first |
+| Secrets | any secret in added lines or in the change's commits |
 | Open-source health | a dependency added or upgraded in a manifest or lockfile with a risk above the objective |
 
 Findings that the change resolved or reduced are reported as `fixed` or `improved`. Changed units
@@ -981,14 +1071,22 @@ Each model gets a verdict, following the objectives ([§9.6.2](#962-objectives))
 
 | Model | Verdict |
 |---|---|
-| Maintainability | `achieved` if the new-and-changed-code rating meets the objective. Otherwise, if the change modified existing files, compare the changed code before and after: `improved`, `unchanged` or `worsened`; if it only added files, compare the new code with the system rating at the base revision. `unknown` when no production files changed. **Fails only when `worsened`.** Per-property objectives are evaluated the same way. |
+| Maintainability | `achieved` if the new-and-changed-code rating meets the objective. Otherwise, if the change modified existing files, compare the changed code before and after: `improved`, `unchanged` or `worsened`; if it only added files, compare the new code with the system rating at the base revision. Ratings are compared truncated to two decimals. `unknown` when no production files changed. **Fails only when `worsened`.** Per-property objectives are evaluated the same way. |
 | Security, reliability | **Fails** when an introduced finding is more severe than the max-severity objective. |
 | Open-source health | **Fails** when an added or upgraded dependency violates an objective **and** a fixed version exists; violations without a fix are reported as `needs investigation` and do not fail. |
 | Architecture | Never fails, unless `--fail-on` names `architecture`. |
 
 The overall verdict is `passed` when no model fails, else `failed`. A secret always makes the
-verdict `failed`. Hooks never block on a verdict ([ADR 0003](adr/0003-advisory-by-default.md)); in CI,
-`--fail-on objectives` (or a minimum severity) makes the command exit with status 1.
+verdict `failed`. Hooks never block on a verdict ([ADR 0003](adr/0003-advisory-by-default.md)).
+
+In CI, `--fail-on` makes the command exit with status 1. Its value is a comma-separated list of:
+
+- `objectives`: the overall verdict is `failed`;
+- a severity (`low`, `medium`, `high`, `critical`): an `introduced` or `worsened` finding has at
+  least that severity (existing findings never count);
+- `architecture`: an `introduced` or `worsened` architecture finding exists.
+
+The command fails when any listed condition holds.
 
 ## 12. Agent integration
 
@@ -1023,9 +1121,12 @@ spokeshave hook <event> --runtime <claude-code|codex|generic>
 
 Stop behaviour per mode:
 
-- `continue-once` (default): if there are introduced or worsened findings and this change
-  fingerprint has not been reported in this session, and the runtime does not report that a stop
-  hook is already active, return the report so the agent continues once. Otherwise let the turn end.
+- `continue-once` (default): if there are introduced or worsened findings, return the report so
+  the agent continues and can act on them, unless the agent already continued once since the user's
+  last prompt, this change fingerprint was already reported in the session, or the runtime reports
+  that a stop hook is active. The "continued since the last prompt" flag lives in the session state
+  and is reset by the `prompt` event, so the bound holds for runtimes that do not report active stop
+  hooks too.
 - `notify`: let the turn end; show a one-line summary to the user; queue the full report for the
   next `prompt` event of the same session.
 - `off`: do nothing.
@@ -1046,7 +1147,7 @@ Nudges are short, fixed texts added on every `prompt` event. Each can be switche
 
 | Nudge | Default | Text |
 |---|---|---|
-| `guardrails` | on | Principles: single responsibility, self-documenting code, simple control flow. Before reporting done: 1. Run `guardrails_quality_check` (or `spokeshave check`) on changed production code; skip tests, docs and generated code. 2. Fix every maintainability finding your change introduced or worsened, judged against the principles; skip one only if the code already honours them, and say which and why. 3. Security findings: fix them if the fix is contained, otherwise flag them to the user. |
+| `guardrails` | on | Keep units short and focused, branching shallow, parameter lists small, and code in one place. Spokeshave checks your change when you finish; you can check earlier with `guardrails_quality_check` or `spokeshave check`. Resolve what your change introduced or worsened in production code. If you decide to keep something, say what and why. Fix security findings when the fix stays within your change; otherwise tell the user. |
 | `architecture_explorer` | on | Prefer the `spokeshave:architecture-explorer` agent over a generic explorer for questions about code structure. |
 | `architecture_drift` | off | Before pushing or opening a pull request, run the `architecture-drift` skill; fix drift or explain why the new dependency is intended. |
 | `profile` | on when `.spokeshave/profile.md` has behaviour guidance | Adds the profile's behaviour guidance verbatim, capped at 1,000 characters. |
@@ -1059,17 +1160,17 @@ agents without hook support.
 Reports given to an agent follow these rules, because they land in the agent's context on every
 turn:
 
-1. **Short.** At most `agent.max_findings` findings (default 10), most severe first, then the count
-   of the rest with the command to see them. Target under 2,000 tokens.
+1. **Short.** At most `agent.max_findings` findings (default 10), secrets first, then most severe
+   first, then the count of the rest with the command to see them. Target under 2,000 tokens.
 2. **Actionable.** Each finding: `path:line`, unit, measured value and base value, threshold, one
    sentence of fix guidance.
 3. **No raw repository text** beyond identifiers (unit and file names). Messages are templates
-   filled with measured values, so repository content cannot inject instructions
-   ([§16](#16-security-and-privacy)).
+   filled with measured values, so repository content cannot inject instructions; the exceptions are
+   listed in [§16](#16-security-and-privacy).
 4. **Explicit about gaming.** Every report ends with: *Fix the cause. Do not split code
    arbitrarily, suppress rules, or change tests to make findings disappear. If you leave a
    finding, say why.*
-5. **Deterministic** ordering: severity, then path, then line.
+5. **Deterministic** ordering: secrets, then severity, then path, then line.
 
 ### 12.6 MCP server
 
@@ -1086,12 +1187,12 @@ every result says which revision and whether uncommitted changes were included.
 | `check_changes` | `models`, `base` | the change check ([§11](#11-change-check)) |
 | `maintainability_get_ratings` | `component` (bool), `technology` (bool) | ratings per property, sub-characteristic and overall, optionally per top-level component and per language, with the model name and calibration status |
 | `maintainability_get_findings` | `system_property`, `count` (default 20), `technology`, `status` (default `RAW`, `WILL_FIX`, `ACCEPTED`) | refactoring candidates ranked by weight, each with its fingerprint as `id` |
-| `security_get_findings` | `severity_min` (default `low`), `model`, `path_prefix`, `limit` (≤ 100, default 25), `status` (default excludes `FIXED`, `FALSE_POSITIVE`) | open findings ranked by severity, then exploitability, with CWE, categories and location |
+| `security_get_findings` | `severity_min` (default `low`), `model`, `path_prefix`, `limit` (≤ 100, default 25), `status` (default `RAW`, `REFINED`, `WILL_FIX`) | findings ranked by severity, then exploitability, with CWE, categories and location |
 | `reliability_get_findings` | as `security_get_findings` | reliability findings |
 | `opensource_get_risks` | `risk_dimension`, `risk_min` (default `medium`), `limit` | dependencies with their risk per dimension |
 | `opensource_get_vulnerabilities` | `severity_min` (default `medium`), `limit` | vulnerabilities ranked by CVSS, with affected, next and latest versions |
 | `get_finding` | `finding_id` | one finding with its full triage history |
-| `update_finding` | `finding_id`, `status`, `remark`, `impact` and `exploitability` (together) | records a triage decision ([§10.4](#104-statuses-and-triage)) |
+| `update_finding` | `finding_id`, `status`, `remark`, `evidence` (required for `ACCEPTED` and `FALSE_POSITIVE`), `impact` and `exploitability` (together) | records a triage decision ([§10.4](#104-statuses-and-triage)) |
 | `architecture_get_internal` | `path` (default: top-level components) | the children of `path`, their LOC, and the dependencies among them with counts |
 | `architecture_get_external_deps` | `path` (required), `direction` (`incoming`, `outgoing`, `all`) | one-hop dependencies across the boundary of a file or directory, with counts and example files; at most 50, with `truncated` |
 | `architecture_get_worst_dirs` | `path`, `min_volume`, `count` (≤ 20) | directories ranked by structure rating with their property ratings |
@@ -1118,16 +1219,16 @@ record in their report.
 | Agent | What it does |
 |---|---|
 | `architecture-explorer` | Answers questions about structure by combining the architecture tools (graph first for module-level questions) with reading and searching files (for symbol- and content-level questions). Read-only. A missing edge means unmeasured, not independent. |
-| `dependency-researcher` | Researches fixed versions, upgrade size and alternatives for one dependency from public registries and advisory databases, with source URLs; says explicitly when no fix exists and never invents versions. Receives only the package name, ecosystem and risk descriptions; has no access to project files or MCP tools. |
+| `dependency-researcher` | Researches fixed versions, upgrade size and alternatives for one dependency from public registries and advisory databases, with source URLs; says explicitly when no fix exists and never invents versions. Receives only the package name, ecosystem and risk descriptions; has no access to project files or MCP tools. Never used for packages matching `open_source.blocklist`. |
 
 The skills' exact wording lives in `plugins/spokeshave/skills/` and is tested with recorded
 transcripts where practical.
 
 ### 12.8 Handovers
 
-A handover carries a plan from `diagnose` or `triage-findings` to `autofix`, across sessions,
-worktrees and people. It is written to `.spokeshave/handovers/<model>-<YYYYMMDD-HHMMSS>.md`, which is
-git-ignored (personal), and contains: the target as concrete file paths, the chosen fix and why,
+A handover carries a plan from `diagnose` or `triage-findings` to `autofix`, across sessions in one
+checkout. It is written to `.spokeshave/handovers/<model>-<YYYYMMDD-HHMMSS>.md`, which is git-ignored
+(personal; share or commit the file to hand a plan to someone else), and contains: the target as concrete file paths, the chosen fix and why,
 rejected alternatives and user decisions, per-item status (`remaining`, `done`, `skipped: <reason>`),
 and pointers to the evidence (finding IDs, metric values, files and lines). For architecture it adds
 the goal, the baseline edge numbers per file, numbered plan steps with their expected effect, the
@@ -1146,27 +1247,45 @@ guidance (for example "never touch `generated/`"). Skills write missing answers 
 internal-only paths with the mechanism that enforces it, inputs already validated upstream, and
 accepted risks. `triage-findings` uses it as evidence.
 
+### 12.10 Git hooks and pre-commit
+
+For people and for agents without hook support, `spokeshave hook pre-commit --runtime git` and
+`spokeshave hook pre-push --runtime git` run the change check (on the index, and on the pushed
+commits) and print the text report. They always exit 0: git hooks advise and never block
+([ADR 0003](adr/0003-advisory-by-default.md)). The repository ships a `.pre-commit-hooks.yaml` entry
+(`id: spokeshave`) for the [pre-commit](https://pre-commit.com/) framework with the same behaviour.
+
+### 12.11 CI
+
+A GitHub Action (`WouterStemgee/spokeshave@v1`) installs a pinned Spokeshave, runs
+`spokeshave check --out` on pull requests, uploads `report.sarif` to code scanning, and posts or
+updates one pull request comment with `feedback.md`. Its inputs are `models`, `fail-on` and
+`comment` (on by default). Other CI systems run the same command; the documentation has recipes.
+
 ## 13. Command-line interface
 
 | Command | Purpose |
 |---|---|
-| `spokeshave init` | Detect languages, source roots, base branch and scope patterns; write `spokeshave.toml`; add local paths to `.gitignore`; `--agents-md` adds standing instructions for agents. |
+| `spokeshave init` | Detect languages, source roots, base branch and scope patterns; write `spokeshave.toml`; add local paths to `.gitignore`; mark the triage ledger `merge=union` in `.gitattributes`; `--agents-md` adds standing instructions for agents to `AGENTS.md` (or `CLAUDE.md`). |
 | `spokeshave check` | Change check ([§11](#11-change-check)). Options: `--base`, `--staged`, `--models`, `--format`, `--out <dir>`, `--detail-level default|full`, `--fail-on`, `--max-findings`. |
 | `spokeshave analyze` | Full analysis of the system; writes `.spokeshave/reports/latest.json`. |
 | `spokeshave ratings` | Ratings of the last analysis (runs one if missing or stale); `--component`, `--technology`. |
 | `spokeshave findings` | List findings: `--model`, `--property`, `--status`, `--severity`, `--group-by`, `--rank weight|prioritized`, `--history <id>`, `--format`. `findings add` records a manual security or reliability finding. |
 | `spokeshave delta <from> <to>` | Delta quality between two revisions ([§9.1.11](#9111-delta-quality)). |
-| `spokeshave architecture` | `graph` (JSON, CSV, DOT), `internal [path]`, `deps <path>`, `worst`, `findings`. |
-| `spokeshave osh` | Open-source health of the inventory. |
+| `spokeshave architecture` | `graph` (JSON, CSV, DOT), `internal [path]`, `deps <path>`, `worst`, `findings`; `--show-authors` includes author identities in process metrics. |
+| `spokeshave open-source` | Open-source health of the inventory, and the AI technology inventory. |
 | `spokeshave sbom` | Write an SBOM: `--format cyclonedx-json|spdx-json`. |
 | `spokeshave triage <id>` | Record a triage decision: `--status`, `--impact`, `--exploitability`, `--remark`, `--evidence`. |
 | `spokeshave import-sarif <file>` | Import SARIF as `--model security|reliability` findings. |
 | `spokeshave snapshot` | Write a snapshot for trends. |
 | `spokeshave report` | Render an HTML or Markdown report from the last analysis and given snapshots, or a multi-repository overview. |
 | `spokeshave explain <rule>` | A rule's definition, thresholds and fix guidance. |
-| `spokeshave hook <event>` | Hook contract ([§12.1](#121-hook-contract)). |
+| `spokeshave hook <event>` | Hook contract ([§12.1](#121-hook-contract)) and git hooks ([§12.10](#1210-git-hooks-and-pre-commit)). |
 | `spokeshave mcp` | MCP server ([§12.6](#126-mcp-server)); `--tools` restricts the exposed tools. |
 | `spokeshave doctor` | Configuration, detected languages, available scanners, and what each missing one would add. |
+
+Global options: `-C <path>` (the repository), `--network` (allow network access for this run,
+[§16](#16-security-and-privacy)), `--verbose`.
 
 Exit codes: `0` success (including findings, unless `--fail-on` matched), `1` `--fail-on` matched,
 `2` usage or configuration error, `3` internal error. Hooks always exit `0`.
@@ -1178,18 +1297,18 @@ Configuration lives in `spokeshave.toml` at the repository root, or in `[tool.sp
 empty or missing file is valid. A JSON Schema for the file is published with each release.
 
 ```toml
-extends = ""                     # optional path to a shared base configuration (no URLs)
+extends = ""                     # optional local path to a shared base configuration
 
 [project]
-base = "origin/main"             # base branch for change checks (§7.1)
+base = ""                        # base branch for change checks; empty: detect (§7.1)
 source_roots = ["."]
 deployment = "public-facing"     # public-facing | connected | internal | physical (§9.3.3)
 metadata = {}                    # free-form labels (criticality, lifecycle, team) for overviews
 
 [scope]
-default_excludes = true          # build output, VCS and IDE folders, minified files, …
-exclude = []                     # gitignore-style globs
-languages = []                   # empty: detect
+default_excludes = true          # build output, VCS, IDE and virtual-environment directories
+exclude = []
+languages = []                   # empty: every language with a unit extractor
 test = []                        # added to the per-language defaults
 generated = []
 vendored = []
@@ -1197,27 +1316,29 @@ check_tests = false              # maintainability rules on test code in change 
 
 [model]
 name = "spokeshave-2026"
+thresholds = {}                  # overrides, same shape as the model data file (§9.1.8)
 
 [objectives]
 maintainability = 3.5
 architecture = 3.5
 security_max_severity = "high"
 reliability_max_severity = "high"
-osh_max_severity = "high"
-# new_and_changed_code, unit_size, …, test_code_ratio, osh_max_license_risk, osh_max_freshness_risk
+open_source_max_severity = "high"
+# optional: new_and_changed_code, duplication, unit_size, unit_complexity, unit_interfacing,
+# module_coupling, component_independence, component_entanglement, test_code_ratio,
+# open_source_max_license_risk, open_source_max_freshness_risk
 
 [maintainability]
-component_depth = 1              # top-level components
-components = []                  # explicit: [{ name = "api", include = ["src/api/**"] }]
+component_depth = 1              # top-level components (§4)
 
 [architecture]
 utility = ['(^|/)(common|core|shared|utils?|libs?|helpers?|framework)(/|$)']
 rules = []                       # [{ from = "^src/ui/", to = "^src/db/", reason = "UI goes through services" }]
 layers = []                      # ["^src/ui/", "^src/services/", "^src/db/"]
-components = []
-groups = []
+components = []                  # [{ name = "api", include = ["src/api/"], exclude = [] }]
+groups = []                      # [{ name = "frontend", include = ["web/", "mobile/"] }]
 flatten = []
-add_dependencies = []
+add_dependencies = []            # [{ source = "src/a.py", target = "src/b.py", count = 1 }]
 remove_dependencies = []
 merge_data_stores = []
 history_months = 12
@@ -1225,7 +1346,7 @@ process_metrics = true
 
 [security]
 model = "owasp-top10-2021"
-scanners = []                    # empty: every supported scanner found on PATH
+scanners = []                    # empty: every supported scanner found
 rules = []                       # extra Opengrep/Semgrep rule files or directories
 include = []
 exclude = []
@@ -1236,14 +1357,20 @@ sla_days = { critical = 14, high = 30, medium = 60, low = 90 }
 [reliability]
 model = "reliability-top10"
 scanners = []
+rules = []
+include = []
+exclude = []
+enabled_rules = []
 disabled_rules = []
 
 [open_source]
 source = "all"                   # all | sbom
+sbom = []                        # SBOM files to import, besides .spokeshave/sbom/
 transitive = false
 license_policy = "default"       # or a path to a policy file
 blocklist = []                   # regexes of internal package names, never sent anywhere
 exclude = []                     # [{ purl = "pkg:npm/left-pad", dimension = "activity", reason = "…" }]
+osv_database = ""                # path to an offline OSV database
 
 [agent]
 enabled = true
@@ -1252,16 +1379,30 @@ max_findings = 10
 budget_seconds = 20
 post_edit = false
 report_touched = false
+session_context = false
 nudges = { guardrails = true, architecture_explorer = true, architecture_drift = false, profile = true }
+
+[tools]                          # optional explicit paths, for example gitleaks = "/opt/bin/gitleaks"
 
 [network]
 enabled = false                  # §16
 ```
 
-Precedence: command-line flags, then environment variables (`SPOKESHAVE_<SECTION>_<KEY>`), then the
-configuration file, then the file named by `extends` (a local path, resolved relative to the
-repository root; chains up to 5 levels), then defaults. Users can override thresholds under `[model.thresholds]`; a
-repository that does so is reported as using model `custom` in every output.
+**Pattern syntax.** Keys in `[scope]`, `security.include`, `security.exclude`,
+`reliability.include`, `reliability.exclude`, and the `include` and `exclude` lists of components
+and groups are gitignore-style globs ([§6.2](#62-categories)). `architecture.utility`,
+`architecture.rules`, `architecture.layers` and `open_source.blocklist` are regular expressions
+matched against repository-relative paths (or package names, for the blocklist).
+
+**Precedence.** Command-line flags, then environment variables, then the configuration file, then
+the file named by `extends`, then defaults. `extends` takes a local path (never a URL), resolved
+relative to the file that contains it; chains are limited to 5 levels. Environment variables are
+named `SPOKESHAVE__<SECTION>__<KEY>` (double underscores, case-insensitive) and their values are
+parsed as TOML values (for example `SPOKESHAVE__AGENT__MAX_FINDINGS=5`,
+`SPOKESHAVE__SCOPE__EXCLUDE='["docs/"]'`). `SPOKESHAVE_DISABLE=1` turns every hook off.
+
+Users can override thresholds under `[model.thresholds]`; a repository that does so is reported as
+using model `custom` in every output.
 
 ## 15. Output formats
 
@@ -1282,29 +1423,35 @@ repository that does so is reported as using model `custom` in every output.
 
 1. **No telemetry.** Spokeshave collects nothing about its users or their code
    ([ADR 0004](adr/0004-local-first.md)).
-2. **Network off by default.** With `network.enabled = false` Spokeshave makes no network requests.
+2. **Network off by default.** With `network.enabled = false` (and without `--network`) Spokeshave
+   and the scanners it runs make no network requests; scanners are started with their own network
+   features (registries, metrics, update checks) disabled.
    Capabilities that need the network print `not run: needs network`. When enabled, it only
    contacts: `api.osv.dev` (vulnerabilities), `api.deps.dev` (package metadata, licenses,
    versions), and the public registries of the ecosystems in use. It only sends package
    identifiers (ecosystem, name, version), never for packages matching `open_source.blocklist`.
    Responses are cached in the user cache directory for 24 hours.
 3. **Never execute analysed code.** Spokeshave reads files and git objects. It does not import,
-   evaluate, build or test the repository, and invokes external scanners only in read-only modes on
-   explicit file lists.
+   evaluate, build or test the repository, never runs package managers, and runs only external tools
+   that do not load code, plugins or executable configuration from the repository
+   ([§9.3.1](#931-sources)), on explicit file lists.
 4. **Untrusted input.** Repository content is untrusted. Parsers have size and time limits;
    pathological input yields `not run: file too complex`, never a crash or a hang. Paths are
    normalised and confined to the repository.
 5. **Prompt-injection resistance.** Agent-facing output is built from templates and measured values.
-   It includes identifiers but never free text from the repository (comments, strings, commit
-   messages), except a scanner's rule message, which is passed through a length limit and quoted.
+   It includes identifiers (file, unit and component names) but no other text from the repository,
+   with these explicit exceptions, each quoted and limited to 1,000 characters: the behaviour
+   guidance in `.spokeshave/profile.md` (the `profile` nudge), triage remarks and evidence (returned
+   by `get_finding`), and rule messages of scanner rules. Rule messages are taken from the rule
+   definition without metavariable substitution, so matched source code never appears in them.
 6. **Secrets.** Secret findings show the rule, file and line, never the secret. Scanner output that
    contains secrets is redacted before it is stored or rendered.
 7. **Authors.** Git author identities used for process metrics stay in memory and are reduced to
    counts; they appear in output only with `--show-authors`. Triage ledger entries record the git
    identity of whoever made the decision, as a commit would.
-8. **Writes.** Spokeshave writes only to `.spokeshave/` in the repository, `spokeshave.toml` and
-   `AGENTS.md` (on `init`, when asked), the user cache and state directories, and files named on
-   the command line.
+8. **Writes.** Spokeshave writes only to `.spokeshave/` in the repository; to `spokeshave.toml`,
+   `.gitignore`, `.gitattributes` and `AGENTS.md` or `CLAUDE.md` on `init` (the last two only with
+   `--agents-md`); to the user cache and state directories; and to files named on the command line.
 9. **Supply chain.** Releases are built in GitHub Actions, published to PyPI with trusted
    publishing and build attestations, and tagged from `main` only. Plugin manifests pin the engine
    version they invoke.
@@ -1442,7 +1589,8 @@ trademarks of their owners. "Covered" means "the same kind of capability", not "
 | Production and test classification with overrides | Yes ([§6](#6-analysis-scope)) | M1 |
 | Default excludes plus user excludes | Yes (`scope.default_excludes`, `scope.exclude`) | M1 |
 | Generated and third-party code excluded | Yes | M1 |
-| Component detection, component depth, explicit components | Yes (`maintainability.component_depth`, `maintainability.components`) | M3 |
+| Component depth | Yes (`maintainability.component_depth`) | M1 |
+| Explicit components shared by all models | Yes (`architecture.components`) | M3 |
 | Duplication: literal clones, 6-line threshold, redundant-LOC % | Yes ([§9.1.3](#913-duplication)) | M1 |
 | Unit size, complexity and interfacing risk profiles | Yes, same category edges | M1 |
 | Module coupling (fan-in) risk profile | Yes | M3 |
@@ -1481,7 +1629,7 @@ trademarks of their owners. "Covered" means "the same kind of capability", not "
 | Stacked exit codes per capability | Equivalent: exit 1 with per-model verdicts in JSON and JUnit | M1 |
 | Markdown report (failed, non-urgent, went well, ratings), JSON per model, JUnit | Yes ([§15](#15-output-formats)) | M1 |
 | Static HTML report | Yes | M6 |
-| Pull request comments | Yes, through the GitHub Action; recipes for other platforms | 1.0 |
+| Pull request comments | Yes, through the GitHub Action ([§12.11](#1211-ci)); recipes for other platforms | 1.0 |
 | Detail level | Yes (`--detail-level`) | M1 |
 | Capability selection | Yes (`--models`) | M1 |
 | Multi-repository systems | Equivalent: multi-repository overview from snapshots | M6 |
@@ -1549,7 +1697,7 @@ trademarks of their owners. "Covered" means "the same kind of capability", not "
 
 | Capability | Spokeshave | Milestone |
 |---|---|---|
-| Manifests and lockfiles of 20+ ecosystems | Yes ([§9.5.1](#951-inventory)) | M5 |
+| Manifests and lockfiles of the major package ecosystems | Yes, the formats listed in [§9.5.1](#951-inventory) | M5 |
 | Unmanaged JAR, DLL and JavaScript detection | Yes | M5 |
 | Production-only scope; optional transitive scanning | Yes | M5 |
 | Vulnerabilities, CVSS v4 preferred | Yes, from OSV (which aggregates GitHub, PyPA, RustSec, Go and other advisory databases) | M5 |
@@ -1562,7 +1710,7 @@ trademarks of their owners. "Covered" means "the same kind of capability", not "
 | CycloneDX 1.6 export with risk properties; SPDX export | Yes ([§9.5.4](#954-sbom)) | M5 |
 | CycloneDX and SPDX import with enrichment, merged or SBOM-only | Yes | M5 |
 | Multi-repository open-source overview and library inventory | Yes | M6 |
-| AI technology inventory (LLM SDKs, ML, agent frameworks, MCP, AI infrastructure) | Yes, classified from the dependency inventory | M5 |
+| AI technology inventory (LLM SDKs, ML, agent frameworks, MCP, AI infrastructure) | Yes ([§9.5.5](#955-ai-technology-inventory)) | M5 |
 
 ### A.6 Objectives, reports and portfolio
 
@@ -1600,6 +1748,7 @@ trademarks of their owners. "Covered" means "the same kind of capability", not "
 | Prompt nudges, each toggleable | Yes ([§12.4](#124-nudges)) | M2 |
 | Automatic change check when the agent finishes | Yes, beyond the reference: the Stop hook ([ADR 0003](adr/0003-advisory-by-default.md)) | M2 |
 | Standing instructions in `AGENTS.md` or `CLAUDE.md` | Yes (`spokeshave init --agents-md`) | M2 |
+| Git hooks and the pre-commit framework | Yes, advisory ([§12.10](#1210-git-hooks-and-pre-commit)) | M2 |
 | Claude Code plugin marketplace; Codex plugin; skills for other agents | Yes | M2 |
 | MCP configuration recipes for other agents | Yes, documentation | M2 |
 | Hosted or on-premise MCP deployment | Not applicable: runs on the developer's machine | — |
@@ -1615,24 +1764,25 @@ trademarks of their owners. "Covered" means "the same kind of capability", not "
 | Hotspots | Yes: change activity in prioritised findings and in the overview | M6 |
 | IDE extensions | Equivalent: SARIF output for IDE SARIF viewers; the agent integration | M1 |
 | Offline, local analysis | Yes, by design | M1 |
-| Undocumented platform capabilities (for example cloud-readiness or green-code findings) | Not planned until publicly defined | — |
+| Capabilities without a public definition | Not planned until publicly defined | — |
 
 ## Appendix B. Example outputs
 
 ### B.1 Stop hook report to the agent
 
 ```text
-spokeshave: 3 findings in your change (verdict: failed; maintainability worsened 4.1 → 3.2)
+spokeshave: failed. maintainability worsened (changed code 4.1 → 3.2, objective 3.5)
+model: spokeshave-2026 (uncalibrated), base: origin/main
 
 1. src/checkout/discounts.py:88 apply_discount
-   unit complexity 14 (was 6, guideline ≤ 5) [introduced, medium]
-   Extract the eligibility checks into a function and replace the code-type if-chain with a lookup.
-2. src/checkout/discounts.py:131 and src/cart/pricing.py:40
-   duplicated block of 9 lines, 2 occurrences [introduced, low]
-   Reuse the existing round_money() helper in src/cart/pricing.py instead of copying it.
+   unit complexity 14 (was 6), guideline ≤ 5 [worsened, medium]
+   Extract branches into well-named units, return early, or replace conditionals with a lookup or polymorphism.
+2. src/checkout/discounts.py:131
+   A block of 9 lines occurs 2 times across components (9 redundant lines). [introduced, low]
+   Extract the shared code into one unit and call it from every place that duplicated it.
 3. src/checkout/api.py:22 -> src/db/models.py
-   new dependency checkout -> db bypasses the gateway src/db/repository.py [architecture, NEW]
-   Go through OrderRepository instead of importing the model directly.
+   new dependency checkout -> db bypasses the entry modules of db [BYPASSED_GATEWAY, low]
+   Depend on the component through its entry modules instead of its internals.
 
 Fix the cause. Do not split code arbitrarily, suppress rules, or change tests to make findings
 disappear. If you leave a finding, say why.
@@ -1651,7 +1801,7 @@ disappear. If you leave a finding, say why.
 ### Failed checks
 | Risk | Finding | Details | Location | Action |
 |---|---|---|---|---|
-| 🔴 high | Unit complexity | 14 (was 6) | `src/checkout/discounts.py:88` | Split the eligibility checks |
+| 🟠 medium | Unit complexity | unit complexity 14 (was 6), guideline ≤ 5 | `src/checkout/discounts.py:88` | Extract branches into well-named units, return early, or replace conditionals with a lookup or polymorphism. |
 
 ### Things that went well
 You fixed 2 findings and improved 1.

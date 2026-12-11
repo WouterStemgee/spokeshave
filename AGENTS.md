@@ -29,8 +29,9 @@ Run lint, format, type check and tests before you say a change is done.
   spec in the same change or don't make the change.
 - **Never execute analysed code.** Spokeshave parses source text. It never imports, evaluates or
   builds the repository it analyses, and never runs the project's own scripts.
-- **No network by default.** Code paths that reach the network must be behind the `network` setting
-  (SPEC §16) and covered by a test that proves they stay offline when it is off.
+- **No network by default.** Code paths that reach the network must be behind the
+  `network.enabled` setting or the `--network` flag (SPEC §16) and covered by a test that proves
+  they stay offline when it is off.
 - **Deterministic output.** The same input must give byte-identical reports. Sort everything you
   emit; never include timestamps or absolute paths in findings.
 - **Stable identifiers.** Rule IDs, finding fingerprints, JSON field names and MCP tool names are
@@ -39,7 +40,9 @@ Run lint, format, type check and tests before you say a change is done.
   numbers, so the diff shows exactly what moved.
 - **Type everything.** mypy runs in strict mode. No `Any` without a comment saying why.
 - **Keep units small.** This project dogfoods its own model: aim for functions of at most 15 lines
-  of code, McCabe complexity of at most 5 and at most 4 parameters.
+  of code, McCabe complexity of at most 5 and at most 2 parameters (4 at the very most). Ruff
+  enforces looser hard limits in CI (complexity 8, 5 parameters); the aim is the model's low-risk
+  band.
 
 ## Layout
 

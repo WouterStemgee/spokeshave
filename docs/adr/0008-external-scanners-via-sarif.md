@@ -17,14 +17,18 @@ Most of these tools can emit [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sar
 
 We will integrate external scanners as optional adapters:
 
-1. An adapter knows how to detect the tool on `PATH` (or a configured path), the minimum version,
+1. An adapter knows how to detect the tool on `PATH` (or at a path in the `[tools]` table), the minimum version,
    how to run it read-only on a given set of files or lockfiles, and how to map its results.
-2. SARIF is the interchange format. Adapters for tools without SARIF output convert their JSON.
+2. Spokeshave only runs tools that read source without loading code, plugins or executable
+   configuration from the repository and without network access. Tools that would execute
+   repository-controlled code or need a build (for example ESLint, Clippy, SpotBugs) are supported
+   through SARIF import only.
+3. SARIF is the interchange format. Adapters for tools without SARIF output convert their JSON.
    Users can also feed any SARIF file into Spokeshave (`spokeshave import-sarif`), so any scanner
    works even without a dedicated adapter.
-3. A missing tool is reported once as `not run: <tool> not found (install hint)`, never as an error
+4. A missing tool is reported once as `not run: <tool> not found (install hint)`, never as an error
    finding.
-4. Spokeshave never downloads scanners or rule sets itself. It uses the rules the user configures,
+5. Spokeshave never downloads scanners or rule sets itself. It uses the rules the user configures,
    plus a small set of rules shipped in this repository under the Apache-2.0 license.
 
 ## Consequences

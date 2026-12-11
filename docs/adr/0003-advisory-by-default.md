@@ -23,10 +23,11 @@ is cheap but unreliable.
 We will ship three hook modes, selected by the `agent.mode` setting:
 
 - `continue-once` (default): the Stop hook runs the change check; if there are findings the agent
-  has not seen for this exact change, it returns them so the agent continues once with the
-  findings in hand. It never continues twice for the same change fingerprint, and never when the
-  agent's runtime reports that a stop hook is already active. The agent decides what to fix and
-  must say why it leaves anything.
+  has not seen for this exact change, it returns them so the agent continues with the findings in
+  hand. It continues at most once per user prompt (a flag in the session state, reset when the user
+  sends the next prompt), never twice for the same change fingerprint, and never when the runtime
+  reports that a stop hook is already active. The agent decides what to fix and must say why it
+  leaves anything.
 - `notify`: the Stop hook shows a one-line summary to the user and queues the full report for the
   agent's next prompt. The turn ends normally.
 - `off`: no Stop hook; only the nudge and the on-demand tools.

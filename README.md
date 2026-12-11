@@ -10,20 +10,21 @@ Coding agents write code that works and passes its tests, and quietly leave behi
 copy-pasted blocks, tangled dependencies and risky packages. Spokeshave measures that, locally, and
 tells the agent exactly what *its own change* made worse, at the moment it can still fix it.
 
-> **Status: pre-alpha.** The [specification](docs/SPEC.md) is complete. The implementation is
-> being built milestone by milestone; see the [roadmap](docs/ROADMAP.md). Nothing is released to
-> PyPI yet.
+> **Status: pre-alpha.** The [specification](docs/SPEC.md) is a complete first draft. The
+> implementation is being built milestone by milestone; see the [roadmap](docs/ROADMAP.md). Nothing
+> is released to PyPI yet.
 
 ## What it does
 
 - **Change guardrail.** When your agent finishes a turn, Spokeshave compares the changed code with
   the base revision and hands the agent a short, prioritised list of what got worse: units that grew
   too long or too complex, new duplication, new dependency cycles, security findings on new lines,
-  risky new dependencies. The agent fixes them or says why not. Nothing is ever blocked.
-- **An open quality model.** Maintainability ratings from LOC-weighted risk profiles (unit size,
-  unit complexity, unit interfacing, duplication, module coupling, component independence,
-  component entanglement, volume), architecture structure ratings per directory, and findings-based
-  models for security, reliability and open-source health. Every definition and threshold is
+  risky new dependencies. The agent fixes them or says why not. Commits and pushes are never
+  blocked, and the agent is handed findings at most once per prompt.
+- **An open quality model.** Maintainability ratings for unit size, unit complexity, unit
+  interfacing, duplication, module coupling, component independence and component entanglement,
+  architecture ratings per directory, and findings-based models for security, reliability and
+  open-source health. Every definition and threshold is
   documented in the [spec](docs/SPEC.md#9-quality-models).
 - **Diagnose, fix, triage.** Agent skills find the single most valuable refactoring, carry it out
   safely on a branch with verification, and triage security and dependency findings into a

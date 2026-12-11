@@ -19,7 +19,7 @@ We will:
 
 1. Never send telemetry, usage data or crash reports. There is no opt-in either; the code does not
    exist.
-2. Make no network requests unless `network = true` is set in configuration or `--network` is
+2. Make no network requests unless `network.enabled = true` is set in configuration or `--network` is
    passed. Every capability that needs the network says so in its output when it is skipped
    (`not run: needs network`).
 3. When the network is allowed, only contact the public data sources listed in SPEC §16 (OSV,
