@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -186,19 +187,37 @@ def _volume(items: list[AnalysedFile], duplication: DuplicationResult) -> CodeVo
     return CodeVolume(tuple(units), dict(loc), dict(redundant))
 
 
+# Stands in for a file larger than MAX_FILE_BYTES, which is never read. The NUL byte makes it
+# binary, so it is classified as excluded (SPEC §6.2).
+TOO_LARGE = b"\0"
+
+
+def read_file(file: Path) -> bytes | None:
+    """A working-tree file's content as git would store it, without reading oversized files."""
+    if file.is_symlink():
+        return os.readlink(file).encode()  # git stores the link target
+    if not file.is_file():
+        return None
+    return TOO_LARGE if file.stat().st_size > MAX_FILE_BYTES else file.read_bytes()
+
+
 def working_tree_sources(repo: Path) -> dict[str, bytes]:
     """Read every tracked and untracked, non-ignored file of the working tree."""
     sources: dict[str, bytes] = {}
     for path in git.list_files(repo):
-        file = repo / path
-        if file.is_file() and not file.is_symlink():
-            sources[path] = file.read_bytes()
+        content = read_file(repo / path)
+        if content is not None:
+            sources[path] = content
     return sources
 
 
 def revision_sources(repo: Path, rev: str) -> dict[str, bytes]:
-    """Read every file of a commit without checking it out."""
-    return git.read_blobs(repo, rev, git.list_tree(repo, rev))
+    """Read every file of a commit without checking it out; oversized files are not read."""
+    sizes = git.list_tree(repo, rev)
+    small = [path for path, size in sizes.items() if size <= MAX_FILE_BYTES]
+    blobs = git.read_blobs(repo, rev, small)
+    oversized = {path: TOO_LARGE for path, size in sizes.items() if size > MAX_FILE_BYTES}
+    return {**oversized, **blobs}
 
 
 def unit_findings(snapshot: Snapshot) -> list[Finding]:

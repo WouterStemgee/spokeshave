@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -15,6 +14,7 @@ from spokeshave.analysis import (
     analyse_sources,
     duplication_findings,
     rated_facts,
+    read_file,
     revision_sources,
     scope_rules,
     unit_finding,
@@ -111,13 +111,7 @@ def snapshots(
 
 
 def _disk_reader(repo: Path) -> Callable[[str], bytes | None]:
-    def read(path: str) -> bytes | None:
-        file = repo / path
-        if file.is_symlink():
-            return os.readlink(file).encode()  # what git stores for a symbolic link
-        return file.read_bytes() if file.is_file() else None
-
-    return read
+    return lambda path: read_file(repo / path)
 
 
 def _index_reader(repo: Path) -> Callable[[str], bytes | None]:
@@ -370,9 +364,9 @@ class _Ratings:
 def _ratings(change: Change, base: Snapshot, work: Snapshot) -> _Ratings:
     modified = [item for item in change.files if item.status in ("modified", "renamed")]
     kept = [item.path for item in change.files if item.status != "deleted"]
-    deleted = [item.path for item in change.files if item.status == "deleted"]
+    before = [item.base_path or item.path for item in change.files if item.status != "added"]
     production_changed = any(_has_code(work, path) for path in kept) or any(
-        _has_code(base, path) for path in deleted
+        _has_code(base, path) for path in before
     )
     return _Ratings(
         system_at_base=base.ratings(),
@@ -464,6 +458,8 @@ def _describe(outcome: _Outcome, ratings: _Ratings, objective: float) -> str:
     rating = _shown(_rating(ratings.new_and_changed))
     if outcome.status == "unknown" and not ratings.production_changed:
         return "no production code changed"
+    if outcome.status == "unknown" and _rating(ratings.new_and_changed) is None:
+        return "the change only removed production code"
     if outcome.status in ("achieved", "unknown"):
         reason = "" if outcome.status == "achieved" else "; no base revision to compare with"
         return f"new and changed code {rating}, objective {objective:.1f}{reason}"

@@ -133,14 +133,15 @@ def _untracked(repo: Path) -> list[str]:
     return [path for path in output.split("\0") if path]
 
 
-def list_tree(repo: Path, rev: str) -> list[str]:
-    """Return the files (blobs) in a commit's tree, sorted; submodules are left out."""
-    paths = []
-    for entry in _text(repo, "ls-tree", "-r", "-z", rev).split("\0"):
+def list_tree(repo: Path, rev: str) -> dict[str, int]:
+    """Return the files (blobs) in a commit's tree with their sizes; submodules are left out."""
+    sizes = {}
+    for entry in _text(repo, "ls-tree", "-r", "-l", "-z", rev).split("\0"):
         info, _, path = entry.partition("\t")
-        if path and info.split(" ")[1] == "blob":
-            paths.append(path)
-    return sorted(paths)
+        fields = info.split()
+        if path and fields[1] == "blob":
+            sizes[path] = int(fields[3])
+    return dict(sorted(sizes.items()))
 
 
 def show_file(repo: Path, rev: str, path: str) -> bytes | None:

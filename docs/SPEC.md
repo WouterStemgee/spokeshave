@@ -858,7 +858,7 @@ Objectives are targets in `[objectives]` ([§14](#14-configuration)):
 | `maintainability` | 3.5 | rating |
 | `new_and_changed_code` | the `maintainability` objective | rating |
 | per maintainability property, for example `unit_complexity` | none | rating |
-| `test_code_ratio` | none | percentage |
+| `test_code_ratio` | none | percentage (evaluated in analyses and reports, not in change verdicts) |
 | `architecture` | 3.5 | rating |
 | per architecture property | none | rating |
 | `security_max_severity` | `high` (no critical findings) | severity |

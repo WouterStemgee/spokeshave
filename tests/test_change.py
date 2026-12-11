@@ -277,3 +277,22 @@ def test_explicit_missing_base_is_an_error(git_repo: GitRepo) -> None:
     repo = git_repo({"app.py": SIMPLE})
     with pytest.raises(BaseRefError):
         _check(repo, base="origin/develop")
+
+
+def test_emptying_a_file_counts_as_a_production_change(git_repo: GitRepo) -> None:
+    repo = git_repo({"app.py": SIMPLE + COMPLEX_BODY})
+    write(repo, {"app.py": ""})
+
+    result = _check(repo)
+
+    assert result.verdicts[0].detail == "the change only removed production code"
+    assert {finding.change for finding in result.resolved} == {"fixed"}
+
+
+def test_oversized_files_are_excluded_without_being_read(git_repo: GitRepo) -> None:
+    repo = git_repo({"app.py": SIMPLE})
+    write(repo, {"big.py": "x = 1\n" * 200_000})
+
+    result = _check(repo)
+
+    assert result.findings == []
