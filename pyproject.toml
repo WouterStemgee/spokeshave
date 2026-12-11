@@ -35,7 +35,9 @@ classifiers = [
   "Topic :: Software Development :: Quality Assurance",
   "Typing :: Typed",
 ]
-dependencies = []
+dependencies = [
+    "lizard>=1.26.1,<1.27",
+]
 
 [project.urls]
 Homepage = "https://github.com/WouterStemgee/spokeshave"
@@ -49,6 +51,7 @@ spokeshave = "spokeshave.cli:main"
 
 [dependency-groups]
 dev = [
+  "hypothesis>=6.170",
   "mypy>=2.4",
   "pytest>=9.0",
   "ruff>=0.17",
@@ -64,6 +67,7 @@ packages = ["src/spokeshave"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
+extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
 select = [
@@ -84,6 +88,9 @@ select = [
   "UP",   # pyupgrade
   "W",    # pycodestyle warnings
 ]
+ignore = [
+  "S105", # "hardcoded password" fires on every comparison with a variable named token
+]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 8
@@ -93,15 +100,21 @@ max-args = 5
 max-positional-args = 4
 
 [tool.ruff.lint.per-file-ignores]
+"src/spokeshave/git.py" = [
+  "S603", # git plumbing runs fixed argument lists, never a shell
+  "S607", # git is resolved from PATH on purpose
+]
 "tests/**" = [
   "S101",    # assert is how pytest works
   "S603",    # tests run the CLI as a subprocess on purpose
+  "S607",    # tests drive git from PATH
   "PLR2004", # literal expected values are clearer in tests
 ]
 
 [tool.mypy]
 strict = true
 files = ["src", "tests"]
+exclude = ["^tests/fixtures/"]
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
 
@@ -110,3 +123,7 @@ testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
 filterwarnings = ["error"]
+
+[[tool.mypy.overrides]]
+module = ["lizard", "lizard_languages", "lizard_languages.*"]
+ignore_missing_imports = true

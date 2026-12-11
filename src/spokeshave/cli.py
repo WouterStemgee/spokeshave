@@ -1,26 +1,286 @@
-"""Command-line entry point."""
+"""Command-line entry point (SPEC §13)."""
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+import json
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
 
-from spokeshave import __version__
+from spokeshave import __version__, git, report
+from spokeshave.change import CheckResult, detect_change, run_check
+from spokeshave.config import Config, ConfigError, load_config
+from spokeshave.findings import RULES, severity_rank
+from spokeshave.model import Model, ModelError, load_model
+from spokeshave.setup import diagnose, initialise
+from spokeshave.system import (
+    analyse_repository,
+    ratings_dict,
+    render_ratings_text,
+    render_system_text,
+    system_json,
+)
+
+EXIT_OK = 0
+EXIT_FAIL_ON = 1
+EXIT_USAGE = 2
+EXIT_INTERNAL = 3
+MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
+AVAILABLE_MODELS = ("maintainability",)
+
+
+class UsageError(Exception):
+    """Wrong arguments or environment; exit with status 2."""
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the top-level argument parser."""
+    """Build the argument parser with all subcommands."""
     parser = argparse.ArgumentParser(
         prog="spokeshave",
         description="Open, local-first code quality guardrails for coding agents.",
     )
     parser.add_argument("--version", action="version", version=f"spokeshave {__version__}")
+    parser.add_argument("-C", "--repo", type=Path, default=Path.cwd(), help="repository to analyse")
+    parser.add_argument("--network", action="store_true", help="allow network access for this run")
+    parser.add_argument("--verbose", action="store_true", help="explain what is being done")
+    commands = parser.add_subparsers(dest="command", metavar="command")
+    _add_check(commands)
+    _add_simple(
+        commands, "analyze", "analyse the whole system and write .spokeshave/reports/latest.json"
+    )
+    ratings = _add_simple(commands, "ratings", "show maintainability ratings")
+    ratings.add_argument("--format", choices=("text", "json"), default="text")
+    _add_findings(commands)
+    explain = commands.add_parser("explain", help="explain a rule")
+    explain.add_argument("rule", choices=sorted(RULES))
+    _add_simple(commands, "init", "write spokeshave.toml and ignore local state in .gitignore")
+    _add_simple(commands, "doctor", "show configuration, languages and available capabilities")
     return parser
+
+
+def _add_simple(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser], name: str, text: str
+) -> argparse.ArgumentParser:
+    return commands.add_parser(name, help=text, description=text)
+
+
+def _add_check(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    check = commands.add_parser("check", help="check the current change against its base revision")
+    check.add_argument("--base", help="base branch (default: from configuration, then origin/HEAD)")
+    check.add_argument(
+        "--staged", action="store_true", help="judge the index instead of the working tree"
+    )
+    check.add_argument("--models", default="maintainability", help="comma-separated models to run")
+    check.add_argument("--format", choices=report.FORMATS, default="text")
+    check.add_argument(
+        "--out", type=Path, help="also write feedback.md, <model>.json, junit.xml, report.sarif"
+    )
+    check.add_argument("--detail-level", choices=("default", "full"), default="default")
+    check.add_argument("--max-findings", type=int)
+    check.add_argument(
+        "--fail-on",
+        help="comma-separated: objectives, architecture, or a severity (low ... critical)",
+    )
+
+
+def _add_findings(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    findings = commands.add_parser("findings", help="list findings of the whole system")
+    findings.add_argument("--property")
+    findings.add_argument("--severity", choices=("low", "medium", "high", "critical"))
+    findings.add_argument("--format", choices=("text", "json", "sarif"), default="text")
+    findings.add_argument("--limit", type=int, default=50)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the process exit code."""
     parser = build_parser()
-    parser.parse_args(argv)
-    parser.print_help()
-    return 0
+    args = parser.parse_args(argv)
+    if args.command is None:
+        parser.print_help()
+        return EXIT_OK
+    _use_utf8_output()
+    try:
+        return _COMMANDS[args.command](args)
+    except (UsageError, ConfigError, ModelError, git.BaseRefError) as error:
+        print(f"spokeshave: {error}", file=sys.stderr)
+        return EXIT_USAGE
+    except Exception as error:  # an internal error must still exit with the documented code
+        print(f"spokeshave: internal error: {type(error).__name__}: {error}", file=sys.stderr)
+        return EXIT_INTERNAL
+
+
+def _use_utf8_output() -> None:
+    """Reports contain characters such as ≤ and →; never crash on a narrow console encoding."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+def _repository(args: argparse.Namespace) -> tuple[Path, Config]:
+    repo = git.repo_root(Path(args.repo).resolve())
+    if repo is None:
+        raise UsageError(f"not a git repository: {args.repo}")
+    return repo, load_config(repo)
+
+
+def _model(config: Config) -> Model:
+    return load_model(str(config.get("model", "name")), config.get("model", "thresholds") or None)
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    repo, config = _repository(args)
+    models = _requested_models(args.models)
+    _fail_on_conditions(args.fail_on)  # validate before doing any work
+    change = detect_change(
+        repo, args.base or config.get("project", "base") or None, staged=args.staged
+    )
+    result = run_check(repo, config, _model(config), change, models=tuple(models))
+    result.notes += [
+        f"not run: {name} arrives in a later release"
+        for name in models
+        if name not in AVAILABLE_MODELS
+    ]
+    limit = _limit(args, config)
+    print(_render_check(result, args.format, limit), end="")
+    if args.out:
+        _write_outputs(args.out, result, limit)
+    return EXIT_FAIL_ON if _fail_on_matched(args.fail_on, result) else EXIT_OK
+
+
+def _requested_models(text: str) -> list[str]:
+    names = [name.strip() for name in text.split(",") if name.strip()]
+    unknown = [name for name in names if name not in MODELS]
+    if unknown:
+        raise UsageError(f"unknown model: {', '.join(unknown)}")
+    return names
+
+
+def _limit(args: argparse.Namespace, config: Config) -> int:
+    if args.detail_level == "full":
+        return sys.maxsize
+    return int(args.max_findings or config.get("agent", "max_findings"))
+
+
+def _render_check(result: CheckResult, fmt: str, limit: int) -> str:
+    renderers: dict[str, Callable[[], str]] = {
+        "text": lambda: report.render_text(result, limit),
+        "json": lambda: report.render_json(result),
+        "markdown": lambda: report.render_markdown(result, limit),
+        "sarif": lambda: report.render_sarif(result.findings),
+        "junit": lambda: report.render_junit(result),
+        "github": lambda: report.render_github(result.findings),
+    }
+    return renderers[fmt]()
+
+
+def _write_outputs(directory: Path, result: CheckResult, limit: int) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "feedback.md").write_text(report.render_markdown(result, limit), encoding="utf-8")
+    (directory / "maintainability.json").write_text(report.render_json(result), encoding="utf-8")
+    (directory / "junit.xml").write_text(report.render_junit(result), encoding="utf-8")
+    (directory / "report.sarif").write_text(report.render_sarif(result.findings), encoding="utf-8")
+
+
+FAIL_ON_SEVERITIES = ("low", "medium", "high", "critical")
+
+
+def _fail_on_conditions(fail_on: str | None) -> list[str]:
+    conditions = [item.strip() for item in (fail_on or "").split(",") if item.strip()]
+    unknown = [
+        item
+        for item in conditions
+        if item not in ("objectives", "architecture", *FAIL_ON_SEVERITIES)
+    ]
+    if unknown:
+        raise UsageError(f"--fail-on: unknown condition {', '.join(unknown)}")
+    return conditions
+
+
+def _fail_on_matched(fail_on: str | None, result: CheckResult) -> bool:
+    """Evaluate ``--fail-on`` (SPEC §11.4): any listed condition fails the command."""
+    return any(_condition_holds(condition, result) for condition in _fail_on_conditions(fail_on))
+
+
+def _condition_holds(condition: str, result: CheckResult) -> bool:
+    worse = [finding for finding in result.findings if finding.change in ("introduced", "worsened")]
+    if condition == "objectives":
+        return result.failed
+    if condition == "architecture":
+        return any(finding.model == "architecture" for finding in worse)
+    return any(severity_rank(finding.severity) >= severity_rank(condition) for finding in worse)
+
+
+def _cmd_analyze(args: argparse.Namespace) -> int:
+    repo, config = _repository(args)
+    result = analyse_repository(repo, config, _model(config))
+    target = repo / ".spokeshave" / "reports" / "latest.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(system_json(result), encoding="utf-8")
+    print(render_system_text(result, limit=10), end="")
+    print(f"\nreport: {target.relative_to(repo).as_posix()}")
+    return EXIT_OK
+
+
+def _cmd_ratings(args: argparse.Namespace) -> int:
+    repo, config = _repository(args)
+    result = analyse_repository(repo, config, _model(config))
+    if args.format == "json":
+        print(json.dumps(ratings_dict(result), indent=2, sort_keys=True))
+    else:
+        print(render_ratings_text(result), end="")
+    return EXIT_OK
+
+
+def _cmd_findings(args: argparse.Namespace) -> int:
+    repo, config = _repository(args)
+    result = analyse_repository(repo, config, _model(config))
+    findings = [
+        finding
+        for finding in result.findings
+        if (args.property is None or finding.prop == args.property)
+        and (
+            args.severity is None or severity_rank(finding.severity) >= severity_rank(args.severity)
+        )
+    ][: args.limit]
+    if args.format == "json":
+        print(json.dumps([finding.to_dict() for finding in findings], indent=2, sort_keys=True))
+    elif args.format == "sarif":
+        print(report.render_sarif(findings), end="")
+    else:
+        for finding in findings:
+            where = f"{finding.location.path}:{finding.location.start_line}"
+            print(f"{finding.severity:<8} {where} {finding.message}")
+    return EXIT_OK
+
+
+def _cmd_explain(args: argparse.Namespace) -> int:
+    rule = RULES[args.rule]
+    print(f"{rule.rule_id}: {rule.title}\n\n{rule.definition}\n\nHow to fix: {rule.guidance}")
+    return EXIT_OK
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    repo, _ = _repository(args)
+    for line in initialise(repo):
+        print(line)
+    return EXIT_OK
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    repo, config = _repository(args)
+    for line in diagnose(repo, config):
+        print(line)
+    return EXIT_OK
+
+
+_COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "check": _cmd_check,
+    "analyze": _cmd_analyze,
+    "ratings": _cmd_ratings,
+    "findings": _cmd_findings,
+    "explain": _cmd_explain,
+    "init": _cmd_init,
+    "doctor": _cmd_doctor,
+}

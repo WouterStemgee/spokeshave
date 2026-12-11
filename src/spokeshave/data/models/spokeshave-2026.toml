@@ -1,0 +1,40 @@
+# Quality model spokeshave-2026 (SPEC §9).
+#
+# The risk-category edges and the 4-star limits are the values published in public
+# maintainability guidance for producers (SPEC §21). The 5-, 3- and 2-star points are derived from
+# the 4-star limits with the factors below until the open benchmark calibrates them (ADR 0006).
+
+name = "spokeshave-2026"
+calibrated = false
+
+[derivation]
+five = 0.5
+three = 1.5
+two = 2.25
+
+# Upper bounds (inclusive) of the low, moderate and high risk categories.
+[risk_categories]
+unit_size = [15, 30, 60]
+unit_complexity = [5, 10, 25]
+unit_interfacing = [2, 4, 6]
+module_coupling = [10, 20, 50]
+
+# Maximum percentage of LOC in moderate-or-worse, high-or-worse and very-high risk for 4 stars.
+[four_star.profiles]
+unit_size = [48.0, 24.2, 9.1]
+unit_complexity = [20.7, 7.5, 1.1]
+unit_interfacing = [15.4, 3.4, 0.9]
+module_coupling = [9.7, 5.3, 1.8]
+
+# Maximum percentage for 4 stars of system-level "lower is better" values.
+[four_star.system]
+duplication = 5.8
+component_exposure = 5.5        # 100% minus the published minimum of 94.5% hidden code
+component_entanglement = 5.0    # Spokeshave's own: the published limit uses a non-public normalisation
+
+[sub_characteristics]
+analysability = ["duplication", "unit_size"]
+modifiability = ["duplication", "unit_complexity", "module_coupling"]
+testability = ["unit_complexity", "component_independence"]
+modularity = ["module_coupling", "component_entanglement", "component_independence"]
+reusability = ["unit_size", "unit_interfacing"]

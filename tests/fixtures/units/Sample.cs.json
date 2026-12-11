@@ -1,0 +1,13 @@
+{
+  "loc": 15,
+  "units": [
+    {
+      "name": "Sample::Score",
+      "start_line": 8,
+      "end_line": 15,
+      "loc": 8,
+      "mccabe": 4,
+      "parameters": 3
+    }
+  ]
+}

@@ -115,7 +115,7 @@ These definitions are normative. Metrics in [§9](#9-quality-models) are defined
 | **Source root** | A directory below the repository root whose contents are analysed. Default: the repository root. A repository MAY have several. |
 | **File category** | Every file in a source root is exactly one of: `production`, `test`, `generated`, `vendored`, `excluded`, or `non-code` ([§6](#6-analysis-scope)). Only `production` code counts towards ratings by default. |
 | **Line of code (LOC)** | A physical line that contains at least one character that is neither whitespace nor part of a comment. Blank lines and comment-only lines are not LOC. A line with code and a trailing comment is one LOC. LOC is counted with the reference extractor's tokenizer ([§8](#8-language-support)), so comment markers inside strings are not comments, and standalone string literals used as documentation (Python docstrings) count as comments. |
-| **Unit** | The smallest separately invocable piece of code with a body: a function, method, constructor or property accessor, including nested functions and, in languages where they have a block body (for example JavaScript callbacks), anonymous functions. Expression lambdas without a block body belong to their enclosing unit. A nested unit's lines and decision points are *not* counted in the unit that encloses it. Code outside any unit (module-level statements, field initialisers) belongs to no unit. |
+| **Unit** | The smallest separately invocable piece of code: a function, method, constructor or property accessor, including nested functions. Anonymous functions are separate units, named `(anonymous)`, where the reference extractor reports them (for example JavaScript and TypeScript function expressions and arrow functions); otherwise (for example Python lambdas) they belong to their enclosing unit. A nested unit's lines and decision points are not counted in the unit that encloses it, except the line on which the nested unit starts, which counts for both. Code outside any unit (module-level statements, field initialisers) belongs to no unit. |
 | **Module** | A source file. Language-specific nuances (for example several classes in one file) do not change this. |
 | **Component** | A directory together with everything below it. The *top-level components* used by component-level maintainability properties are the directories `maintainability.component_depth` levels below each source root, or the components defined explicitly in `architecture.components` ([§14](#14-configuration)). Files in a directory shallower than the component depth belong to a top-level component named after their own directory; files directly in a source root form the component `(root)`. |
 | **System** | All `production` code in all source roots of the repository, as measured at one revision. |
@@ -226,9 +226,11 @@ The base revision is resolved in this order:
 3. The remote default branch, from `refs/remotes/origin/HEAD`.
 4. `origin/main`, `origin/master`, `main`, `master`, the first that exists.
 
-The base revision is the merge base of `HEAD` and that ref. If there is none (unrelated histories,
-a repository without commits), every file is new. Spokeshave MUST NOT fetch, pull or check out
-anything.
+A base named on the command line or in configuration that does not exist is a usage error (exit
+2); Spokeshave never silently falls back. The base revision is the merge base of `HEAD` and that ref.
+If there is none (unrelated histories, a repository without commits), every file is new. Spokeshave
+MUST NOT fetch, pull or check out anything, and diffs ignore the user's git display settings (colour,
+external diff and text conversion drivers).
 
 ### 7.2 Changed files and lines
 
@@ -236,7 +238,9 @@ A change consists of every file whose content differs between the base revision 
 tree, including staged, unstaged and untracked non-ignored files. `--staged` restricts the working
 side to the index. For each changed file Spokeshave records:
 
-- its status (`added`, `modified`, `deleted`, `renamed` with similarity ≥ 50%),
+- its status (`added`, `modified`, `deleted`, `renamed` with similarity ≥ 50%; renames to untracked
+  files are detected too, through a temporary copy of the index, so the user's index is never
+  changed),
 - the added and modified line ranges in the working version, and the working-version lines next
   to which lines were deleted,
 - the base path (for renames) and base content (read with `git show <base>:<path>`).
@@ -338,8 +342,9 @@ For module coupling, a module's weight is its LOC.
 
 Duplication is detected on the **comparable lines** of each production file: its lines of code,
 with leading and trailing whitespace removed (whitespace inside a line is significant), excluding
-lines that start an import, include, using or package declaration. Blank and comment-only lines are
-not lines of code, so a clone may span them.
+lines that start an import, include, using or package declaration; when such a line opens a bracket
+it does not close (`import (`, `import {`, `from x import (`), every line up to the closing bracket is
+excluded too. Blank and comment-only lines are not lines of code, so a clone may span them.
 
 1. A **window** is a run of 6 consecutive comparable lines of one file. A window counts only if at
    least 3 of its lines contain a letter or digit, so runs of closing brackets never form a clone.
@@ -853,7 +858,7 @@ Objectives are targets in `[objectives]` ([§14](#14-configuration)):
 | `maintainability` | 3.5 | rating |
 | `new_and_changed_code` | the `maintainability` objective | rating |
 | per maintainability property, for example `unit_complexity` | none | rating |
-| `test_code_ratio` | none | percentage |
+| `test_code_ratio` | none | percentage (evaluated in analyses and reports, not in change verdicts) |
 | `architecture` | 3.5 | rating |
 | per architecture property | none | rating |
 | `security_max_severity` | `high` (no critical findings) | severity |
@@ -963,7 +968,9 @@ A fingerprint identifies a finding across unrelated edits, so triage decisions s
 the SHA-256 of a canonical string:
 
 - unit findings: rule, path, the unit's qualified name, its parameter count, and its ordinal among
-  units of the same file with the same name and parameter count (by start line);
+  units of the same file with the same name and parameter count (by start line). The qualified name
+  is the reference extractor's name, qualified with the enclosing classes where it leaves them out
+  (Python, from indentation) and with the receiver type for Go methods;
 - module findings: rule, path;
 - duplication: rule and the sorted hashes of the clone class's duplicated windows;
 - component entanglement and architecture: rule, source component, target component;
@@ -1045,7 +1052,8 @@ A working-tree unit matches a base unit when, in order of preference:
    tokens of the units' source lines.
 
 Within each rule, candidates are taken in order of start line; ties between candidate base units go
-to the closest start line, then the smaller name. Each base unit matches at most once. Unmatched
+to the closest start line, measured after moving the base unit's start line through the diff between
+the two versions (so code inserted above does not change the pairing), then the smaller name. Each base unit matches at most once. Unmatched
 working-tree units are new. A unit is changed when any of its lines are added or modified, or lines
 were deleted inside it.
 
@@ -1054,7 +1062,7 @@ were deleted inside it.
 | Model | Reported as `introduced` or `worsened` when |
 |---|---|
 | Maintainability, unit properties | a new unit is above low risk; or a changed unit's risk category is higher than at the base revision; or a changed unit's metric grew by more than 25% while staying above low risk |
-| Maintainability, duplication | a clone class with at least one instance overlapping added lines that did not exist at the base revision |
+| Maintainability, duplication | a clone class with an instance overlapping changed lines that is new (introduced), or whose redundant lines grew compared with the base clone classes sharing its windows (worsened) |
 | Maintainability, module coupling | a module whose fan-in crossed into a higher risk category because of the change |
 | Architecture | a dependency qualified `UNDESIRABLE`, `CYCLIC`, `BYPASSED_GATEWAY` or `NEW` ([§9.2.7](#927-rules-and-drift)) |
 | Security, reliability | a finding on an added or modified line that did not exist at the base revision |

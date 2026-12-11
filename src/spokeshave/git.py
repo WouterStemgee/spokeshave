@@ -1,0 +1,270 @@
+"""Read-only git plumbing. Spokeshave never fetches, checks out or writes repository state."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+_BASE_CANDIDATES = ("origin/main", "origin/master", "main", "master")
+_BATCH_HEADER_FIELDS = 3  # "<object id> <type> <size>"
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+# Diffs must look the same whatever the user's git configuration says.
+_DIFF_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "-M50%")
+_GLOBAL_OPTIONS = ("--literal-pathspecs", "-c", "core.quotePath=false", "-c", "color.ui=never")
+
+
+class GitError(RuntimeError):
+    """A git command failed."""
+
+
+class BaseRefError(ValueError):
+    """The base branch named on the command line or in configuration does not exist."""
+
+
+@dataclass(frozen=True)
+class FileChange:
+    """A file that differs between the base revision and the working side of a change."""
+
+    status: str  # "added", "modified", "deleted" or "renamed"
+    path: str
+    base_path: str | None
+
+
+@dataclass(frozen=True)
+class Diff:
+    """How to diff the working side against the base: the side and the environment for git."""
+
+    staged: bool
+    env: Mapping[str, str] = field(default_factory=dict)
+
+
+def _git(
+    repo: Path, *args: str, env: Mapping[str, str] | None = None, stdin: bytes | None = None
+) -> bytes:
+    environment = {**os.environ, **env} if env else None
+    result = subprocess.run(
+        ["git", *_GLOBAL_OPTIONS, "-C", str(repo), *args],
+        capture_output=True,
+        check=False,
+        env=environment,
+        input=stdin,
+    )
+    if result.returncode != 0:
+        message = result.stderr.decode("utf-8", "replace").strip()
+        raise GitError(f"git {' '.join(args)}: {message}")
+    return result.stdout
+
+
+def _text(repo: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
+    return _git(repo, *args, env=env).decode("utf-8", "replace")
+
+
+def repo_root(path: Path) -> Path | None:
+    """Return the root of the git working tree containing ``path``, or ``None``."""
+    try:
+        return Path(_text(path, "rev-parse", "--show-toplevel").strip())
+    except (GitError, OSError):
+        return None
+
+
+def rev_exists(repo: Path, rev: str) -> bool:
+    """Return whether ``rev`` names a commit."""
+    try:
+        _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    except GitError:
+        return False
+    return True
+
+
+def head(repo: Path) -> str | None:
+    """Return the commit id of ``HEAD``, or ``None`` in a repository without commits."""
+    if not rev_exists(repo, "HEAD"):
+        return None
+    return _text(repo, "rev-parse", "HEAD^{commit}").strip()
+
+
+def default_remote_branch(repo: Path) -> str | None:
+    """Return the remote default branch from ``refs/remotes/origin/HEAD``, if set."""
+    try:
+        ref = _text(repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").strip()
+    except GitError:
+        return None
+    return ref or None
+
+
+def resolve_base_ref(repo: Path, configured: str | None) -> str | None:
+    """Resolve the base branch (SPEC §7.1). An explicit base that does not exist is an error."""
+    if configured:
+        if not rev_exists(repo, configured):
+            raise BaseRefError(f"base branch not found: {configured}")
+        return configured
+    remote_default = default_remote_branch(repo)
+    candidates = ([remote_default] if remote_default else []) + list(_BASE_CANDIDATES)
+    return next((ref for ref in candidates if rev_exists(repo, ref)), None)
+
+
+def merge_base(repo: Path, ref: str) -> str | None:
+    """Return the merge base of ``HEAD`` and ``ref``, or ``None`` if there is none."""
+    if head(repo) is None:
+        return None
+    try:
+        return _text(repo, "merge-base", "HEAD", ref).strip() or None
+    except GitError:
+        return None
+
+
+def list_files(repo: Path, *, staged: bool = False) -> list[str]:
+    """Return tracked and untracked, non-ignored files (only the index when ``staged``)."""
+    args = ["ls-files", "--cached", "-z"]
+    if not staged:
+        args[2:2] = ["--others", "--exclude-standard"]
+    return sorted({path for path in _text(repo, *args).split("\0") if path})
+
+
+def _untracked(repo: Path) -> list[str]:
+    output = _text(repo, "ls-files", "--others", "--exclude-standard", "-z")
+    return [path for path in output.split("\0") if path]
+
+
+def list_tree(repo: Path, rev: str) -> dict[str, int]:
+    """Return the files (blobs) in a commit's tree with their sizes; submodules are left out."""
+    sizes = {}
+    for entry in _text(repo, "ls-tree", "-r", "-l", "-z", rev).split("\0"):
+        info, _, path = entry.partition("\t")
+        fields = info.split()
+        if path and fields[1] == "blob":
+            sizes[path] = int(fields[3])
+    return dict(sorted(sizes.items()))
+
+
+def show_file(repo: Path, rev: str, path: str) -> bytes | None:
+    """Return the content of ``path`` at ``rev`` (``""`` for the index), or ``None``."""
+    try:
+        return _git(repo, "cat-file", "blob", f"{rev}:{path}")
+    except GitError:
+        return None
+
+
+def index_content(repo: Path, path: str) -> bytes | None:
+    """Return the staged content of ``path``."""
+    return show_file(repo, "", path)
+
+
+def read_blobs(repo: Path, rev: str, paths: list[str]) -> dict[str, bytes]:
+    """Read many files of one revision with a single ``git cat-file --batch`` process."""
+    simple = [path for path in paths if "\n" not in path]
+    blobs = _parse_batch(_batch(repo, rev, simple), simple) if simple else {}
+    for path in paths:
+        if "\n" in path and (content := show_file(repo, rev, path)) is not None:
+            blobs[path] = content
+    return blobs
+
+
+def _batch(repo: Path, rev: str, paths: list[str]) -> bytes:
+    request = "".join(f"{rev}:{path}\n" for path in paths).encode()
+    return _git(repo, "cat-file", "--batch", stdin=request)
+
+
+def _parse_batch(output: bytes, paths: list[str]) -> dict[str, bytes]:
+    blobs: dict[str, bytes] = {}
+    offset = 0
+    for path in paths:
+        header_end = output.index(b"\n", offset)
+        header = output[offset:header_end].split()
+        offset = header_end + 1
+        if len(header) != _BATCH_HEADER_FIELDS:
+            continue  # "<name> missing" or "<name> ambiguous": no payload follows
+        size = int(header[2])
+        if header[1] == b"blob":
+            blobs[path] = output[offset : offset + size]
+        offset += size + 1
+    return blobs
+
+
+@contextmanager
+def diff_session(repo: Path, *, staged: bool) -> Iterator[Diff]:
+    """Prepare diffs of the working side against a base.
+
+    For the working tree, untracked files are added to a temporary copy of the index as
+    intent-to-add entries, so git detects renames to them and reports them as added. The
+    repository's own index is never touched.
+    """
+    untracked = [] if staged else _untracked(repo)
+    if not untracked:
+        yield Diff(staged=staged)
+        return
+    directory = Path(tempfile.mkdtemp(prefix="spokeshave-index-"))
+    try:
+        yield Diff(staged=False, env=_intent_index(repo, directory, untracked))
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _intent_index(repo: Path, directory: Path, untracked: list[str]) -> dict[str, str]:
+    index = directory / "index"
+    git_path = _text(repo, "rev-parse", "--path-format=absolute", "--git-path", "index").strip()
+    if Path(git_path).is_file():
+        shutil.copyfile(git_path, index)
+    env = {"GIT_INDEX_FILE": str(index)}
+    _git(repo, "add", "--intent-to-add", "--", *untracked, env=env)
+    return env
+
+
+def changed_files(repo: Path, base: str, diff: Diff) -> list[FileChange]:
+    """List files that differ between ``base`` and the working tree (or the index)."""
+    args = ["diff", "--name-status", "-z", *_DIFF_OPTIONS]
+    args += ["--cached", base] if diff.staged else [base]
+    changes = _parse_name_status(_text(repo, *args, env=diff.env))
+    return sorted(changes, key=lambda change: change.path)
+
+
+def _parse_name_status(output: str) -> list[FileChange]:
+    fields = [field for field in output.split("\0") if field]
+    changes: list[FileChange] = []
+    index = 0
+    while index < len(fields):
+        code = fields[index][0]
+        if code in ("R", "C"):
+            base_path = fields[index + 1] if code == "R" else None
+            changes.append(
+                FileChange("renamed" if base_path else "added", fields[index + 2], base_path)
+            )
+            index += 3
+            continue
+        status = {"A": "added", "D": "deleted"}.get(code, "modified")
+        base_path = None if status == "added" else fields[index + 1]
+        changes.append(FileChange(status, fields[index + 1], base_path))
+        index += 2
+    return changes
+
+
+def changed_lines(repo: Path, base: str, change: FileChange, diff: Diff) -> set[int]:
+    """The added or modified lines of a changed file, and the neighbours of deleted lines."""
+    args = ["diff", "-U0", "--inter-hunk-context=0", *_DIFF_OPTIONS]
+    args += ["--cached", base] if diff.staged else [base]
+    paths = [change.base_path, change.path] if change.base_path else [change.path]
+    return _hunk_lines(_text(repo, *args, "--", *paths, env=diff.env))
+
+
+def _hunk_lines(diff: str) -> set[int]:
+    lines: set[int] = set()
+    for match in _HUNK.finditer(diff):
+        start = int(match.group(1))
+        count = int(match.group(2)) if match.group(2) is not None else 1
+        # A pure deletion ("+start,0") removed lines after line ``start``: mark both neighbours.
+        lines.update(range(start, start + count) if count else (start, start + 1))
+    return lines
+
+
+def author_identity(repo: Path) -> str:
+    """The configured git author as ``Name <email>``."""
+    ident = _text(repo, "var", "GIT_AUTHOR_IDENT").strip()
+    name_and_email, _, _ = ident.rpartition(">")
+    return f"{name_and_email}>" if name_and_email else ident
