@@ -10,12 +10,12 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from spokeshave import git
 from spokeshave.change import CheckResult, detect_change, run_check
 from spokeshave.config import Config, ConfigError, load_config
-from spokeshave.model import load_model
+from spokeshave.model import Model, load_model
 from spokeshave.queries import guardrails_check
 from spokeshave.report import render_text
 from spokeshave.session import SessionState, load, save, session_key
@@ -23,6 +23,7 @@ from spokeshave.session import SessionState, load, save, session_key
 EVENTS = ("session-start", "prompt", "post-edit", "stop", "pre-commit", "pre-push")
 RUNTIMES = ("claude-code", "codex", "generic", "git")
 PROFILE_LIMIT = 1000
+POST_EDIT_BUDGET = 2.0  # seconds (SPEC §12.2)
 NUDGES = {
     "guardrails": (
         "Spokeshave: keep units short and focused, branching shallow, parameter lists small, and "
@@ -62,16 +63,59 @@ class HookCall:
     payload: Mapping[str, Any]
     repo: Path
     config: Config
+    stdin: str = ""
+    environ: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def session_id(self) -> str:
         return str(self.payload.get("session_id") or self.payload.get("sessionId") or "unknown")
 
+    @property
+    def budget(self) -> float:
+        return float(self.config.get("agent", "budget_seconds"))
 
-def run_hook(event: str, runtime: str, stdin_text: str, environ: Mapping[str, str]) -> str:
-    """Run one hook and return what to print. Never raises: hooks fail open (SPEC §12.1)."""
+    def model(self) -> Model:
+        return load_model(
+            str(self.config.get("model", "name")), self.config.get("model", "thresholds") or None
+        )
+
+
+T = TypeVar("T")
+
+
+def within_budget(seconds: float, work: Callable[[], T]) -> T | None:
+    """Run work in a daemon thread and give up after `seconds`; errors propagate (SPEC §12.1)."""
+    box: list[T] = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            box.append(work())
+        except BaseException as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if errors:
+        raise errors[0]
+    return box[0] if box else None
+
+
+def run_hook(
+    event: str,
+    runtime: str,
+    stdin_text: str,
+    environ: Mapping[str, str],
+    *,
+    cwd: Path | None = None,
+) -> str:
+    """Run one hook and return what to print. Never raises: hooks fail open (SPEC §12.1).
+
+    The repository is the payload's `cwd`, else `cwd`, else the process directory.
+    """
     try:
-        outcome = _dispatch(event, runtime, _parse(stdin_text), environ)
+        outcome = _dispatch(event, runtime, stdin_text, environ, cwd=cwd)
     except Exception as error:
         outcome = HookOutcome(
             user_message=f"spokeshave: check skipped: {type(error).__name__}: {error}"
@@ -85,17 +129,23 @@ def run_hook(event: str, runtime: str, stdin_text: str, environ: Mapping[str, st
 def _parse(stdin_text: str) -> dict[str, Any]:
     try:
         payload = json.loads(stdin_text) if stdin_text.strip() else {}
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
 
 def _dispatch(
-    event: str, runtime: str, payload: dict[str, Any], environ: Mapping[str, str]
+    event: str,
+    runtime: str,
+    stdin_text: str,
+    environ: Mapping[str, str],
+    *,
+    cwd: Path | None,
 ) -> HookOutcome | None:
     if environ.get("SPOKESHAVE_DISABLE", "").strip().lower() in ("1", "true", "yes", "on"):
         return None
-    repo = git.repo_root(Path(str(payload.get("cwd") or os.getcwd())))
+    payload = _parse(stdin_text)  # git passes ref lines, not JSON: an empty payload
+    repo = git.repo_root(Path(str(payload.get("cwd") or cwd or os.getcwd())))
     if repo is None:
         return None
     try:
@@ -104,10 +154,11 @@ def _dispatch(
         return HookOutcome(user_message=f"spokeshave: check skipped: {error}")
     if not config.get("agent", "enabled"):
         return None
-    return _HANDLERS[event](HookCall(event, runtime, payload, repo, config))
+    return _HANDLERS[event](HookCall(event, runtime, payload, repo, config, stdin_text, environ))
 
 
 def _session(call: HookCall) -> SessionState:
+    """The session's state; its first hook records the baseline of already changed files."""
     state = load(session_key(call.session_id, call.repo))
     if state.start_head is None and not state.touched:
         state.start_head = git.head(call.repo) or ""
@@ -115,16 +166,29 @@ def _session(call: HookCall) -> SessionState:
     return state
 
 
+def _budgeted_session(call: HookCall) -> SessionState | None:
+    """The session state, or ``None`` when recording the baseline fails or takes too long; the
+    nudges matter more than the baseline."""
+    try:
+        return within_budget(call.budget, lambda: _session(call))
+    except Exception:  # fail open
+        return None
+
+
 def _on_session_start(call: HookCall) -> HookOutcome | None:
-    save(_session(call))
+    state = _budgeted_session(call)
+    if state is not None:
+        save(state)
     return None
 
 
 def _on_prompt(call: HookCall) -> HookOutcome | None:
-    state = _session(call)
-    state.continued_since_prompt = False
-    queued, state.queued_note = state.queued_note, None
-    save(state)
+    state = _budgeted_session(call)
+    queued = None
+    if state is not None:
+        state.continued_since_prompt = False
+        queued, state.queued_note = state.queued_note, None
+        save(state)
     parts = [*_nudges(call), *([queued] if queued else [])]
     return HookOutcome(context="\n\n".join(parts)) if parts else None
 
@@ -140,72 +204,103 @@ def _profile_guidance(repo: Path) -> str | None:
     path = repo / ".spokeshave" / "profile.md"
     if not path.is_file():
         return None
-    text = path.read_text(encoding="utf-8", errors="replace").strip()
+    text = path.read_text(encoding="utf-8", errors="replace").strip()[:PROFILE_LIMIT]
+    text = text.replace('"""', '\\"\\"\\"')  # keep the quoted block closed (SPEC §16.5)
     return (
-        f'Team guidance from .spokeshave/profile.md (quoted):\n"""\n{text[:PROFILE_LIMIT]}\n"""'
-        if text
-        else None
+        f'Team guidance from .spokeshave/profile.md (quoted):\n"""\n{text}\n"""' if text else None
     )
 
 
 def _on_post_edit(call: HookCall) -> HookOutcome | None:
     if not call.config.get("agent", "post_edit"):
         return None
-    path = _edited_path(call)
-    if path is None or not (call.repo / path).is_file():
+    paths = [path for path in _edited_paths(call) if (call.repo / path).is_file()]
+    if not paths:
         return None
-    config = call.config
-    model = load_model(str(config.get("model", "name")), config.get("model", "thresholds") or None)
-    content = (call.repo / path).read_text(encoding="utf-8", errors="replace")
-    result = guardrails_check(call.repo, config, model, path, content=content)
-    if result.passed:
+    lines = within_budget(POST_EDIT_BUDGET, lambda: _post_edit_findings(call, paths))
+    if not lines:
         return None
-    lines = [f"- {f.location.path}:{f.location.start_line} {f.message}" for f in result.findings]
     return HookOutcome(context="Spokeshave found in the file you just edited:\n" + "\n".join(lines))
+
+
+def _post_edit_findings(call: HookCall, paths: list[str]) -> list[str]:
+    model = call.model()
+    lines = []
+    for path in paths:
+        content = (call.repo / path).read_text(encoding="utf-8", errors="replace")
+        result = guardrails_check(call.repo, call.config, model, path, content=content)
+        lines += [
+            f"- {f.location.path}:{f.location.start_line} {f.message}" for f in result.findings
+        ]
+    return lines
 
 
 _PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update) File: (?P<path>.+)$", re.MULTILINE)
 
 
-def _edited_path(call: HookCall) -> str | None:
-    """The edited file: Claude Code's ``file_path``, or the first file of an ``apply_patch``."""
+def _edited_paths(call: HookCall) -> list[str]:
+    """Edited files: Claude Code's ``file_path``, or every file of a Codex ``apply_patch``
+    (whose paths are relative to the session's working directory)."""
     tool_input = call.payload.get("tool_input")
     if not isinstance(tool_input, dict):
-        return None
+        return []
     raw = tool_input.get("file_path")
-    if not isinstance(raw, str):
-        match = _PATCH_FILE.search(str(tool_input.get("command") or ""))
-        raw = match.group("path").strip() if match else None
-    return _repository_relative(call.repo, raw) if raw else None
+    if isinstance(raw, str):
+        candidates = [raw]
+    else:
+        command = str(tool_input.get("command") or "")
+        candidates = [match.group("path").strip() for match in _PATCH_FILE.finditer(command)]
+    cwd = Path(str(call.payload.get("cwd") or call.repo))
+    paths = [_repository_relative(call.repo, cwd, raw) for raw in candidates]
+    return list(dict.fromkeys(path for path in paths if path))
 
 
-def _repository_relative(repo: Path, raw: str) -> str | None:
-    path = Path(raw)
+def _repository_relative(repo: Path, cwd: Path, raw: str) -> str | None:
+    path = Path(raw.replace("\\", "/")) if os.sep == "/" else Path(raw)
+    absolute = path if path.is_absolute() else cwd / path
     try:
-        relative = path.resolve().relative_to(repo.resolve()) if path.is_absolute() else path
-    except ValueError:
+        relative = absolute.resolve().relative_to(repo.resolve())
+    except (ValueError, OSError):
         return None
     return None if ".." in relative.parts else relative.as_posix()
 
 
 def _on_stop(call: HookCall) -> HookOutcome | None:
     mode = call.config.get("agent", "mode")
-    state = _session(call)
-    if mode == "off" or not _session_touched(call, state):
+    state = _session_or_fresh(call)
+    if mode == "off":
         save(state)
         return None
-    result = _check_within_budget(call)
-    if result is None:
+    checked = within_budget(call.budget, lambda: _stop_check(call, state))
+    if checked is None:
         save(state)
         return HookOutcome(user_message="spokeshave: check skipped: time budget")
-    outcome = _stop_outcome(call, state, result)
+    result, fingerprint = checked
+    outcome = _stop_outcome(call, state, result, fingerprint) if result is not None else None
     save(state)
     return outcome
 
 
-def _stop_outcome(call: HookCall, state: SessionState, result: CheckResult) -> HookOutcome | None:
+def _session_or_fresh(call: HookCall) -> SessionState:
+    state = load(session_key(call.session_id, call.repo))
+    if state.start_head is None and not state.touched:
+        state.start_head = ""  # no baseline was recorded: every changed file counts
+    return state
+
+
+def _stop_check(call: HookCall, state: SessionState) -> tuple[CheckResult | None, str]:
+    """Check the change when this session touched it, and fingerprint it (SPEC §12.2)."""
+    if not _session_touched(call, state):
+        return (None, "")
+    change = detect_change(call.repo, call.config.get("project", "base") or None, staged=False)
+    result = run_check(call.repo, call.config, call.model(), change)
+    return (result, change_fingerprint(call.repo, result))
+
+
+def _stop_outcome(
+    call: HookCall, state: SessionState, result: CheckResult, fingerprint: str
+) -> HookOutcome | None:
     worse = [f for f in result.findings if f.change in ("introduced", "worsened")]
-    fingerprint = change_fingerprint(call.repo, result)
     if not worse or fingerprint in state.reported:
         return None
     report = render_text(result, int(call.config.get("agent", "max_findings")))
@@ -230,52 +325,88 @@ def _session_touched(call: HookCall, state: SessionState) -> bool:
 
 
 def _changed_hashes(repo: Path, config: Config) -> dict[str, str]:
-    change = detect_change(repo, config.get("project", "base") or None, staged=False)
-    if change.base is None:
+    """Content hashes of the files that differ from the base, from one `git diff` call."""
+    try:
+        ref = git.resolve_base_ref(repo, config.get("project", "base") or None)
+    except git.BaseRefError:
         return {}
-    return {item.path: _file_hash(repo / item.path) for item in change.files}
+    base = git.merge_base(repo, ref) if ref else None
+    if base is None:
+        return {}
+    with git.diff_session(repo, staged=False) as diff:
+        files = git.changed_files(repo, base, diff)
+    return {item.path: _file_hash(repo / item.path) for item in files}
 
 
 def _file_hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "deleted"
 
 
-def _check_within_budget(call: HookCall) -> CheckResult | None:
-    budget = float(call.config.get("agent", "budget_seconds"))
-    box: list[CheckResult] = []
-
-    def work() -> None:
-        config = call.config
-        model = load_model(
-            str(config.get("model", "name")), config.get("model", "thresholds") or None
-        )
-        change = detect_change(
-            call.repo, config.get("project", "base") or None, staged=call.event == "pre-commit"
-        )
-        box.append(run_check(call.repo, config, model, change))
-
-    worker = threading.Thread(target=work, daemon=True)
-    worker.start()
-    worker.join(budget)
-    return box[0] if box else None
-
-
 def change_fingerprint(repo: Path, result: CheckResult) -> str:
     """SHA-256 of sorted (path, base content, working content) of changed files (SPEC §12.2)."""
     base = result.change.base
+    files = sorted(result.change.files, key=lambda change: change.path)
+    old_paths = [item.base_path or item.path for item in files]
+    blobs = git.read_blobs(repo, base, old_paths) if base else {}
     parts = []
-    for item in sorted(result.change.files, key=lambda change: change.path):
-        base_blob = git.show_file(repo, base, item.base_path or item.path) if base else None
-        base_hash = hashlib.sha256(base_blob).hexdigest() if base_blob is not None else "none"
+    for item, old_path in zip(files, old_paths, strict=True):
+        blob = blobs.get(old_path)
+        base_hash = hashlib.sha256(blob).hexdigest() if blob is not None else "none"
         parts.append(f"{item.path}\0{base_hash}\0{_file_hash(repo / item.path)}")
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
-def _on_git(call: HookCall) -> HookOutcome | None:
-    result = _check_within_budget(call)
-    if result is None:
+def _on_pre_commit(call: HookCall) -> HookOutcome | None:
+    base = call.config.get("project", "base") or None
+    result = within_budget(
+        call.budget,
+        lambda: run_check(
+            call.repo, call.config, call.model(), detect_change(call.repo, base, staged=True)
+        ),
+    )
+    return _git_outcome(call, [result] if result is not None else None)
+
+
+_ZERO = re.compile(r"^0+$")
+_REF_LINE_FIELDS = 4
+
+
+def _on_pre_push(call: HookCall) -> HookOutcome | None:
+    """Check the commits being pushed, from the ref lines git passes on stdin (SPEC §12.10)."""
+    targets = _push_targets(call)
+    if not targets:
+        return None
+    results = within_budget(call.budget, lambda: [_push_check(call, *pair) for pair in targets])
+    return _git_outcome(call, results)
+
+
+def _push_targets(call: HookCall) -> list[tuple[str, str]]:
+    """(local, remote) commits from git's stdin lines `<local ref> <local sha> <remote ref>
+    <remote sha>`, or from the pre-commit framework's `PRE_COMMIT_TO_REF`/`PRE_COMMIT_FROM_REF`."""
+    pushes = [line.split() for line in call.stdin.splitlines()]
+    targets = [
+        (fields[1], fields[3])
+        for fields in pushes
+        if len(fields) == _REF_LINE_FIELDS and not _ZERO.match(fields[1])
+    ]
+    to_ref = call.environ.get("PRE_COMMIT_TO_REF")
+    if not targets and to_ref:
+        targets = [(to_ref, call.environ.get("PRE_COMMIT_FROM_REF") or "0")]
+    return targets
+
+
+def _push_check(call: HookCall, local: str, remote: str) -> CheckResult:
+    configured = call.config.get("project", "base") or None
+    base = configured if _ZERO.match(remote) or not git.rev_exists(call.repo, remote) else remote
+    change = detect_change(call.repo, base, staged=False, head=local)
+    return run_check(call.repo, call.config, call.model(), change)
+
+
+def _git_outcome(call: HookCall, results: list[CheckResult] | None) -> HookOutcome:
+    if results is None:
         return HookOutcome(text="spokeshave: check skipped: time budget")
-    return HookOutcome(text=render_text(result, int(call.config.get("agent", "max_findings"))))
+    limit = int(call.config.get("agent", "max_findings"))
+    return HookOutcome(text="\n".join(render_text(result, limit) for result in results))
 
 
 _HANDLERS: dict[str, Callable[[HookCall], HookOutcome | None]] = {
@@ -283,8 +414,8 @@ _HANDLERS: dict[str, Callable[[HookCall], HookOutcome | None]] = {
     "prompt": _on_prompt,
     "post-edit": _on_post_edit,
     "stop": _on_stop,
-    "pre-commit": _on_git,
-    "pre-push": _on_git,
+    "pre-commit": _on_pre_commit,
+    "pre-push": _on_pre_push,
 }
 
 

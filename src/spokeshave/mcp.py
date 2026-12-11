@@ -7,6 +7,7 @@ JSON-RPC 2.0 on stdin and stdout, logs on stderr.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import traceback
 from collections.abc import Callable, Mapping
@@ -63,6 +64,11 @@ class Server:
     def __init__(self, tools: list[Tool], instructions: str = "") -> None:
         self.tools = {tool.name: tool for tool in tools}
         self.instructions = instructions
+        self.client = "mcp"  # the client's name, recorded as `agent:<runtime>` in triage
+
+    def _note_client(self, info: Any) -> None:
+        if isinstance(info, dict) and isinstance(info.get("name"), str) and info["name"].strip():
+            self.client = _CLIENT_NAME.sub("-", info["name"].strip())[:40]
 
     def handle(self, message: Mapping[str, Any]) -> dict[str, Any] | None:
         """Answer one message; notifications get no answer, and nothing makes the server exit."""
@@ -90,6 +96,8 @@ class Server:
         try:
             if modern:
                 _check_modern(params)
+                meta = params.get("_meta")
+                self._note_client(meta.get(_META_CLIENT_INFO) if isinstance(meta, dict) else None)
             result = method(params)
         except _InvalidParamsError as error:
             return _error(request_id, INVALID_PARAMS, str(error))
@@ -109,6 +117,7 @@ class Server:
         return {"name": "spokeshave", "title": "Spokeshave", "version": __version__}
 
     def _initialize(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._note_client(params.get("clientInfo"))
         requested = params.get("protocolVersion")
         version = requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
         result: dict[str, Any] = {
@@ -156,6 +165,8 @@ _META = "_meta"
 _META_VERSION = "io.modelcontextprotocol/protocolVersion"
 _META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 _META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+_META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo"
+_CLIENT_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 _CACHE_HINTS = {"ttlMs": 300_000, "cacheScope": "public"}
 
 
@@ -216,22 +227,39 @@ def serve(server: Server, stdin: IO[str], stdout: IO[str]) -> None:
 
 
 def _respond(server: Server, line: str) -> dict[str, Any] | None:
+    """Answer one line; the server never exits on bad input (SPEC §12.6)."""
     try:
         message = json.loads(line)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):  # also over-long numbers and deep nesting
         return _error(None, PARSE_ERROR, "parse error")
     if not isinstance(message, dict):
         return _error(None, INVALID_REQUEST, "invalid request")
-    return server.handle(message)
+    try:
+        return server.handle(message)
+    except Exception as error:  # one bad request must not end the session
+        request_id = message.get("id")
+        if request_id is None:
+            return None  # a notification gets no response, not even an error
+        return _error(request_id, INTERNAL_ERROR, f"internal error: {type(error).__name__}")
 
 
-def repository_server(repo: Path, allowed: set[str] | None = None) -> Server:
-    """The Spokeshave tools for one repository, optionally restricted (``--tools``)."""
+def repository_server(repo: Path | None, allowed: set[str] | None = None) -> Server:
+    """The Spokeshave tools for one repository, optionally restricted (``--tools``). Outside a
+    git repository the server still starts, without tools, so the agent sees why."""
     from spokeshave.mcp_tools import tools_for  # noqa: PLC0415 - avoid an import cycle
 
-    tools = [tool for tool in tools_for(repo) if allowed is None or tool.name in allowed]
+    if repo is None:
+        return Server(
+            [],
+            "Spokeshave: the working directory is not a git repository, so there is nothing "
+            "to measure.",
+        )
+
     instructions = (
         "Spokeshave measures code quality locally. Tools describe the working tree of this "
         "repository. A missing dependency edge means not measured, not independent."
     )
-    return Server(tools, instructions)
+    server = Server([], instructions)
+    tools = tools_for(repo, client=lambda: server.client)
+    server.tools = {tool.name: tool for tool in tools if allowed is None or tool.name in allowed}
+    return server

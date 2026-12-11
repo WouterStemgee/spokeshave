@@ -1,19 +1,39 @@
 #!/bin/sh
-# Runs the Spokeshave engine for the plugin: the installed CLI when there is one, otherwise a run
-# pinned to this plugin's version through uvx. Hooks must never break the agent, so a missing engine
-# produces a one-line notice and exit status 0 for hooks.
+# Runs the Spokeshave engine for the plugin: an installed engine of exactly this plugin's version
+# when there is one, otherwise the same version through uvx. Hooks must never break the agent: when
+# the engine cannot run, a hook prints a one-line notice and exits 0.
 SPOKESHAVE_PLUGIN_VERSION="0.2.0"
+SOURCE="spokeshave @ git+https://github.com/WouterStemgee/spokeshave@v${SPOKESHAVE_PLUGIN_VERSION}"
 HELP="https://github.com/WouterStemgee/spokeshave/blob/main/docs/agents.md"
 
-if command -v spokeshave >/dev/null 2>&1; then
-  exec spokeshave "$@"
-fi
-if command -v uvx >/dev/null 2>&1; then
-  exec uvx --quiet --from "spokeshave @ git+https://github.com/WouterStemgee/spokeshave@v${SPOKESHAVE_PLUGIN_VERSION}" spokeshave "$@"
-fi
+engine() {
+  if command -v spokeshave >/dev/null 2>&1 &&
+    [ "$(spokeshave --version 2>/dev/null)" = "spokeshave ${SPOKESHAVE_PLUGIN_VERSION}" ]; then
+    spokeshave "$@"
+  elif command -v uvx >/dev/null 2>&1; then
+    uvx --quiet --from "$SOURCE" spokeshave "$@"
+  else
+    return 127
+  fi
+}
+
 if [ "$1" = "hook" ]; then
-  printf '{"systemMessage":"spokeshave: not installed, see %s"}\n' "$HELP"
+  output=$(engine "$@" 2>/dev/null)
+  if [ $? -eq 0 ]; then
+    if [ -n "$output" ]; then printf '%s\n' "$output"; fi
+  else
+    notice="spokeshave: check skipped: the engine ${SPOKESHAVE_PLUGIN_VERSION} could not run, see ${HELP}"
+    case " $* " in
+      *" --runtime git "* | *" --runtime generic "*) printf '%s\n' "$notice" ;;
+      *) printf '{"systemMessage":"%s"}\n' "$notice" ;;
+    esac
+  fi
   exit 0
 fi
-echo "spokeshave: not installed, see $HELP" >&2
-exit 1
+
+engine "$@"
+status=$?
+if [ "$status" -eq 127 ]; then
+  echo "spokeshave: neither spokeshave ${SPOKESHAVE_PLUGIN_VERSION} nor uvx is installed, see ${HELP}" >&2
+fi
+exit "$status"

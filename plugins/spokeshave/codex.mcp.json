@@ -1,8 +1,14 @@
 {
   "mcpServers": {
     "spokeshave": {
-      "command": "spokeshave",
-      "args": ["mcp"]
+      "command": "uvx",
+      "args": [
+        "--quiet",
+        "--from",
+        "spokeshave @ git+https://github.com/WouterStemgee/spokeshave@v0.2.0",
+        "spokeshave",
+        "mcp"
+      ]
     }
   }
 }

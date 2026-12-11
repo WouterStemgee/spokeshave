@@ -52,7 +52,11 @@ def test_recorded_decisions_are_read_back_in_order(tmp_path: Path) -> None:
     )
     record(
         tmp_path,
-        _decision("ACCEPTED", evidence="a.py:3 deliberate", timestamp="2026-12-11T10:00:00+00:00"),
+        _decision(
+            "ACCEPTED",
+            evidence="a.py:3 kept on purpose for readability",
+            timestamp="2026-12-11T10:00:00+00:00",
+        ),
         "maintainability",
     )
 
@@ -104,7 +108,12 @@ def test_derived_severity(impact: str, exploitability: str, expected: str) -> No
 
 def test_apply_sets_status_and_reopens_fixed_findings() -> None:
     accepted = apply(
-        [_finding()], [_decision("ACCEPTED", evidence="a.py:1 ok", remark="kept on purpose")]
+        [_finding()],
+        [
+            _decision(
+                "ACCEPTED", evidence="a.py:1 the size is deliberate here", remark="kept on purpose"
+            )
+        ],
     )[0]
     assert (accepted.status, accepted.remark) == ("ACCEPTED", "kept on purpose")
     reopened = apply([_finding()], [_decision("FIXED")])[0]
@@ -141,3 +150,34 @@ def test_inline_acceptance_needs_the_rule_and_a_reason() -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    ["ok", "a.py:3", "kept on purpose for now", "a.py:3 fine"],
+)
+def test_evidence_needs_a_location_and_a_sentence(tmp_path: Path, evidence: str) -> None:
+    with pytest.raises(TriageError, match="needs evidence"):
+        record(tmp_path, _decision("ACCEPTED", evidence=evidence), "maintainability")
+
+
+def test_security_decisions_other_than_false_positive_need_scores(tmp_path: Path) -> None:
+    with pytest.raises(TriageError, match="need impact and exploitability"):
+        record(tmp_path, _decision("RAW"), "security")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"fingerprint": null, "rule": "r", "status": "RAW", "actor": "a", "timestamp": "t"}',
+        '{"fingerprint": "f", "rule": "r", "status": "RAW", "actor": "a", "timestamp": 1}',
+        '{"fingerprint": "f", "rule": "r", "status": "RAW", "actor": "a", "timestamp": "t",'
+        ' "remark": 3}',
+        "[" * 100_000,
+    ],
+)
+def test_badly_typed_ledger_lines_are_skipped(tmp_path: Path, line: str) -> None:
+    record(tmp_path, _decision("WILL_FIX"), "maintainability")
+    with (tmp_path / ".spokeshave" / "triage.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+    assert [decision.status for decision in read(tmp_path)] == ["WILL_FIX"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import os
 import re
 import shutil
@@ -39,10 +40,18 @@ class FileChange:
 
 @dataclass(frozen=True)
 class Diff:
-    """How to diff the working side against the base: the side and the environment for git."""
+    """How to diff the working side against the base: the index, a commit (`head`) or the
+    working tree, and the environment for git."""
 
     staged: bool
     env: Mapping[str, str] = field(default_factory=dict)
+    head: str | None = None
+
+    def target(self, base: str) -> list[str]:
+        """The revision arguments of `git diff` for this side."""
+        if self.head is not None:
+            return [base, self.head]
+        return ["--cached", base] if self.staged else [base]
 
 
 def _git(
@@ -110,12 +119,12 @@ def resolve_base_ref(repo: Path, configured: str | None) -> str | None:
     return next((ref for ref in candidates if rev_exists(repo, ref)), None)
 
 
-def merge_base(repo: Path, ref: str) -> str | None:
-    """Return the merge base of ``HEAD`` and ``ref``, or ``None`` if there is none."""
+def merge_base(repo: Path, ref: str, tip: str = "HEAD") -> str | None:
+    """Return the merge base of ``tip`` (default ``HEAD``) and ``ref``, or ``None``."""
     if head(repo) is None:
         return None
     try:
-        return _text(repo, "merge-base", "HEAD", ref).strip() or None
+        return _text(repo, "merge-base", tip, ref).strip() or None
     except GitError:
         return None
 
@@ -201,9 +210,22 @@ def diff_session(repo: Path, *, staged: bool) -> Iterator[Diff]:
         yield Diff(staged=staged)
         return
     directory = Path(tempfile.mkdtemp(prefix="spokeshave-index-"))
+    _TEMPORARY.add(directory)
     try:
         yield Diff(staged=False, env=_intent_index(repo, directory, untracked))
     finally:
+        shutil.rmtree(directory, ignore_errors=True)
+        _TEMPORARY.discard(directory)
+
+
+# Temporary index copies still in use when the process exits, for example by a check that ran
+# out of its time budget in a hook (SPEC §12.1), are removed at exit.
+_TEMPORARY: set[Path] = set()
+
+
+@atexit.register
+def _remove_temporary() -> None:
+    for directory in list(_TEMPORARY):
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -219,8 +241,7 @@ def _intent_index(repo: Path, directory: Path, untracked: list[str]) -> dict[str
 
 def changed_files(repo: Path, base: str, diff: Diff) -> list[FileChange]:
     """List files that differ between ``base`` and the working tree (or the index)."""
-    args = ["diff", "--name-status", "-z", *_DIFF_OPTIONS]
-    args += ["--cached", base] if diff.staged else [base]
+    args = ["diff", "--name-status", "-z", *_DIFF_OPTIONS, *diff.target(base)]
     changes = _parse_name_status(_text(repo, *args, env=diff.env))
     return sorted(changes, key=lambda change: change.path)
 
@@ -247,8 +268,7 @@ def _parse_name_status(output: str) -> list[FileChange]:
 
 def changed_lines(repo: Path, base: str, change: FileChange, diff: Diff) -> set[int]:
     """The added or modified lines of a changed file, and the neighbours of deleted lines."""
-    args = ["diff", "-U0", "--inter-hunk-context=0", *_DIFF_OPTIONS]
-    args += ["--cached", base] if diff.staged else [base]
+    args = ["diff", "-U0", "--inter-hunk-context=0", *_DIFF_OPTIONS, *diff.target(base)]
     paths = [change.base_path, change.path] if change.base_path else [change.path]
     return _hunk_lines(_text(repo, *args, "--", *paths, env=diff.env))
 

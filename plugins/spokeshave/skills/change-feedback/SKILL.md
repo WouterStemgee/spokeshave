@@ -10,16 +10,19 @@ description: >
 
 # Change feedback
 
+Commands use `spokeshave-run`, the plugin's launcher, which runs the engine version that
+matches the plugin. Outside the plugin, run `spokeshave` instead.
+
 Run the change check and explain the result in terms of the code.
 
 ## Which models
 
 Take them from `$ARGUMENTS` or the request. With none named, use the models this Spokeshave
-version supports (`spokeshave check` lists models that are not available yet as `not run`).
+version supports (`spokeshave-run check` lists models that are not available yet as `not run`).
 
 ## Steps
 
-1. Run `spokeshave check --format json --models <models>` from the repository root. Add `--staged`
+1. Run `spokeshave-run check --format json --models <models>` from the repository root. Add `--staged`
    when the user means what is staged, and `--base <ref>` when they name a base.
 2. Read the per-model verdicts and the `findings` (introduced and worsened only). The `unchanged`
    list is existing debt in code the change touched: mention it only when the user asks.

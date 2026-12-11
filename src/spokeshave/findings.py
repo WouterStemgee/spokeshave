@@ -63,6 +63,17 @@ RULES: dict[str, Rule] = {
 }
 
 
+UNTRUSTED_LIMIT = 1000
+
+
+def quoted(text: str | None) -> str | None:
+    """Free text from the repository, capped and marked as quoted data (SPEC §16.5)."""
+    if text is None:
+        return None
+    capped = text[:UNTRUSTED_LIMIT] + ("…" if len(text) > UNTRUSTED_LIMIT else "")
+    return '"""' + capped.replace('"""', '\\"\\"\\"') + '"""'
+
+
 def severity_for_risk(risk: Risk) -> str:
     """Maintainability severity from a risk category (SPEC §10.1)."""
     return _SEVERITY_OF_RISK.get(risk, "information")
@@ -139,7 +150,7 @@ class Finding:
             "change": self.change,
             "source": {"tool": "spokeshave", "version": __version__},
             "classification": {"cwe": [], "categories": []},
-            "remark": self.remark,
+            "remark": quoted(self.remark),
         }
 
 

@@ -1,16 +1,53 @@
 {
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/spokeshave-run\" hook session-start --runtime codex", "timeout": 30 } ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/spokeshave-run\" hook session-start --runtime codex",
+            "timeout": 30,
+            "commandWindows": "spokeshave hook session-start --runtime codex"
+          }
+        ]
+      }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/spokeshave-run\" hook prompt --runtime codex", "timeout": 15 } ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/spokeshave-run\" hook prompt --runtime codex",
+            "timeout": 15,
+            "commandWindows": "spokeshave hook prompt --runtime codex"
+          }
+        ]
+      }
     ],
     "PostToolUse": [
-      { "matcher": "Edit|Write|MultiEdit", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/spokeshave-run\" hook post-edit --runtime codex", "timeout": 15 } ] }
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/spokeshave-run\" hook post-edit --runtime codex",
+            "timeout": 15,
+            "commandWindows": "spokeshave hook post-edit --runtime codex"
+          }
+        ]
+      }
     ],
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/spokeshave-run\" hook stop --runtime codex", "timeout": 60 } ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/spokeshave-run\" hook stop --runtime codex",
+            "timeout": 60,
+            "commandWindows": "spokeshave hook stop --runtime codex"
+          }
+        ]
+      }
     ]
   }
 }

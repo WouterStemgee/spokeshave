@@ -16,7 +16,7 @@ All of them run the same local engine. Nothing leaves your machine.
 Spokeshave is not on PyPI yet. Install it from this repository with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv tool install git+https://github.com/WouterStemgee/spokeshave
+uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.2.0
 ```
 
 Check it works in a repository:
@@ -94,8 +94,9 @@ only some tools.
 ## Agents without hooks
 
 Agents that cannot run hooks can still be asked to check their work. `spokeshave init --agents-md`
-adds standing instructions to `AGENTS.md`, and the git hooks (`spokeshave hook pre-commit --runtime
-git`) report on every commit without blocking it. With the [pre-commit](https://pre-commit.com/)
+adds standing instructions to `AGENTS.md`, and the git hooks report without blocking:
+`spokeshave hook pre-commit --runtime git` judges the staged change, and `spokeshave hook pre-push
+--runtime git` judges the commits being pushed (not uncommitted work). With the [pre-commit](https://pre-commit.com/)
 framework:
 
 ```yaml

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from spokeshave import git
 from spokeshave.change import detect_change, run_check
 from spokeshave.config import Config, load_config
-from spokeshave.findings import Finding
+from spokeshave.findings import Finding, quoted
 from spokeshave.languages import language_for
 from spokeshave.mcp import Tool, ToolError
 from spokeshave.model import Model, load_model
@@ -41,8 +42,9 @@ def _schema(properties: dict[str, Any], required: tuple[str, ...] = ()) -> dict[
 class _Context:
     """Loads configuration and model per call, so edits to spokeshave.toml apply immediately."""
 
-    def __init__(self, repo: Path) -> None:
+    def __init__(self, repo: Path, client: Callable[[], str]) -> None:
         self.repo = repo
+        self.client = client
 
     def config(self) -> Config:
         return load_config(self.repo)
@@ -53,9 +55,9 @@ class _Context:
         )
 
 
-def tools_for(repo: Path) -> list[Tool]:
-    """All tools bound to one repository."""
-    context = _Context(repo)
+def tools_for(repo: Path, client: Callable[[], str] = lambda: "mcp") -> list[Tool]:
+    """All tools bound to one repository; `client` names the agent runtime for triage."""
+    context = _Context(repo, client)
     return [
         _guardrails_tool(context),
         _check_tool(context),
@@ -179,7 +181,14 @@ def _findings_tool(context: _Context) -> Tool:
 def _get_finding_tool(context: _Context) -> Tool:
     def handler(arguments: dict[str, Any]) -> dict[str, Any]:
         finding = _find(context, _text(arguments, "finding_id"))
-        trail = [decision.__dict__ for decision in history(read(context.repo), finding.fingerprint)]
+        trail = [
+            {
+                **decision.__dict__,
+                "remark": quoted(decision.remark),
+                "evidence": quoted(decision.evidence),
+            }
+            for decision in history(read(context.repo), finding.fingerprint)
+        ]
         return {**finding.to_dict(), "id": finding.fingerprint, "history": trail}
 
     schema = _schema({"finding_id": _STRING}, ("finding_id",))
@@ -195,12 +204,12 @@ def _update_finding_tool(context: _Context) -> Tool:
             fingerprint=finding.fingerprint,
             rule=finding.rule,
             status=_text(arguments, "status"),
-            actor=f"{_git_identity(context.repo)} agent:mcp",
+            actor=f"{_git_identity(context.repo)} agent:{context.client()}",
             timestamp=now(),
-            remark=arguments.get("remark"),
-            evidence=arguments.get("evidence"),
-            impact=arguments.get("impact"),
-            exploitability=arguments.get("exploitability"),
+            remark=_optional_text(arguments, "remark"),
+            evidence=_optional_text(arguments, "evidence"),
+            impact=_optional_text(arguments, "impact"),
+            exploitability=_optional_text(arguments, "exploitability"),
         )
         try:
             record(context.repo, decision, finding.model)
@@ -264,9 +273,15 @@ def _finding_summary(finding: Finding) -> dict[str, Any]:
         "message",
         "guidance",
         "change",
-        "remark",
     )
     return {"id": finding.fingerprint, **{key: data[key] for key in keep}}
+
+
+def _optional_text(arguments: dict[str, Any], key: str) -> str | None:
+    value = arguments.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ToolError(f"{key} must be a string")
+    return value
 
 
 def _text(arguments: dict[str, Any], key: str) -> str:

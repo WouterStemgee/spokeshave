@@ -2,12 +2,31 @@
   "name": "spokeshave",
   "version": "0.2.0",
   "description": "Local, open code quality guardrails: checks what each change made worse, with skills to diagnose, fix and triage.",
-  "author": { "name": "The Spokeshave Authors" },
+  "author": {
+    "name": "The Spokeshave Authors"
+  },
   "homepage": "https://github.com/WouterStemgee/spokeshave",
   "repository": "https://github.com/WouterStemgee/spokeshave",
   "license": "Apache-2.0",
-  "keywords": ["code-quality", "maintainability", "guardrails", "refactoring", "mcp"],
+  "keywords": [
+    "code-quality",
+    "maintainability",
+    "guardrails",
+    "refactoring",
+    "mcp"
+  ],
   "skills": "./skills/",
   "hooks": "./hooks/codex.json",
-  "mcpServers": "./codex.mcp.json"
+  "mcpServers": "./codex.mcp.json",
+  "interface": {
+    "displayName": "Spokeshave",
+    "shortDescription": "Checks what each change made worse, locally",
+    "longDescription": "Spokeshave measures maintainability on your machine and, when the agent finishes a turn, reports what the change introduced or worsened so the agent can fix it. It adds an MCP server with quality tools and skills to set up, diagnose, fix and triage.",
+    "developerName": "The Spokeshave Authors",
+    "category": "Developer Tools",
+    "capabilities": [],
+    "websiteURL": "https://github.com/WouterStemgee/spokeshave",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/logo.png"
+  }
 }

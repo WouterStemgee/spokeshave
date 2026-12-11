@@ -31,9 +31,12 @@ def triaged(repo: Path, result: SystemResult) -> list[Finding]:
     return [_inline(result.snapshot, finding) for finding in findings]
 
 
+_INLINE_MODELS = ("maintainability", "architecture")  # SPEC §10.4
+
+
 def _inline(snapshot: Snapshot, finding: Finding) -> Finding:
     item = snapshot.files.get(finding.location.path)
-    if item is None or finding.status != "RAW":
+    if item is None or finding.status != "RAW" or finding.model not in _INLINE_MODELS:
         return finding
     reason = inline_acceptance(item.lines, finding.location.start_line, finding.rule)
     return replace(finding, status="ACCEPTED", remark=reason) if reason else finding

@@ -41,6 +41,7 @@ class Change:
     files: tuple[git.FileChange, ...]
     lines: dict[str, set[int] | None]  # ``None`` means every line is changed
     staged: bool = False
+    head: str | None = None  # a commit as the working side (pre-push), instead of the tree
 
     def touches(self, path: str, start: int, end: int) -> bool:
         if path not in self.lines:
@@ -77,20 +78,32 @@ class CheckResult:
         return any(verdict.failed for verdict in self.verdicts)
 
 
-def detect_change(repo: Path, base_ref: str | None, *, staged: bool) -> Change:
-    """Resolve the base revision and list the change (SPEC §7.1, §7.2)."""
+def detect_change(
+    repo: Path, base_ref: str | None, *, staged: bool, head: str | None = None
+) -> Change:
+    """Resolve the base revision and list the change (SPEC §7.1, §7.2).
+
+    The working side is the working tree, the index (`staged`), or a commit (`head`, used by the
+    pre-push hook to judge the commits being pushed).
+    """
     ref = git.resolve_base_ref(repo, base_ref)
-    base = git.merge_base(repo, ref) if ref else None
+    base = git.merge_base(repo, ref, head or "HEAD") if ref else None
     if base is None:
-        paths = git.list_files(repo, staged=staged)
+        paths = list(git.list_tree(repo, head)) if head else git.list_files(repo, staged=staged)
         files = tuple(git.FileChange("added", path, None) for path in paths)
-        return Change(ref, None, files, dict.fromkeys(paths, None), staged)
+        return Change(ref, None, files, dict.fromkeys(paths, None), staged, head)
+    if head is not None:
+        return _changes(repo, ref, base, git.Diff(staged=False, head=head))
     with git.diff_session(repo, staged=staged) as diff:
-        files = tuple(git.changed_files(repo, base, diff))
-        lines = {
-            item.path: _lines(repo, base, item, diff) for item in files if item.status != "deleted"
-        }
-    return Change(ref, base, files, lines, staged)
+        return _changes(repo, ref, base, diff)
+
+
+def _changes(repo: Path, ref: str | None, base: str, diff: git.Diff) -> Change:
+    files = tuple(git.changed_files(repo, base, diff))
+    lines = {
+        item.path: _lines(repo, base, item, diff) for item in files if item.status != "deleted"
+    }
+    return Change(ref, base, files, lines, diff.staged, diff.head)
 
 
 def _lines(repo: Path, base: str, item: git.FileChange, diff: git.Diff) -> set[int] | None:
@@ -105,7 +118,10 @@ def snapshots(
     depth = int(config.get("maintainability", "component_depth"))
     read = _index_reader(repo) if change.staged else _disk_reader(repo)
     base_sources = revision_sources(repo, change.base) if change.base else {}
-    work_sources = _apply(change, base_sources, read)
+    if change.head is not None:
+        work_sources = revision_sources(repo, change.head)
+    else:
+        work_sources = _apply(change, base_sources, read)
     base = analyse_sources(base_sources, rules, model, depth)
     return base, analyse_sources(work_sources, rules, model, depth)
 

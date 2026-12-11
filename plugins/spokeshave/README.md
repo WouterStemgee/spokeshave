@@ -9,11 +9,18 @@ This plugin connects your coding agent to [Spokeshave](../../README.md), which r
   `maintainability_get_findings`, `get_finding` and `update_finding`.
 - **Skills.** `setup`, `change-feedback`, `diagnose` and `autofix`.
 
-The hooks and the server run the `spokeshave` command. When it is not installed, the plugin falls
-back to `uvx`, pinned to the plugin's version. Install it once to skip that step:
+The plugin runs the engine of its own version:
+
+- **Hooks** use an installed `spokeshave` when its version matches the plugin's, and otherwise
+  run that version through `uvx`.
+- **The MCP server** always runs through `uvx`, pinned to the plugin's version, so it needs
+  [uv](https://docs.astral.sh/uv/).
+
+The first `uvx` run builds the engine, which can take a minute; later runs use uv's cache.
+Install the matching engine to skip `uvx` for hooks:
 
 ```bash
-uv tool install git+https://github.com/WouterStemgee/spokeshave
+uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.2.0
 ```
 
 ## Claude Code
@@ -32,8 +39,8 @@ codex plugin marketplace add WouterStemgee/spokeshave
 codex plugin add spokeshave@spokeshave
 ```
 
-Codex asks you to review and trust the plugin's hooks: open `/hooks` and approve them. The Codex MCP
-configuration calls `spokeshave mcp` directly, so install the command first (see above).
+Codex asks you to review and trust the plugin's hooks: open `/hooks` and approve them. On Windows,
+the Codex hooks call `spokeshave` directly, so install the engine first (see above).
 
 ## Configuration
 
@@ -51,5 +58,5 @@ Set `SPOKESHAVE_DISABLE=1` to turn every hook off for a shell or session.
 
 ## Requirements
 
-- macOS or Linux, or Windows with Git Bash (the hooks are POSIX shell commands).
-- Either the `spokeshave` command or [uv](https://docs.astral.sh/uv/).
+- macOS or Linux, or Windows with Git Bash (the Claude Code hooks are POSIX shell commands).
+- [uv](https://docs.astral.sh/uv/), for the MCP server and for hooks without an installed engine.

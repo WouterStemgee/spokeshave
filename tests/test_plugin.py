@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -83,3 +85,61 @@ def test_skills_have_frontmatter(skill: Path) -> None:
 
 def test_launcher_is_executable() -> None:
     assert (PLUGIN / "bin" / "spokeshave-run").stat().st_mode & 0o111
+
+
+def test_mcp_servers_run_the_pinned_engine() -> None:
+    for name in (".mcp.json", "codex.mcp.json"):
+        server = json.loads((PLUGIN / name).read_text(encoding="utf-8"))["mcpServers"]["spokeshave"]
+        assert server["command"] == "uvx"
+        assert (
+            f"spokeshave @ git+https://github.com/WouterStemgee/spokeshave@v{_base_version()}"
+            in (server["args"])
+        )
+
+
+def test_codex_manifest_has_its_interface_and_icons() -> None:
+    manifest = json.loads((PLUGIN / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    interface = manifest["interface"]
+    for key in ("displayName", "shortDescription", "longDescription", "developerName", "category"):
+        assert interface[key]
+    for key in ("composerIcon", "logo"):
+        assert (PLUGIN / interface[key]).read_bytes().startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize("skill", SKILLS, ids=[path.name for path in SKILLS])
+def test_skills_run_the_launcher(skill: Path) -> None:
+    text = (skill / "SKILL.md").read_text(encoding="utf-8")
+    assert not re.search(r"`spokeshave (check|ratings|findings|init|doctor|triage)", text)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the launcher is a POSIX shell script")
+def test_launcher_fails_open_for_hooks_with_a_wrong_engine(tmp_path: Path) -> None:
+    fake = tmp_path / "spokeshave"
+    fake.write_text("#!/bin/sh\necho 'spokeshave 0.0.1'\nexit 2\n", encoding="utf-8")
+    fake.chmod(0o755)
+    environment = {"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    completed = subprocess.run(
+        [
+            "/bin/sh",
+            str(PLUGIN / "bin" / "spokeshave-run"),
+            "hook",
+            "prompt",
+            "--runtime",
+            "claude-code",
+        ],
+        input=b"{}",
+        capture_output=True,
+        env=environment,
+        check=False,
+    )
+    assert completed.returncode == 0
+    assert json.loads(completed.stdout)["systemMessage"].startswith("spokeshave: check skipped")
+
+
+def test_architecture_explorer_nudge_is_off_until_the_agent_ships() -> None:
+    from spokeshave.config import DEFAULTS  # noqa: PLC0415
+
+    agent = DEFAULTS["agent"]
+    assert isinstance(agent, dict)
+    assert agent["nudges"]["architecture_explorer"] is False
+    assert not (PLUGIN / "agents").exists()

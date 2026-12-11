@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import json
+import io
 import os
 import sys
 from collections.abc import Callable
@@ -59,23 +59,29 @@ def _cmd_mcp(args: argparse.Namespace) -> int:
     allowed = (
         {name.strip() for name in args.tools.split(",") if name.strip()} if args.tools else None
     )
-    serve(repository_server(_repo(args), allowed), sys.stdin, sys.stdout)
+    repo = git.repo_root(Path(args.repo).resolve())
+    # JSON-RPC over stdio is UTF-8 whatever the console code page is (Windows pipes default to
+    # the locale encoding).
+    stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace", newline="\n")
+    serve(repository_server(repo, allowed), stdin, sys.stdout)
     return 0
 
 
 def _cmd_hook(args: argparse.Namespace) -> int:
     """Hooks always exit 0 and print only what the runtime expects (SPEC §12.1)."""
     stdin_text = _read_stdin()
-    if args.runtime == "git" and not stdin_text:
-        stdin_text = json.dumps({"cwd": str(Path(args.repo).resolve())})
-    sys.stdout.write(run_hook(args.event, args.runtime, stdin_text, os.environ))
+    cwd = Path(args.repo).resolve()
+    sys.stdout.write(run_hook(args.event, args.runtime, stdin_text, os.environ, cwd=cwd))
     return 0
 
 
 def _read_stdin() -> str:
+    """The hook payload, decoded as UTF-8 whatever the console code page is."""
     try:
-        return "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
-    except (OSError, ValueError):
+        if sys.stdin is None or sys.stdin.isatty():
+            return ""
+        return sys.stdin.buffer.read().decode("utf-8", "replace")
+    except (OSError, ValueError, AttributeError):
         return ""  # no readable stdin (for example a closed pipe): treat as an empty payload
 
 

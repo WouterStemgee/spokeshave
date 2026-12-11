@@ -7,3 +7,12 @@
   always_run: true
   verbose: true
   stages: [pre-commit]
+- id: spokeshave-pre-push
+  name: spokeshave (pre-push)
+  description: Advisory code quality check of the commits being pushed. Prints findings; never blocks.
+  entry: spokeshave hook pre-push --runtime git
+  language: python
+  pass_filenames: false
+  always_run: true
+  verbose: true
+  stages: [pre-push]

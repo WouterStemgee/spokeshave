@@ -50,9 +50,22 @@ def validate(decision: Decision, model: str) -> None:
     if decision.status not in _ALLOWED[model]:
         allowed = ", ".join(_ALLOWED[model])
         raise TriageError(f"status {decision.status} is not valid for {model} (use {allowed})")
-    if decision.status in _NEEDS_EVIDENCE and not (decision.evidence or "").strip():
-        raise TriageError(f"{decision.status} needs evidence: a file and line plus one sentence")
+    if decision.status in _NEEDS_EVIDENCE and not _is_evidence(decision.evidence):
+        raise TriageError(
+            f"{decision.status} needs evidence: a file and line (path:line) plus one sentence"
+        )
     _validate_scores(decision, model)
+
+
+_LOCATION = re.compile(r"[\w./\\-]+:\d+")
+_MIN_SENTENCE_WORDS = 3
+
+
+def _is_evidence(evidence: str | None) -> bool:
+    """A file and line (`path:line`) plus a sentence of at least three words."""
+    if not evidence or not _LOCATION.search(evidence):
+        return False
+    return len(_LOCATION.sub(" ", evidence).split()) >= _MIN_SENTENCE_WORDS
 
 
 def _validate_scores(decision: Decision, model: str) -> None:
@@ -61,7 +74,7 @@ def _validate_scores(decision: Decision, model: str) -> None:
         raise TriageError("impact and exploitability are set together")
     if any(score is not None and score not in LABELS for score in scores):
         raise TriageError(f"impact and exploitability must be one of {', '.join(LABELS)}")
-    needs_scores = model in _SCORED_MODELS and decision.status not in ("FALSE_POSITIVE", "RAW")
+    needs_scores = model in _SCORED_MODELS and decision.status != "FALSE_POSITIVE"
     if needs_scores and scores[0] is None:
         raise TriageError(f"{model} decisions need impact and exploitability")
 
@@ -97,11 +110,23 @@ def read(repo: Path) -> list[Decision]:
     return sorted(decisions, key=lambda item: (item.fingerprint, item.timestamp))
 
 
+_REQUIRED = ("fingerprint", "rule", "status", "actor", "timestamp")
+_OPTIONAL = ("remark", "evidence", "impact", "exploitability")
+
+
 def _parse(line: str) -> Decision | None:
+    """One ledger line, or ``None`` when it is not a well-typed decision."""
     try:
-        return Decision(**json.loads(line))
-    except (ValueError, TypeError):
+        data = json.loads(line)
+    except (ValueError, RecursionError):
         return None
+    if not isinstance(data, dict) or set(data) - {*_REQUIRED, *_OPTIONAL}:
+        return None
+    if not all(isinstance(data.get(key), str) for key in _REQUIRED):
+        return None
+    if not all(data.get(key) is None or isinstance(data[key], str) for key in _OPTIONAL):
+        return None
+    return Decision(**data)
 
 
 def current(decisions: Iterable[Decision]) -> dict[str, Decision]:
