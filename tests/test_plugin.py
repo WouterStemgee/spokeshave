@@ -84,7 +84,15 @@ def test_skills_have_frontmatter(skill: Path) -> None:
 
 
 def test_launcher_is_executable() -> None:
-    assert (PLUGIN / "bin" / "spokeshave-run").stat().st_mode & 0o111
+    """Checked in git, which is what users get: Windows file systems have no executable bit."""
+    staged = subprocess.run(
+        ["git", "ls-files", "--stage", "plugins/spokeshave/bin/spokeshave-run"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert staged.startswith("100755 ")
 
 
 def test_mcp_servers_run_the_pinned_engine() -> None:
