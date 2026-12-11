@@ -8,8 +8,6 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-11
-
 ### Added
 
 - Agent loop (milestone M2): the hook contract (`spokeshave hook`) for Claude Code, Codex, git and
@@ -20,6 +18,11 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
   `maintainability_get_findings`, `get_finding` and `update_finding`; the committed triage ledger
   (`spokeshave triage`, `findings --status`, `findings --history`, inline acceptance); advisory git
   hooks and a pre-commit hook; `spokeshave init --agents-md`; setup guides for other agents.
+
+## [0.1.0] - 2026-12-11
+
+### Added
+
 - Maintainability engine (milestone M1): file categories and source roots, unit extraction with
   Lizard for 15 languages, lines of code, duplication, risk profiles, ratings, sub-characteristics
   and the overall maintainability rating of the `spokeshave-2026` model, and refactoring candidates.
