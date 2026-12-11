@@ -99,14 +99,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return EXIT_OK
+    _use_utf8_output()
     try:
         return _COMMANDS[args.command](args)
-    except (UsageError, ConfigError, ModelError) as error:
+    except (UsageError, ConfigError, ModelError, git.BaseRefError) as error:
         print(f"spokeshave: {error}", file=sys.stderr)
         return EXIT_USAGE
-    except git.GitError as error:
-        print(f"spokeshave: {error}", file=sys.stderr)
+    except Exception as error:  # an internal error must still exit with the documented code
+        print(f"spokeshave: internal error: {type(error).__name__}: {error}", file=sys.stderr)
         return EXIT_INTERNAL
+
+
+def _use_utf8_output() -> None:
+    """Reports contain characters such as ≤ and →; never crash on a narrow console encoding."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
 
 
 def _repository(args: argparse.Namespace) -> tuple[Path, Config]:
@@ -123,10 +132,11 @@ def _model(config: Config) -> Model:
 def _cmd_check(args: argparse.Namespace) -> int:
     repo, config = _repository(args)
     models = _requested_models(args.models)
+    _fail_on_conditions(args.fail_on)  # validate before doing any work
     change = detect_change(
         repo, args.base or config.get("project", "base") or None, staged=args.staged
     )
-    result = run_check(repo, config, _model(config), change)
+    result = run_check(repo, config, _model(config), change, models=tuple(models))
     result.notes += [
         f"not run: {name} arrives in a later release"
         for name in models
@@ -176,11 +186,8 @@ def _write_outputs(directory: Path, result: CheckResult, limit: int) -> None:
 FAIL_ON_SEVERITIES = ("low", "medium", "high", "critical")
 
 
-def _fail_on_matched(fail_on: str | None, result: CheckResult) -> bool:
-    """Evaluate ``--fail-on`` (SPEC §11.4): any listed condition fails the command."""
-    if not fail_on:
-        return False
-    conditions = [item.strip() for item in fail_on.split(",") if item.strip()]
+def _fail_on_conditions(fail_on: str | None) -> list[str]:
+    conditions = [item.strip() for item in (fail_on or "").split(",") if item.strip()]
     unknown = [
         item
         for item in conditions
@@ -188,7 +195,12 @@ def _fail_on_matched(fail_on: str | None, result: CheckResult) -> bool:
     ]
     if unknown:
         raise UsageError(f"--fail-on: unknown condition {', '.join(unknown)}")
-    return any(_condition_holds(condition, result) for condition in conditions)
+    return conditions
+
+
+def _fail_on_matched(fail_on: str | None, result: CheckResult) -> bool:
+    """Evaluate ``--fail-on`` (SPEC §11.4): any listed condition fails the command."""
+    return any(_condition_holds(condition, result) for condition in _fail_on_conditions(fail_on))
 
 
 def _condition_holds(condition: str, result: CheckResult) -> bool:

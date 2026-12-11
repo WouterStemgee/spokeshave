@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
@@ -17,14 +18,13 @@ from spokeshave.analysis import (
     revision_sources,
     scope_rules,
     unit_finding,
-    working_tree_sources,
 )
 from spokeshave.config import Config
-from spokeshave.duplication import window_hash
 from spokeshave.findings import Finding
 from spokeshave.maintainability import MaintainabilityRatings, metric_value, rate_volume
 from spokeshave.model import UNIT_PROPERTIES, Model
 from spokeshave.rating import risk_category
+from spokeshave.scope import Category
 from spokeshave.units import Unit
 
 GROWTH = 1.25
@@ -82,17 +82,19 @@ def detect_change(repo: Path, base_ref: str | None, *, staged: bool) -> Change:
     ref = git.resolve_base_ref(repo, base_ref)
     base = git.merge_base(repo, ref) if ref else None
     if base is None:
-        files = tuple(git.FileChange("added", path, None) for path in git.list_files(repo))
-        return Change(ref, None, files, dict.fromkeys((item.path for item in files), None), staged)
-    files = tuple(git.changed_files(repo, base, staged=staged))
-    lines = {
-        item.path: None
-        if item.status == "added"
-        else git.changed_lines(repo, base, item, staged=staged)
-        for item in files
-        if item.status != "deleted"
-    }
+        paths = git.list_files(repo, staged=staged)
+        files = tuple(git.FileChange("added", path, None) for path in paths)
+        return Change(ref, None, files, dict.fromkeys(paths, None), staged)
+    with git.diff_session(repo, staged=staged) as diff:
+        files = tuple(git.changed_files(repo, base, diff))
+        lines = {
+            item.path: _lines(repo, base, item, diff) for item in files if item.status != "deleted"
+        }
     return Change(ref, base, files, lines, staged)
+
+
+def _lines(repo: Path, base: str, item: git.FileChange, diff: git.Diff) -> set[int] | None:
+    return None if item.status == "added" else git.changed_lines(repo, base, item, diff)
 
 
 def snapshots(
@@ -101,21 +103,18 @@ def snapshots(
     """Analyse the base revision and the working side of the change."""
     rules = scope_rules(config)
     depth = int(config.get("maintainability", "component_depth"))
-    if change.base is None:
-        return analyse_sources({}, rules, model, depth), analyse_sources(
-            working_tree_sources(repo), rules, model, depth
-        )
-    base_sources = revision_sources(repo, change.base)
     read = _index_reader(repo) if change.staged else _disk_reader(repo)
+    base_sources = revision_sources(repo, change.base) if change.base else {}
     work_sources = _apply(change, base_sources, read)
-    return analyse_sources(base_sources, rules, model, depth), analyse_sources(
-        work_sources, rules, model, depth
-    )
+    base = analyse_sources(base_sources, rules, model, depth)
+    return base, analyse_sources(work_sources, rules, model, depth)
 
 
 def _disk_reader(repo: Path) -> Callable[[str], bytes | None]:
     def read(path: str) -> bytes | None:
         file = repo / path
+        if file.is_symlink():
+            return os.readlink(file).encode()  # what git stores for a symbolic link
         return file.read_bytes() if file.is_file() else None
 
     return read
@@ -137,10 +136,19 @@ def _apply(
     return sources
 
 
-def run_check(repo: Path, config: Config, model: Model, change: Change) -> CheckResult:
-    """Run the maintainability change check."""
+def run_check(
+    repo: Path,
+    config: Config,
+    model: Model,
+    change: Change,
+    *,
+    models: tuple[str, ...] = ("maintainability",),
+) -> CheckResult:
+    """Run the change check for the requested models; this version measures maintainability."""
+    if "maintainability" not in models:
+        return CheckResult(change, model.label, [], [], [], [], {})
     base, work = snapshots(repo, change, config, model)
-    comparison = _compare(change, base, work)
+    comparison = compare(change, base, work, include_tests=bool(config.get("scope", "check_tests")))
     ratings = _ratings(change, base, work)
     return CheckResult(
         change=change,
@@ -170,21 +178,26 @@ class _Side:
     lines: tuple[str, ...]
 
 
-def _side(snapshot: Snapshot, path: str) -> _Side:
+def _side(snapshot: Snapshot, path: str, *, include_tests: bool) -> _Side:
     item = snapshot.files.get(path)
     facts = rated_facts(item)
+    if item is not None and facts is None and include_tests and item.file.category is Category.TEST:
+        facts = item.facts
     if item is None or facts is None:
         return _Side(snapshot, path, [], ())
     return _Side(snapshot, path, list(facts.units), item.lines)
 
 
-def _compare(change: Change, base: Snapshot, work: Snapshot) -> _Comparison:
+def compare(
+    change: Change, base: Snapshot, work: Snapshot, *, include_tests: bool = False
+) -> _Comparison:
+    """Classify every unit and clone the change touched (SPEC §11.3)."""
     result = _Comparison()
     for item in change.files:
-        before = _side(base, item.base_path or item.path)
-        after = (
-            _side(work, item.path) if item.status != "deleted" else _Side(work, item.path, [], ())
-        )
+        before = _side(base, item.base_path or item.path, include_tests=include_tests)
+        after = _side(work, item.path, include_tests=include_tests)
+        if item.status == "deleted":
+            after = _Side(work, item.path, [], ())
         _compare_file(change, before, after, result)
     _compare_duplication(change, base, work, result)
     return result
@@ -218,25 +231,47 @@ class _UnitPair:
 def match_units(
     base: list[Unit], base_lines: tuple[str, ...], work: list[Unit], work_lines: tuple[str, ...]
 ) -> dict[int, int]:
-    """Match working-tree units to base units (SPEC §11.2); returns work index -> base index."""
+    """Match working-tree units to base units (SPEC §11.2); returns work index -> base index.
+
+    Distances compare a base unit's start line, moved through the diff between the two versions,
+    with the working unit's start line, so code inserted above does not change the pairing.
+    """
+    moved = line_mapper(base_lines, work_lines)
     available = set(range(len(base)))
     matches: dict[int, int] = {}
     for rule in (_same_signature, _same_name, _similar_body(base_lines, work_lines)):
         for index, unit in enumerate(work):
-            if index in matches:
-                continue
             candidates = [other for other in sorted(available) if rule(unit, base[other])]
-            if candidates:
-                chosen = min(
-                    candidates,
-                    key=lambda other: (
-                        abs(base[other].start_line - unit.start_line),
-                        base[other].name,
-                    ),
-                )
-                matches[index] = chosen
-                available.discard(chosen)
+            if index in matches or not candidates:
+                continue
+            chosen = min(
+                candidates,
+                key=lambda other: (
+                    abs(moved(base[other].start_line) - unit.start_line),
+                    base[other].name,
+                ),
+            )
+            matches[index] = chosen
+            available.discard(chosen)
     return matches
+
+
+def line_mapper(base_lines: tuple[str, ...], work_lines: tuple[str, ...]) -> Callable[[int], int]:
+    """Map a base line number to where that line (or its gap) is in the working file."""
+    blocks = SequenceMatcher(None, base_lines, work_lines, autojunk=False).get_matching_blocks()
+
+    def moved(line: int) -> int:
+        index = line - 1
+        offset = 0
+        for start, target, size in blocks:
+            if start > index:
+                break
+            if index < start + size:
+                return target + (index - start) + 1
+            offset = (target + size) - (start + size)
+        return line + offset
+
+    return moved
 
 
 def _same_signature(unit: Unit, other: Unit) -> bool:
@@ -299,15 +334,23 @@ def _with_change(finding: Finding, change: str, base_value: float | None) -> Fin
 def _compare_duplication(
     change: Change, base: Snapshot, work: Snapshot, result: _Comparison
 ) -> None:
-    base_windows = {window_hash(key) for key in base.duplication.duplicated_windows}
+    owner = {
+        digest: index
+        for index, clone in enumerate(base.duplication.classes)
+        for digest in clone.window_hashes
+    }
     for finding, clone in zip(duplication_findings(work), work.duplication.classes, strict=True):
-        is_new = any(digest not in base_windows for digest in clone.window_hashes)
-        touched = any(
-            change.touches(item.path, item.start_line, item.end_line) for item in clone.instances
-        )
-        if is_new and touched:
+        touched = any(change.touches(i.path, i.start_line, i.end_line) for i in clone.instances)
+        if not touched:
+            continue
+        if any(digest not in owner for digest in clone.window_hashes):
             result.worse.append(_with_change(finding, "introduced", None))
-    work_windows = {window_hash(key) for key in work.duplication.duplicated_windows}
+            continue
+        shared = {owner[digest] for digest in clone.window_hashes}
+        before = sum(base.duplication.classes[index].redundant_loc for index in shared)
+        if clone.redundant_loc > before:
+            result.worse.append(_with_change(finding, "worsened", before))
+    work_windows = {digest for clone in work.duplication.classes for digest in clone.window_hashes}
     changed_paths = {item.base_path or item.path for item in change.files}
     for finding, clone in zip(duplication_findings(base), base.duplication.classes, strict=True):
         gone = all(digest not in work_windows for digest in clone.window_hashes)
@@ -391,7 +434,7 @@ def _evaluate(ratings: _Ratings, prop: str | None, target: float) -> _Outcome:
     new_and_changed = _rating(ratings.new_and_changed, prop)
     if not ratings.production_changed or new_and_changed is None:
         return _Outcome("unknown")
-    if new_and_changed >= target:
+    if _truncate(new_and_changed) >= target:
         return _Outcome("achieved")
     if ratings.changed_before is not None and ratings.changed_after is not None:
         before, after = _rating(ratings.changed_before, prop), _rating(ratings.changed_after, prop)
@@ -418,11 +461,12 @@ def _shown(value: float | None) -> str:
 
 
 def _describe(outcome: _Outcome, ratings: _Ratings, objective: float) -> str:
-    if outcome.status == "unknown":
+    rating = _shown(_rating(ratings.new_and_changed))
+    if outcome.status == "unknown" and not ratings.production_changed:
         return "no production code changed"
-    if outcome.status == "achieved":
-        rating = _shown(_rating(ratings.new_and_changed))
-        return f"new and changed code {rating}, objective {objective:.1f}"
+    if outcome.status in ("achieved", "unknown"):
+        reason = "" if outcome.status == "achieved" else "; no base revision to compare with"
+        return f"new and changed code {rating}, objective {objective:.1f}{reason}"
     change = f"{_shown(outcome.before)} → {_shown(outcome.after)}"
     return f"{outcome.before_label} {change}, objective {objective:.1f}"
 

@@ -120,7 +120,9 @@ def scope_rules(config: Config) -> ScopeRules:
         test=tuple(config.get("scope", "test")),
         languages=tuple(config.get("scope", "languages")),
         default_excludes=bool(config.get("scope", "default_excludes")),
-        source_roots=tuple(config.get("project", "source_roots")),
+        source_roots=tuple(
+            PurePosixPath(root).as_posix() for root in config.get("project", "source_roots")
+        ),
     )
 
 
@@ -143,7 +145,13 @@ def _analyse_file(path: str, content: bytes, rules: ScopeRules) -> AnalysedFile:
     ):
         return AnalysedFile(classified, None)
     text = content.decode("utf-8", "replace")
-    return AnalysedFile(classified, cached_extract(path, text), tuple(text.splitlines()))
+    reader = f"source{classified.language.extensions[0]}"
+    return AnalysedFile(classified, cached_extract(path, text, reader), source_lines(text))
+
+
+def source_lines(text: str) -> tuple[str, ...]:
+    """Split on newlines only, like the reference extractor, so line numbers agree."""
+    return tuple(line.removesuffix("\r") for line in text.split("\n"))
 
 
 def rated_facts(item: AnalysedFile | None) -> SourceFacts | None:

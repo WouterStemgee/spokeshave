@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import quote
 from xml.sax.saxutils import quoteattr
 
 from spokeshave import __version__
@@ -60,6 +61,8 @@ def _measure_text(finding: Finding) -> str:
 
 def headline(result: CheckResult) -> str:
     """One line: the overall verdict and each model's status."""
+    if not result.verdicts:
+        return "spokeshave: no model was run."
     overall = "failed" if result.failed else "passed"
     models = "; ".join(
         f"{verdict.model} {verdict.status} ({verdict.detail})" for verdict in result.verdicts
@@ -89,6 +92,8 @@ def render_text(result: CheckResult, max_findings: int) -> str:
         )
     if result.resolved:
         lines += ["", f"Went well: {len(result.resolved)} findings fixed or improved."]
+    if result.notes:
+        lines += ["", *result.notes]
     if findings:
         lines += ["", GAMING_NOTE]
     return "\n".join(lines) + "\n"
@@ -222,7 +227,7 @@ def _sarif_result(finding: Finding, rules: list[str]) -> dict[str, Any]:
         "locations": [
             {
                 "physicalLocation": {
-                    "artifactLocation": {"uri": location.path},
+                    "artifactLocation": {"uri": quote(location.path, safe="/")},
                     "region": {"startLine": location.start_line, "endLine": location.end_line},
                 }
             }

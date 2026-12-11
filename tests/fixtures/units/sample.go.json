@@ -2,7 +2,7 @@
   "loc": 17,
   "units": [
     {
-      "name": "Add",
+      "name": "Repo.Add",
       "start_line": 8,
       "end_line": 14,
       "loc": 7,

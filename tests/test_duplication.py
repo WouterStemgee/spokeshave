@@ -54,3 +54,20 @@ def test_comparable_lines_strip_whitespace_and_skip_imports() -> None:
     text = ["import os", "  x = 1  ", "", "y = 2"]
     lines = comparable_lines("a.py", text, {1, 2, 4}, ("import ", "from "))
     assert lines.lines == ((2, "x = 1"), (4, "y = 2"))
+
+
+def test_multi_line_import_blocks_are_not_compared() -> None:
+    go = [
+        "package x",
+        "import (",
+        '"fmt"',
+        '"os"',
+        '"io"',
+        '"strings"',
+        '"bytes"',
+        '"errors"',
+        ")",
+        "func f() {}",
+    ]
+    lines = comparable_lines("a.go", go, range(1, len(go) + 1), ("import ", "package "))
+    assert lines.lines == ((10, "func f() {}"),)

@@ -66,15 +66,36 @@ class DuplicationResult:
 def comparable_lines(
     path: str, text_lines: Sequence[str], code_lines: Iterable[int], import_prefixes: Sequence[str]
 ) -> CodeLines:
-    """Normalise the code lines of a file: strip whitespace and drop import declarations."""
+    """Normalise the code lines of a file: strip whitespace and drop import declarations.
+
+    An import that opens a bracket it does not close (``import (``, ``import {``,
+    ``from x import (``) is skipped up to and including the line that closes it.
+    """
     selected = []
+    closing: str | None = None
     for number in sorted(code_lines):
         if number > len(text_lines):
             continue
         text = text_lines[number - 1].strip()
-        if text and not text.startswith(tuple(import_prefixes)):
+        if closing is not None:
+            closing = None if closing in text else closing
+            continue
+        if text.startswith(tuple(import_prefixes)):
+            closing = _unclosed(text)
+        elif text:
             selected.append((number, text))
     return CodeLines(path, tuple(selected))
+
+
+_PAIRS = {"(": ")", "{": "}", "[": "]"}
+
+
+def _unclosed(text: str) -> str | None:
+    """The bracket an import line leaves open, if any."""
+    for opening, closing in _PAIRS.items():
+        if text.count(opening) > text.count(closing):
+            return closing
+    return None
 
 
 @dataclass(frozen=True)

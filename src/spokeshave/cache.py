@@ -43,15 +43,15 @@ def state_dir() -> Path:
 _EXTRACTOR = f"spokeshave-{__version__}/lizard-{version('lizard')}"
 
 
-def cached_extract(path: str, text: str) -> SourceFacts:
+def cached_extract(path: str, text: str, reader_path: str | None = None) -> SourceFacts:
     """Extract facts, reusing an earlier result for identical content and file type."""
-    suffix = Path(path).suffix.lower()
+    suffix = Path(reader_path or path).suffix.lower()
     key = hashlib.sha256(f"{_EXTRACTOR}\0{suffix}\0{text}".encode()).hexdigest()
     entry = cache_dir() / "facts" / key[:2] / f"{key}.json"
     cached = _load(entry)
     if cached is not None:
         return cached
-    facts = extract(path, text)
+    facts = extract(path, text, reader_path)
     _store(entry, facts)
     return facts
 

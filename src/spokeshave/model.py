@@ -40,7 +40,10 @@ def load_model(name: str = DEFAULT_MODEL, overrides: dict[str, Any] | None = Non
     if overrides:
         data = _merge(data, overrides)
         data["name"] = "custom"
-    return _build(data)
+    try:
+        return _build(data)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ModelError(f"invalid model thresholds: {error}") from error
 
 
 def _read(name: str) -> dict[str, Any]:

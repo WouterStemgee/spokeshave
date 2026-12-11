@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import lizard
@@ -69,35 +71,90 @@ class _Builder(lizard.FileInfoBuilder):  # type: ignore[misc] # Lizard has no ty
         super().add_nloc(count)
 
 
-def extract(path: str, text: str) -> SourceFacts:
-    """Extract units and code lines from a file's text. Never executes the code."""
+def extract(path: str, text: str, reader_path: str | None = None) -> SourceFacts:
+    """Extract units and code lines from a file's text. Never executes the code.
+
+    ``reader_path`` picks the reference extractor's language reader by a representative file name
+    when the real extension is one it does not know (for example ``.mts``).
+    """
     recorder = _CodeLineRecorder()
     builder = _Builder(path)
-    reader = (get_reader_for(path) or CLikeReader)(builder)
+    reader = (get_reader_for(reader_path or path) or CLikeReader)(builder)
     tokens = reader.generate_tokens(text)
     for processor in lizard.get_extensions([recorder]):
         tokens = processor(tokens, reader)
     for _ in reader(tokens, reader):
         pass
     lines = frozenset(recorder.lines - builder.uncounted)
-    functions = builder.fileinfo.function_list
-    units = tuple(sorted((_unit(function) for function in functions), key=_unit_order))
-    return SourceFacts(loc=len(lines), code_lines=lines, units=units)
+    source = text.split("\n")
+    style = Path(reader_path or path).suffix.lower()
+    units = [
+        _unit(function, _qualified(function, source, style))
+        for function in builder.fileinfo.function_list
+    ]
+    return SourceFacts(
+        loc=len(lines), code_lines=lines, units=tuple(sorted(units, key=_unit_order))
+    )
 
 
 def _unit_order(unit: Unit) -> tuple[int, str]:
     return (unit.start_line, unit.name)
 
 
-def _unit(function: Any) -> Unit:
+def _unit(function: Any, name: str) -> Unit:
     return Unit(
-        name=str(function.name),
+        name=name,
         start_line=int(function.start_line),
         end_line=int(function.end_line),
         loc=int(function.nloc),
         mccabe=int(function.cyclomatic_complexity),
         parameters=_parameter_count(list(function.parameters), int(function.parameter_count)),
     )
+
+
+_PYTHON_CLASS = re.compile(r"^(?P<indent>[ \t]*)class\s+(?P<name>[A-Za-z_]\w*)")
+_IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
+
+
+def _qualified(function: Any, source: list[str], style: str) -> str:
+    """The unit's name, qualified with its class or receiver type where Lizard leaves it out."""
+    name = str(function.name)
+    if style == ".py":
+        owners = _python_owners(source, int(function.start_line))
+        return ".".join([*owners, name]) if owners else name
+    if style == ".go":
+        receiver = _go_receiver(str(function.long_name))
+        return f"{receiver}.{name}" if receiver else name
+    return name
+
+
+def _go_receiver(long_name: str) -> str | None:
+    """The receiver type of a Go method from Lizard's long name, such as ``(r *Repo[T])Save``."""
+    if not long_name.startswith("(") or ")" not in long_name:
+        return None
+    inner = re.sub(r"\[.*?\]", "", long_name[1 : long_name.index(")")])
+    identifiers = _IDENTIFIER.findall(inner)
+    return identifiers[-1] if identifiers else None
+
+
+def _python_owners(source: list[str], start_line: int) -> list[str]:
+    """The classes enclosing a Python ``def`` at ``start_line``, outermost first."""
+    owners: list[str] = []
+    limit = _indent(source[start_line - 1]) if start_line <= len(source) else 0
+    for line in reversed(source[: start_line - 1]):
+        if limit == 0:
+            break
+        if not line.strip() or _indent(line) >= limit or line.lstrip().startswith(("#", "@")):
+            continue
+        limit = _indent(line)
+        match = _PYTHON_CLASS.match(line)
+        if match:
+            owners.insert(0, match.group("name"))
+    return owners
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
 
 
 def _parameter_count(names: list[str], count: int) -> int:

@@ -40,7 +40,7 @@ def test_python_receivers_are_not_parameters() -> None:
         "    def m(self, x):\n        return x\n\n"
         "    @classmethod\n    def c(cls):\n        return cls\n",
     )
-    assert [(unit.name, unit.parameters) for unit in facts.units] == [("m", 1), ("c", 0)]
+    assert [(unit.name, unit.parameters) for unit in facts.units] == [("A.m", 1), ("A.c", 0)]
 
 
 def test_docstrings_are_not_lines_of_code() -> None:
@@ -56,3 +56,17 @@ def test_nested_units_are_separate() -> None:
     )
     names = [unit.name for unit in extract("a.js", text).units]
     assert names == ["outer", "inner"]
+
+
+def test_go_methods_are_qualified_with_their_receiver() -> None:
+    text = "package x\nfunc (r *Repo) Save() {}\nfunc (Repo) Load() {}\nfunc (s Set[T]) Add() {}\n"
+    assert [unit.name for unit in extract("a.go", text).units] == [
+        "Repo.Save",
+        "Repo.Load",
+        "Set.Add",
+    ]
+
+
+def test_reader_follows_the_language_not_the_extension() -> None:
+    text = "export const f = (a: number) => a > 1 ? 1 : 2;\n"
+    assert [unit.name for unit in extract("a.mts", text, "source.ts").units] == ["f"]

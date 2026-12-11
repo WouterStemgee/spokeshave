@@ -88,3 +88,17 @@ def test_extends_refuses_urls(tmp_path: Path) -> None:
     _write(tmp_path / "spokeshave.toml", 'extends = "https://example.com/base.toml"\n')
     with pytest.raises(ConfigError, match="local path"):
         load_config(tmp_path, environ={})
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("[scope]\nexclude = [1]\n", "every item must be a string"),
+        ("[scope]\nlanguages = ['klingon']\n", "unknown language klingon"),
+        ("[project]\nsource_roots = ['../other']\n", "relative paths inside the repository"),
+    ],
+)
+def test_list_values_are_validated(tmp_path: Path, text: str, message: str) -> None:
+    _write(tmp_path / "spokeshave.toml", text)
+    with pytest.raises(ConfigError, match=message):
+        load_config(tmp_path, environ={})

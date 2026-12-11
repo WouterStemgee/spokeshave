@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from spokeshave.languages import language_named
 from spokeshave.rating import BEST, WORST
 
 MAX_EXTENDS_DEPTH = 5
@@ -124,6 +125,15 @@ _FREE_FORM = {
     ("security", "sla_days"),
     ("tools",),
 }
+_TABLE_LISTS = {
+    ("architecture", "rules"),
+    ("architecture", "components"),
+    ("architecture", "groups"),
+    ("architecture", "add_dependencies"),
+    ("architecture", "remove_dependencies"),
+    ("architecture", "merge_data_stores"),
+    ("open_source", "exclude"),
+}
 _CHOICES = {
     ("project", "deployment"): ("public-facing", "connected", "internal", "physical"),
     ("agent", "mode"): ("continue-once", "notify", "off"),
@@ -215,9 +225,29 @@ def _checked(path: tuple[str, ...], default: Any, value: Any) -> Any:
         raise ConfigError(f"{name}: expected one of {', '.join(_CHOICES[path])}")
     if path[0] == "objectives":
         return _checked_objective(name, path[-1], value)
+    if isinstance(default, list) and isinstance(value, list):
+        return _checked_list(path, value)
     if default is None or isinstance(value, type(default)) or _is_number_pair(default, value):
         return value
     raise ConfigError(f"{name}: expected {type(default).__name__}, got {type(value).__name__}")
+
+
+def _checked_list(path: tuple[str, ...], value: list[Any]) -> list[Any]:
+    name = ".".join(path)
+    expected = dict if path in _TABLE_LISTS else str
+    if any(not isinstance(item, expected) for item in value):
+        raise ConfigError(
+            f"{name}: every item must be a {'table' if expected is dict else 'string'}"
+        )
+    if path == ("scope", "languages"):
+        unknown = [item for item in value if language_named(item) is None]
+        if unknown:
+            raise ConfigError(f"{name}: unknown language {', '.join(unknown)}")
+    if path == ("project", "source_roots"):
+        bad = [item for item in value if item.startswith("/") or ".." in item.split("/")]
+        if bad:
+            raise ConfigError(f"{name}: roots must be relative paths inside the repository")
+    return value
 
 
 def _is_number_pair(default: Any, value: Any) -> bool:
