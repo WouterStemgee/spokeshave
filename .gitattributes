@@ -1,0 +1,8 @@
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.gif binary
+
+# Test fixtures are measured byte for byte; keep them exactly as committed.
+tests/fixtures/** -text linguist-vendored
