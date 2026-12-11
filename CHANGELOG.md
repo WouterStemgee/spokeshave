@@ -8,6 +8,8 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-11
+
 ### Added
 
 - Maintainability engine (milestone M1): file categories and source roots, unit extraction with
@@ -22,3 +24,6 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
   publishing once enabled (see `RELEASING.md`).
 - Project foundation: specification (`docs/SPEC.md`), architecture decision records, roadmap,
   community health files, CI, and the `spokeshave` package skeleton with a `--version` command.
+
+[Unreleased]: https://github.com/WouterStemgee/spokeshave/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/WouterStemgee/spokeshave/releases/tag/v0.1.0
