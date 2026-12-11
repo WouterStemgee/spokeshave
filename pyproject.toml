@@ -1,0 +1,112 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "spokeshave"
+version = "0.1.0.dev0"
+description = "Open, local-first code quality guardrails for coding agents."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+authors = [{ name = "The Spokeshave Authors" }]
+keywords = [
+  "code-quality",
+  "maintainability",
+  "static-analysis",
+  "software-architecture",
+  "coding-agents",
+  "claude-code",
+  "codex",
+  "mcp",
+]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Quality Assurance",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/WouterStemgee/spokeshave"
+Documentation = "https://github.com/WouterStemgee/spokeshave/blob/main/docs/SPEC.md"
+Issues = "https://github.com/WouterStemgee/spokeshave/issues"
+Changelog = "https://github.com/WouterStemgee/spokeshave/blob/main/CHANGELOG.md"
+Source = "https://github.com/WouterStemgee/spokeshave"
+
+[project.scripts]
+spokeshave = "spokeshave.cli:main"
+
+[dependency-groups]
+dev = [
+  "mypy>=2.4",
+  "pytest>=9.0",
+  "ruff>=0.17",
+]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "docs", "CHANGELOG.md", "README.md", "LICENSE", "NOTICE"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/spokeshave"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "A",    # builtins shadowing
+  "B",    # bugbear
+  "C4",   # comprehensions
+  "C90",  # mccabe complexity
+  "E",    # pycodestyle errors
+  "F",    # pyflakes
+  "I",    # import sorting
+  "N",    # naming
+  "PL",   # pylint
+  "PT",   # pytest style
+  "RET",  # returns
+  "RUF",  # ruff-specific
+  "S",    # bandit security
+  "SIM",  # simplify
+  "UP",   # pyupgrade
+  "W",    # pycodestyle warnings
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-positional-args = 4
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+  "S101",    # assert is how pytest works
+  "S603",    # tests run the CLI as a subprocess on purpose
+  "PLR2004", # literal expected values are clearer in tests
+]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error"]

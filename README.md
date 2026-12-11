@@ -1,8 +1,74 @@
 # Spokeshave
 
-Open, local-first code quality guardrails for coding agents.
+**Open, local-first code quality guardrails for coding agents.**
 
-This repository is being bootstrapped. The specification and project foundation land in the first
-pull request.
+[![CI](https://github.com/WouterStemgee/spokeshave/actions/workflows/ci.yml/badge.svg)](https://github.com/WouterStemgee/spokeshave/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/WouterStemgee/spokeshave/badge)](https://scorecard.dev/viewer/?uri=github.com/WouterStemgee/spokeshave)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Licensed under the [Apache License 2.0](LICENSE).
+Coding agents write code that works and passes its tests, and quietly leave behind long functions,
+copy-pasted blocks, tangled dependencies and risky packages. Spokeshave measures that, locally, and
+tells the agent exactly what *its own change* made worse, at the moment it can still fix it.
+
+> **Status: pre-alpha.** The [specification](docs/SPEC.md) is complete. The implementation is
+> being built milestone by milestone; see the [roadmap](docs/ROADMAP.md). Nothing is released to
+> PyPI yet.
+
+## What it does
+
+- **Change guardrail.** When your agent finishes a turn, Spokeshave compares the changed code with
+  the base revision and hands the agent a short, prioritised list of what got worse: units that grew
+  too long or too complex, new duplication, new dependency cycles, security findings on new lines,
+  risky new dependencies. The agent fixes them or says why not. Nothing is ever blocked.
+- **An open quality model.** Maintainability ratings from LOC-weighted risk profiles (unit size,
+  unit complexity, unit interfacing, duplication, module coupling, component independence,
+  component entanglement, volume), architecture structure ratings per directory, and findings-based
+  models for security, reliability and open-source health. Every definition and threshold is
+  documented in the [spec](docs/SPEC.md#9-quality-models).
+- **Diagnose, fix, triage.** Agent skills find the single most valuable refactoring, carry it out
+  safely on a branch with verification, and triage security and dependency findings into a
+  committed, reviewable ledger.
+- **Architecture awareness.** A local dependency graph lets agents explore structure and catch
+  architecture drift in a change.
+- **Works where your agent works.** A Claude Code and Codex plugin (hooks, skills, agents), an MCP
+  server for any MCP-capable agent, a CLI, git hooks and SARIF for CI.
+- **Private by design.** No account, no telemetry, no network unless you turn it on, and it never
+  executes the code it analyses.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+  participant U as You
+  participant A as Coding agent
+  participant S as Spokeshave (local)
+  U->>A: "Add discount codes to checkout"
+  A->>A: edits code
+  A-->>S: Stop hook: about to report done
+  S->>S: measure changed files vs base revision
+  S-->>A: 2 findings: apply_discount complexity 6 → 14; new clone of 9 lines
+  A->>A: extracts validation, reuses the existing helper
+  A-->>S: Stop hook again
+  S-->>A: clean
+  A->>U: "Done. Quality check clean."
+```
+
+## Documentation
+
+- [Specification](docs/SPEC.md): what Spokeshave measures and how it behaves.
+- [Architecture decision records](docs/adr/README.md): why.
+- [Roadmap](docs/ROADMAP.md): in which order it gets built.
+- [Prior art](docs/prior-art.md): how Spokeshave relates to other tools.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Issues labelled
+[good first issue](https://github.com/WouterStemgee/spokeshave/labels/good%20first%20issue) are a
+good place to start. Report security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache License 2.0](LICENSE). Spokeshave is an independent open-source project. It is not
+affiliated with, endorsed by, or compatible by certification with any commercial code-quality
+product. Product names mentioned in the documentation are trademarks of their owners.

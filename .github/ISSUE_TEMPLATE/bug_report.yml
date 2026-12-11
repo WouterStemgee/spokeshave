@@ -1,0 +1,58 @@
+name: Bug report
+description: Spokeshave crashed, hung, or did something the spec says it should not do.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a finding you believe is wrong, use the **False positive / wrong finding** template instead.
+        **Never report security vulnerabilities here.** See SECURITY.md.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you run, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest repository layout, file contents, command line or hook payload that shows the problem.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Spokeshave version
+      description: Output of `spokeshave --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - Command line
+        - Claude Code plugin (hooks, skills, agents)
+        - Codex plugin
+        - MCP server
+        - Git hook / pre-commit
+        - CI
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Python version, and the agent and its version if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Output of the failing command with `--verbose`. Remove secrets and private paths.
+      render: text
