@@ -87,10 +87,29 @@ jobs:
           enable-cache: false
       - run: uvx zizmor@1.33.1 --offline --format=github .github/workflows
 
+  dogfood:
+    name: Dogfood
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Check this change with Spokeshave (advisory)
+        run: |
+          uv run spokeshave check --format github
+          uv run spokeshave check --format markdown >> "$GITHUB_STEP_SUMMARY"
+
   ci-ok:
     name: CI OK
     if: always()
-    needs: [lint, test, docs, workflows]
+    needs: [lint, test, docs, workflows, dogfood]
     runs-on: ubuntu-latest
     permissions: {}
     steps:

@@ -1,0 +1,259 @@
+"""Configuration: ``spokeshave.toml`` or ``[tool.spokeshave]`` in ``pyproject.toml`` (SPEC §14)."""
+
+from __future__ import annotations
+
+import copy
+import os
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from spokeshave.rating import BEST, WORST
+
+MAX_EXTENDS_DEPTH = 5
+RATING_OBJECTIVES = (
+    "maintainability",
+    "architecture",
+    "new_and_changed_code",
+    "duplication",
+    "unit_size",
+    "unit_complexity",
+    "unit_interfacing",
+    "module_coupling",
+    "component_independence",
+    "component_entanglement",
+    "test_code_ratio",
+)
+SEVERITY_OBJECTIVES = (
+    "security_max_severity",
+    "reliability_max_severity",
+    "open_source_max_severity",
+    "open_source_max_license_risk",
+    "open_source_max_freshness_risk",
+)
+_LEVELS = ("none", "information", "low", "medium", "high", "critical")
+
+DEFAULTS: dict[str, Any] = {
+    "extends": "",
+    "project": {"base": "", "source_roots": ["."], "deployment": "public-facing", "metadata": {}},
+    "scope": {
+        "default_excludes": True,
+        "exclude": [],
+        "languages": [],
+        "test": [],
+        "generated": [],
+        "vendored": [],
+        "check_tests": False,
+    },
+    "model": {"name": "spokeshave-2026", "thresholds": {}},
+    "objectives": {
+        **dict.fromkeys(RATING_OBJECTIVES),
+        **dict.fromkeys(SEVERITY_OBJECTIVES),
+        "maintainability": 3.5,
+        "architecture": 3.5,
+        "security_max_severity": "high",
+        "reliability_max_severity": "high",
+        "open_source_max_severity": "high",
+    },
+    "maintainability": {"component_depth": 1},
+    "architecture": {
+        "utility": ["(^|/)(common|core|shared|utils?|libs?|helpers?|framework)(/|$)"],
+        "rules": [],
+        "layers": [],
+        "components": [],
+        "groups": [],
+        "flatten": [],
+        "add_dependencies": [],
+        "remove_dependencies": [],
+        "merge_data_stores": [],
+        "history_months": 12,
+        "process_metrics": True,
+    },
+    "security": {
+        "model": "owasp-top10-2021",
+        "scanners": [],
+        "rules": [],
+        "include": [],
+        "exclude": [],
+        "enabled_rules": [],
+        "disabled_rules": [],
+        "sla_days": {"critical": 14, "high": 30, "medium": 60, "low": 90},
+    },
+    "reliability": {
+        "model": "reliability-top10",
+        "scanners": [],
+        "rules": [],
+        "include": [],
+        "exclude": [],
+        "enabled_rules": [],
+        "disabled_rules": [],
+    },
+    "open_source": {
+        "source": "all",
+        "sbom": [],
+        "transitive": False,
+        "license_policy": "default",
+        "blocklist": [],
+        "exclude": [],
+        "osv_database": "",
+    },
+    "agent": {
+        "enabled": True,
+        "mode": "continue-once",
+        "max_findings": 10,
+        "budget_seconds": 20,
+        "post_edit": False,
+        "report_touched": False,
+        "session_context": False,
+        "nudges": {
+            "guardrails": True,
+            "architecture_explorer": True,
+            "architecture_drift": False,
+            "profile": True,
+        },
+    },
+    "tools": {},
+    "network": {"enabled": False},
+}
+
+_FREE_FORM = {
+    ("project", "metadata"),
+    ("model", "thresholds"),
+    ("security", "sla_days"),
+    ("tools",),
+}
+_CHOICES = {
+    ("project", "deployment"): ("public-facing", "connected", "internal", "physical"),
+    ("agent", "mode"): ("continue-once", "notify", "off"),
+    ("open_source", "source"): ("all", "sbom"),
+}
+
+
+class ConfigError(ValueError):
+    """The configuration is invalid. The message names the offending key."""
+
+
+@dataclass(frozen=True)
+class Config:
+    """Validated configuration with defaults applied."""
+
+    values: Mapping[str, Any]
+    source: Path | None
+
+    def get(self, section: str, key: str) -> Any:
+        return self.values[section][key]
+
+
+def load_config(repo: Path, environ: Mapping[str, str] | None = None) -> Config:
+    """Load, validate and merge configuration for a repository."""
+    raw, source = _read_repository_config(repo)
+    merged = _merge(copy.deepcopy(DEFAULTS), _resolve_extends(repo, raw, depth=0))
+    _apply_environment(merged, os.environ if environ is None else environ)
+    return Config(merged, source)
+
+
+def _read_repository_config(repo: Path) -> tuple[dict[str, Any], Path | None]:
+    dedicated = repo / "spokeshave.toml"
+    if dedicated.is_file():
+        return _parse(dedicated), dedicated
+    pyproject = repo / "pyproject.toml"
+    if pyproject.is_file():
+        section = _parse(pyproject).get("tool", {}).get("spokeshave")
+        if isinstance(section, dict):
+            return section, pyproject
+    return {}, None
+
+
+def _parse(path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{path.name}: {error}") from error
+
+
+def _resolve_extends(repo: Path, raw: dict[str, Any], depth: int) -> dict[str, Any]:
+    target = raw.get("extends", "")
+    if not target:
+        return raw
+    if not isinstance(target, str) or "://" in target:
+        raise ConfigError("extends: must be a local path")
+    if depth >= MAX_EXTENDS_DEPTH:
+        raise ConfigError(f"extends: more than {MAX_EXTENDS_DEPTH} levels")
+    path = (repo / target).resolve()
+    if not path.is_file():
+        raise ConfigError(f"extends: {target} not found")
+    parent = _resolve_extends(path.parent, _parse(path), depth + 1)
+    child = {key: value for key, value in raw.items() if key != "extends"}
+    return _merge(copy.deepcopy(parent), child, validate=False)
+
+
+def _merge(
+    base: dict[str, Any],
+    override: Mapping[str, Any],
+    path: tuple[str, ...] = (),
+    *,
+    validate: bool = True,
+) -> dict[str, Any]:
+    for key, value in override.items():
+        here = (*path, key)
+        if validate and key not in base:
+            raise ConfigError(f"unknown key: {'.'.join(here)}")
+        if isinstance(base.get(key), dict) and here not in _FREE_FORM:
+            if not isinstance(value, dict):
+                raise ConfigError(f"{'.'.join(here)}: expected a table")
+            _merge(base[key], value, here, validate=validate)
+        else:
+            base[key] = _checked(here, base.get(key), value) if validate else value
+    return base
+
+
+def _checked(path: tuple[str, ...], default: Any, value: Any) -> Any:
+    name = ".".join(path)
+    if path in _CHOICES and value not in _CHOICES[path]:
+        raise ConfigError(f"{name}: expected one of {', '.join(_CHOICES[path])}")
+    if path[0] == "objectives":
+        return _checked_objective(name, path[-1], value)
+    if default is None or isinstance(value, type(default)) or _is_number_pair(default, value):
+        return value
+    raise ConfigError(f"{name}: expected {type(default).__name__}, got {type(value).__name__}")
+
+
+def _is_number_pair(default: Any, value: Any) -> bool:
+    numbers = (int, float)
+    return (
+        isinstance(default, numbers) and isinstance(value, numbers) and not isinstance(value, bool)
+    )
+
+
+def _checked_objective(name: str, key: str, value: Any) -> Any:
+    if key in SEVERITY_OBJECTIVES:
+        if value not in _LEVELS:
+            raise ConfigError(f"{name}: expected one of {', '.join(_LEVELS)}")
+        return value
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ConfigError(f"{name}: expected a number")
+    if key != "test_code_ratio" and not WORST <= value <= BEST:
+        raise ConfigError(f"{name}: expected a rating from 0.5 to 5.5")
+    return float(value)
+
+
+def _apply_environment(config: dict[str, Any], environ: Mapping[str, str]) -> None:
+    """Apply ``SPOKESHAVE__<SECTION>__<KEY>`` overrides; values are parsed as TOML (SPEC §14)."""
+    for name, text in sorted(environ.items()):
+        prefix, _, rest = name.partition("__")
+        section, _, key = rest.lower().partition("__")
+        if prefix.upper() != "SPOKESHAVE" or not section or not key or "__" in key:
+            continue
+        override = {section: {key: _toml_value(name, text)}}
+        _merge(config, override)
+
+
+def _toml_value(name: str, text: str) -> Any:
+    try:
+        return tomllib.loads(f"value = {text}")["value"]
+    except tomllib.TOMLDecodeError:
+        if text.strip() and not any(char in text for char in '[]{}="\n'):
+            return text  # a bare word, for example SPOKESHAVE__AGENT__MODE=notify
+        raise ConfigError(f"{name}: not a valid TOML value") from None

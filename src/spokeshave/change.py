@@ -1,0 +1,440 @@
+"""The change check: what did this change make worse? (SPEC §11)."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
+from pathlib import Path
+
+from spokeshave import git
+from spokeshave.analysis import (
+    Snapshot,
+    analyse_sources,
+    duplication_findings,
+    rated_facts,
+    revision_sources,
+    scope_rules,
+    unit_finding,
+    working_tree_sources,
+)
+from spokeshave.config import Config
+from spokeshave.duplication import window_hash
+from spokeshave.findings import Finding
+from spokeshave.maintainability import MaintainabilityRatings, metric_value, rate_volume
+from spokeshave.model import UNIT_PROPERTIES, Model
+from spokeshave.rating import risk_category
+from spokeshave.units import Unit
+
+GROWTH = 1.25
+SIMILARITY = 0.7
+MAINTAINABILITY_PROPERTIES = (*UNIT_PROPERTIES, "duplication")
+
+
+@dataclass(frozen=True)
+class Change:
+    """The files of a change and their changed line ranges (SPEC §7)."""
+
+    base_ref: str | None
+    base: str | None
+    files: tuple[git.FileChange, ...]
+    lines: dict[str, set[int] | None]  # ``None`` means every line is changed
+    staged: bool = False
+
+    def touches(self, path: str, start: int, end: int) -> bool:
+        if path not in self.lines:
+            return False
+        changed = self.lines[path]
+        return changed is None or any(start <= line <= end for line in changed)
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """A model's verdict on a change (SPEC §11.4)."""
+
+    model: str
+    status: str
+    failed: bool
+    detail: str
+
+
+@dataclass
+class CheckResult:
+    """Everything a change check reports."""
+
+    change: Change
+    model_label: str
+    findings: list[Finding]
+    unchanged: list[Finding]
+    resolved: list[Finding]
+    verdicts: list[Verdict]
+    ratings: dict[str, dict[str, float | None]]
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def failed(self) -> bool:
+        return any(verdict.failed for verdict in self.verdicts)
+
+
+def detect_change(repo: Path, base_ref: str | None, *, staged: bool) -> Change:
+    """Resolve the base revision and list the change (SPEC §7.1, §7.2)."""
+    ref = git.resolve_base_ref(repo, base_ref)
+    base = git.merge_base(repo, ref) if ref else None
+    if base is None:
+        files = tuple(git.FileChange("added", path, None) for path in git.list_files(repo))
+        return Change(ref, None, files, dict.fromkeys((item.path for item in files), None), staged)
+    files = tuple(git.changed_files(repo, base, staged=staged))
+    lines = {
+        item.path: None
+        if item.status == "added"
+        else git.changed_lines(repo, base, item, staged=staged)
+        for item in files
+        if item.status != "deleted"
+    }
+    return Change(ref, base, files, lines, staged)
+
+
+def snapshots(
+    repo: Path, change: Change, config: Config, model: Model
+) -> tuple[Snapshot, Snapshot]:
+    """Analyse the base revision and the working side of the change."""
+    rules = scope_rules(config)
+    depth = int(config.get("maintainability", "component_depth"))
+    if change.base is None:
+        return analyse_sources({}, rules, model, depth), analyse_sources(
+            working_tree_sources(repo), rules, model, depth
+        )
+    base_sources = revision_sources(repo, change.base)
+    read = _index_reader(repo) if change.staged else _disk_reader(repo)
+    work_sources = _apply(change, base_sources, read)
+    return analyse_sources(base_sources, rules, model, depth), analyse_sources(
+        work_sources, rules, model, depth
+    )
+
+
+def _disk_reader(repo: Path) -> Callable[[str], bytes | None]:
+    def read(path: str) -> bytes | None:
+        file = repo / path
+        return file.read_bytes() if file.is_file() else None
+
+    return read
+
+
+def _index_reader(repo: Path) -> Callable[[str], bytes | None]:
+    return lambda path: git.index_content(repo, path)
+
+
+def _apply(
+    change: Change, base_sources: dict[str, bytes], read: Callable[[str], bytes | None]
+) -> dict[str, bytes]:
+    sources = dict(base_sources)
+    for item in change.files:
+        sources.pop(item.base_path or item.path, None)
+        content = None if item.status == "deleted" else read(item.path)
+        if content is not None:
+            sources[item.path] = content
+    return sources
+
+
+def run_check(repo: Path, config: Config, model: Model, change: Change) -> CheckResult:
+    """Run the maintainability change check."""
+    base, work = snapshots(repo, change, config, model)
+    comparison = _compare(change, base, work)
+    ratings = _ratings(change, base, work)
+    return CheckResult(
+        change=change,
+        model_label=model.label,
+        findings=comparison.worse,
+        unchanged=comparison.unchanged,
+        resolved=comparison.better,
+        verdicts=[_maintainability_verdict(ratings, config)],
+        ratings=_ratings_table(ratings),
+    )
+
+
+@dataclass
+class _Comparison:
+    worse: list[Finding] = field(default_factory=list)
+    unchanged: list[Finding] = field(default_factory=list)
+    better: list[Finding] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Side:
+    """One version of a changed file."""
+
+    snapshot: Snapshot
+    path: str
+    units: list[Unit]
+    lines: tuple[str, ...]
+
+
+def _side(snapshot: Snapshot, path: str) -> _Side:
+    item = snapshot.files.get(path)
+    facts = rated_facts(item)
+    if item is None or facts is None:
+        return _Side(snapshot, path, [], ())
+    return _Side(snapshot, path, list(facts.units), item.lines)
+
+
+def _compare(change: Change, base: Snapshot, work: Snapshot) -> _Comparison:
+    result = _Comparison()
+    for item in change.files:
+        before = _side(base, item.base_path or item.path)
+        after = (
+            _side(work, item.path) if item.status != "deleted" else _Side(work, item.path, [], ())
+        )
+        _compare_file(change, before, after, result)
+    _compare_duplication(change, base, work, result)
+    return result
+
+
+def _compare_file(change: Change, before: _Side, after: _Side, result: _Comparison) -> None:
+    matches = match_units(before.units, before.lines, after.units, after.lines)
+    for index, unit in enumerate(after.units):
+        partner = before.units[matches[index]] if index in matches else None
+        changed = change.touches(after.path, unit.start_line, unit.end_line)
+        pair = _UnitPair(before, after, unit, partner, changed)
+        for prop in UNIT_PROPERTIES:
+            _classify(pair, prop, result)
+    matched = set(matches.values())
+    for index, unit in enumerate(before.units):
+        if index not in matched:
+            _record_removed(before, unit, result)
+
+
+@dataclass(frozen=True)
+class _UnitPair:
+    """A working-tree unit, the base unit it matched (if any), and whether the change touched it."""
+
+    before: _Side
+    after: _Side
+    unit: Unit
+    partner: Unit | None
+    changed: bool
+
+
+def match_units(
+    base: list[Unit], base_lines: tuple[str, ...], work: list[Unit], work_lines: tuple[str, ...]
+) -> dict[int, int]:
+    """Match working-tree units to base units (SPEC §11.2); returns work index -> base index."""
+    available = set(range(len(base)))
+    matches: dict[int, int] = {}
+    for rule in (_same_signature, _same_name, _similar_body(base_lines, work_lines)):
+        for index, unit in enumerate(work):
+            if index in matches:
+                continue
+            candidates = [other for other in sorted(available) if rule(unit, base[other])]
+            if candidates:
+                chosen = min(
+                    candidates,
+                    key=lambda other: (
+                        abs(base[other].start_line - unit.start_line),
+                        base[other].name,
+                    ),
+                )
+                matches[index] = chosen
+                available.discard(chosen)
+    return matches
+
+
+def _same_signature(unit: Unit, other: Unit) -> bool:
+    return unit.name == other.name and unit.parameters == other.parameters
+
+
+def _same_name(unit: Unit, other: Unit) -> bool:
+    return unit.name == other.name
+
+
+def _similar_body(
+    base_lines: tuple[str, ...], work_lines: tuple[str, ...]
+) -> Callable[[Unit, Unit], bool]:
+    def rule(unit: Unit, other: Unit) -> bool:
+        ours = _body(work_lines, unit)
+        theirs = _body(base_lines, other)
+        return SequenceMatcher(None, ours, theirs, autojunk=False).ratio() >= SIMILARITY
+
+    return rule
+
+
+def _body(lines: tuple[str, ...], unit: Unit) -> list[str]:
+    return " ".join(lines[unit.start_line - 1 : unit.end_line]).split()
+
+
+def _classify(pair: _UnitPair, prop: str, result: _Comparison) -> None:
+    after, partner = pair.after, pair.partner
+    finding = unit_finding(after.snapshot, after.path, pair.unit, prop)
+    if partner is None:
+        if finding is not None:
+            result.worse.append(_with_change(finding, "introduced", None))
+        return
+    edges = after.snapshot.model.risk_edges[prop]
+    value, base_value = metric_value(pair.unit, prop), metric_value(partner, prop)
+    risk, base_risk = risk_category(value, edges), risk_category(base_value, edges)
+    if risk < base_risk:
+        before = pair.before
+        found = unit_finding(before.snapshot, before.path, partner, prop)
+        if found is not None:
+            status = "improved" if finding else "fixed"
+            result.better.append(_with_change(found, status, base_value))
+    elif finding is not None and pair.changed:
+        worsened = risk > base_risk or value > base_value * GROWTH
+        target = result.worse if worsened else result.unchanged
+        target.append(_with_change(finding, "worsened" if worsened else "unchanged", base_value))
+
+
+def _record_removed(before: _Side, unit: Unit, result: _Comparison) -> None:
+    for prop in UNIT_PROPERTIES:
+        finding = unit_finding(before.snapshot, before.path, unit, prop)
+        if finding is not None:
+            result.better.append(_with_change(finding, "fixed", metric_value(unit, prop)))
+
+
+def _with_change(finding: Finding, change: str, base_value: float | None) -> Finding:
+    measure = replace(finding.measure, base_value=base_value) if finding.measure else None
+    return replace(finding, change=change, measure=measure)
+
+
+def _compare_duplication(
+    change: Change, base: Snapshot, work: Snapshot, result: _Comparison
+) -> None:
+    base_windows = {window_hash(key) for key in base.duplication.duplicated_windows}
+    for finding, clone in zip(duplication_findings(work), work.duplication.classes, strict=True):
+        is_new = any(digest not in base_windows for digest in clone.window_hashes)
+        touched = any(
+            change.touches(item.path, item.start_line, item.end_line) for item in clone.instances
+        )
+        if is_new and touched:
+            result.worse.append(_with_change(finding, "introduced", None))
+    work_windows = {window_hash(key) for key in work.duplication.duplicated_windows}
+    changed_paths = {item.base_path or item.path for item in change.files}
+    for finding, clone in zip(duplication_findings(base), base.duplication.classes, strict=True):
+        gone = all(digest not in work_windows for digest in clone.window_hashes)
+        if gone and any(instance.path in changed_paths for instance in clone.instances):
+            result.better.append(_with_change(finding, "fixed", None))
+
+
+@dataclass(frozen=True)
+class _Ratings:
+    system_at_base: MaintainabilityRatings
+    changed_before: MaintainabilityRatings | None
+    changed_after: MaintainabilityRatings | None
+    new_and_changed: MaintainabilityRatings | None
+    production_changed: bool
+
+
+def _ratings(change: Change, base: Snapshot, work: Snapshot) -> _Ratings:
+    modified = [item for item in change.files if item.status in ("modified", "renamed")]
+    kept = [item.path for item in change.files if item.status != "deleted"]
+    deleted = [item.path for item in change.files if item.status == "deleted"]
+    production_changed = any(_has_code(work, path) for path in kept) or any(
+        _has_code(base, path) for path in deleted
+    )
+    return _Ratings(
+        system_at_base=base.ratings(),
+        changed_before=_rate_paths(base, [item.base_path or item.path for item in modified]),
+        changed_after=_rate_paths(work, [item.path for item in modified]),
+        new_and_changed=_rate_paths(work, kept),
+        production_changed=production_changed,
+    )
+
+
+def _has_code(snapshot: Snapshot, path: str) -> bool:
+    facts = rated_facts(snapshot.files.get(path))
+    return facts is not None and facts.loc > 0
+
+
+def _rate_paths(snapshot: Snapshot, paths: list[str]) -> MaintainabilityRatings | None:
+    volume = snapshot.volume(paths)
+    return rate_volume(volume, snapshot.model) if volume.loc else None
+
+
+def _rating(ratings: MaintainabilityRatings | None, prop: str | None = None) -> float | None:
+    if ratings is None:
+        return None
+    if prop is None:
+        return ratings.overall
+    result = ratings.properties.get(prop)
+    return result.rating if result else None
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """The evaluation of one objective: its status and the ratings compared."""
+
+    status: str
+    before: float | None = None
+    after: float | None = None
+    before_label: str = "changed code"
+
+
+def _maintainability_verdict(ratings: _Ratings, config: Config) -> Verdict:
+    objective = float(
+        config.get("objectives", "new_and_changed_code")
+        or config.get("objectives", "maintainability")
+    )
+    main = _evaluate(ratings, None, objective)
+    failures = [
+        f"{prop} worsened"
+        for prop in MAINTAINABILITY_PROPERTIES
+        if (target := config.get("objectives", prop)) is not None
+        and _evaluate(ratings, prop, float(target)).status == "worsened"
+    ]
+    failed = main.status == "worsened" or bool(failures)
+    detail = "; ".join([_describe(main, ratings, objective), *failures])
+    return Verdict("maintainability", main.status, failed, detail)
+
+
+def _evaluate(ratings: _Ratings, prop: str | None, target: float) -> _Outcome:
+    """Achieved, or else improved, unchanged or worsened (SPEC §11.4)."""
+    new_and_changed = _rating(ratings.new_and_changed, prop)
+    if not ratings.production_changed or new_and_changed is None:
+        return _Outcome("unknown")
+    if new_and_changed >= target:
+        return _Outcome("achieved")
+    if ratings.changed_before is not None and ratings.changed_after is not None:
+        before, after = _rating(ratings.changed_before, prop), _rating(ratings.changed_after, prop)
+        return _Outcome(_delta(before, after), before, after)
+    base = _rating(ratings.system_at_base, prop)
+    return _Outcome(_delta(base, new_and_changed), base, new_and_changed, "system")
+
+
+def _delta(before: float | None, after: float | None) -> str:
+    if before is None or after is None:
+        return "unknown"
+    before_t, after_t = _truncate(before), _truncate(after)
+    if after_t < before_t:
+        return "worsened"
+    return "improved" if after_t > before_t else "unchanged"
+
+
+def _truncate(value: float) -> float:
+    return math.floor(value * 100 + 1e-9) / 100
+
+
+def _shown(value: float | None) -> str:
+    return "n/a" if value is None else f"{math.floor(value * 10 + 1e-9) / 10:.1f}"
+
+
+def _describe(outcome: _Outcome, ratings: _Ratings, objective: float) -> str:
+    if outcome.status == "unknown":
+        return "no production code changed"
+    if outcome.status == "achieved":
+        rating = _shown(_rating(ratings.new_and_changed))
+        return f"new and changed code {rating}, objective {objective:.1f}"
+    change = f"{_shown(outcome.before)} → {_shown(outcome.after)}"
+    return f"{outcome.before_label} {change}, objective {objective:.1f}"
+
+
+def _ratings_table(ratings: _Ratings) -> dict[str, dict[str, float | None]]:
+    columns = {
+        "system_at_base": ratings.system_at_base,
+        "changed_code_before": ratings.changed_before,
+        "new_and_changed_code": ratings.new_and_changed,
+    }
+    rows: list[str | None] = [None, *MAINTAINABILITY_PROPERTIES]
+    return {
+        row or "maintainability": {name: _rating(value, row) for name, value in columns.items()}
+        for row in rows
+    }

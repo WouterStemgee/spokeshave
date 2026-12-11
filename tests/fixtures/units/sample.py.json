@@ -1,0 +1,45 @@
+{
+  "loc": 18,
+  "units": [
+    {
+      "name": "__init__",
+      "start_line": 9,
+      "end_line": 11,
+      "loc": 3,
+      "mccabe": 1,
+      "parameters": 2
+    },
+    {
+      "name": "withdraw",
+      "start_line": 13,
+      "end_line": 18,
+      "loc": 5,
+      "mccabe": 4,
+      "parameters": 2
+    },
+    {
+      "name": "empty",
+      "start_line": 21,
+      "end_line": 22,
+      "loc": 2,
+      "mccabe": 1,
+      "parameters": 1
+    },
+    {
+      "name": "classify",
+      "start_line": 25,
+      "end_line": 30,
+      "loc": 4,
+      "mccabe": 4,
+      "parameters": 1
+    },
+    {
+      "name": "classify.is_big",
+      "start_line": 26,
+      "end_line": 27,
+      "loc": 2,
+      "mccabe": 1,
+      "parameters": 1
+    }
+  ]
+}

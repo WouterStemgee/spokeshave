@@ -1,0 +1,37 @@
+{
+  "loc": 14,
+  "units": [
+    {
+      "name": "constructor",
+      "start_line": 7,
+      "end_line": 7,
+      "loc": 1,
+      "mccabe": 1,
+      "parameters": 2
+    },
+    {
+      "name": "total",
+      "start_line": 9,
+      "end_line": 15,
+      "loc": 7,
+      "mccabe": 4,
+      "parameters": 2
+    },
+    {
+      "name": "pick",
+      "start_line": 18,
+      "end_line": 20,
+      "loc": 3,
+      "mccabe": 1,
+      "parameters": 1
+    },
+    {
+      "name": "(anonymous)",
+      "start_line": 19,
+      "end_line": 19,
+      "loc": 1,
+      "mccabe": 2,
+      "parameters": 1
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "loc": 23,
+  "units": [
+    {
+      "name": "Sample::Sample",
+      "start_line": 9,
+      "end_line": 11,
+      "loc": 3,
+      "mccabe": 1,
+      "parameters": 1
+    },
+    {
+      "name": "Sample::score",
+      "start_line": 13,
+      "end_line": 27,
+      "loc": 15,
+      "mccabe": 7,
+      "parameters": 2
+    }
+  ]
+}

@@ -10,6 +10,14 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ### Added
 
+- Maintainability engine (milestone M1): file categories and source roots, unit extraction with
+  Lizard for 15 languages, lines of code, duplication, risk profiles, ratings, sub-characteristics
+  and the overall maintainability rating of the `spokeshave-2026` model, and refactoring candidates.
+- Change check: base-revision detection, unit matching, `introduced`, `worsened`, `improved` and
+  `fixed` findings, and the maintainability verdict against objectives.
+- Commands `check`, `analyze`, `ratings`, `findings`, `explain`, `init` and `doctor`, with text,
+  JSON, Markdown, SARIF, JUnit and GitHub annotation output.
+- Configuration in `spokeshave.toml` or `pyproject.toml`, environment overrides and `extends`.
 - Release workflow: tag-triggered build, provenance attestations, GitHub release, and PyPI trusted
   publishing once enabled (see `RELEASING.md`).
 - Project foundation: specification (`docs/SPEC.md`), architecture decision records, roadmap,
