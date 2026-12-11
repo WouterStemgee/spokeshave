@@ -12,6 +12,17 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ### Added
 
+- Dependency graph (milestone M3, part 1):
+  - tree-sitter extraction and resolvers for Python, TypeScript, JavaScript, Java and Go, which
+    under-report and never over-report (`docs/dependencies.md`);
+  - external dependencies per module, and manual corrections (`architecture.add_dependencies`,
+    `architecture.remove_dependencies`);
+  - `spokeshave architecture graph` as JSON, CSV or DOT, per module or per component.
+- Maintainability properties that need the graph:
+  - module coupling (fan-in risk profile), component independence and component entanglement,
+    with their findings and ratings;
+  - module coupling in the change check (`introduced`, `worsened`, `improved`, `fixed`).
+  Languages without a resolver are reported as `partial`.
 - Agent loop (milestone M2): the hook contract (`spokeshave hook`) for Claude Code, Codex, git and
   generic runtimes, with prompt nudges, the end-of-turn change check (`continue-once`, `notify`,
   `off`), session state and fail-open behaviour; a Claude Code and Codex plugin with the skills
@@ -20,6 +31,11 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
   `maintainability_get_findings`, `get_finding` and `update_finding`; the committed triage ledger
   (`spokeshave triage`, `findings --status`, `findings --history`, inline acceptance); advisory git
   hooks and a pre-commit hook; `spokeshave init --agents-md`; setup guides for other agents.
+
+### Changed
+
+- The maintainability verdict compares a change with the system on the code-level properties
+  (unit properties, duplication and module coupling), so both sides are rated like with like.
 
 ## [0.1.0] - 2026-12-11
 

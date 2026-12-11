@@ -266,7 +266,8 @@ LOC counting and duplication use the unit extractor's tokenizer, so they work fo
 with a unit extractor.
 
 Initial support targets, in this order: Python, TypeScript, JavaScript, Java, Kotlin, C#, Go, Rust,
-PHP, Ruby, C, C++, Swift, Scala. Languages that have units but no dependency resolver yet are
+PHP, Ruby, C, C++, Swift, Scala. Version 0.3 has dependency resolvers for Python, TypeScript,
+JavaScript, Java and Go ([dependencies.md](dependencies.md)). Languages that have units but no dependency resolver yet are
 measured for every unit-level and duplication property and marked `partial` for architecture
 properties in every output.
 
@@ -477,7 +478,9 @@ influence the new-and-changed rating.
 
 The dependency graph has a node per production module and an edge A → B when code in A references a
 definition in B that the dependency extractor resolved to exactly one module. Edge weight is the
-number of referencing statements, and each edge keeps its source and target line pairs.
+number of referencing statements (the distinct lines of A that refer to B), and each edge keeps its
+source and target line pairs. What each language's resolver resolves, and what it leaves out, is
+documented in [dependencies.md](dependencies.md).
 
 - References are calls (including constructor and static calls), instantiations, inheritance and
   interface implementation, and type references, resolved through the language's import system to a
@@ -1079,7 +1082,7 @@ Each model gets a verdict, following the objectives ([§9.6.2](#962-objectives))
 
 | Model | Verdict |
 |---|---|
-| Maintainability | `achieved` if the new-and-changed-code rating meets the objective. Otherwise, if the change modified existing files, compare the changed code before and after: `improved`, `unchanged` or `worsened`; if it only added files, compare the new code with the system rating at the base revision. Ratings are compared truncated to two decimals. `unknown` when no production files changed. **Fails only when `worsened`.** Per-property objectives are evaluated the same way. |
+| Maintainability | `achieved` if the new-and-changed-code rating meets the objective. Otherwise, if the change modified existing files, compare the changed code before and after: `improved`, `unchanged` or `worsened`; if it only added files, compare the new code with the system rating at the base revision. Ratings of a change and the system rating it is compared with use the code-level properties only (unit properties, duplication and module coupling, with fan-in measured on the whole system); component properties need the whole system and are not rated for part of it. Ratings are compared truncated to two decimals. `unknown` when no production files changed. **Fails only when `worsened`.** Per-property objectives are evaluated the same way. |
 | Security, reliability | **Fails** when an introduced finding is more severe than the max-severity objective. |
 | Open-source health | **Fails** when an added or upgraded dependency violates an objective **and** a fixed version exists; violations without a fix are reported as `needs investigation` and do not fail. |
 | Architecture | Never fails, unless `--fail-on` names `architecture`. |
@@ -1286,7 +1289,7 @@ updates one pull request comment with `feedback.md`. Its inputs are `models`, `f
 | `spokeshave ratings` | Ratings of the last analysis (runs one if missing or stale); `--component`, `--technology`. |
 | `spokeshave findings` | List findings: `--model`, `--property`, `--status`, `--severity`, `--group-by`, `--rank weight|prioritized`, `--history <id>`, `--format`. `findings add` records a manual security or reliability finding. |
 | `spokeshave delta <from> <to>` | Delta quality between two revisions ([§9.1.11](#9111-delta-quality)). |
-| `spokeshave architecture` | `graph` (JSON, CSV, DOT), `internal [path]`, `deps <path>`, `worst`, `findings`; `--show-authors` includes author identities in process metrics. |
+| `spokeshave architecture` | `graph` (JSON, CSV, DOT; `--level module|component`), `internal [path]`, `deps <path>`, `worst`, `findings`; `--show-authors` includes author identities in process metrics. |
 | `spokeshave open-source` | Open-source health of the inventory, and the AI technology inventory. |
 | `spokeshave sbom` | Write an SBOM: `--format cyclonedx-json|spdx-json`. |
 | `spokeshave triage <id>` | Record a triage decision: `--status`, `--impact`, `--exploitability`, `--remark`, `--evidence`. |

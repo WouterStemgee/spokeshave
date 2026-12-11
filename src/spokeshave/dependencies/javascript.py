@@ -35,8 +35,9 @@ _QUERY = """
 (import_statement) @import
 (export_statement) @export
 (call_expression function: (identifier) @require (#eq? @require "require")) @call
-[(identifier) (type_identifier) (shorthand_property_identifier)] @id
+[(identifier) (shorthand_property_identifier)] @id
 """
+_TYPE_QUERY = "(type_identifier) @id\n"  # TypeScript only: plain JavaScript has no types
 _DECLARATIONS = frozenset(
     {
         "function_declaration",
@@ -73,7 +74,7 @@ def grammar_for(path: str) -> str:
 def parse(grammar: str, source: str) -> ModuleSyntax:
     """Read the imports, exports, top-level definitions and uses of imported names of a file."""
     root = parser(grammar).parse(source.encode("utf-8")).root_node
-    found = captures(grammar, _QUERY, root)
+    found = captures(grammar, _QUERY + (_TYPE_QUERY if grammar != "javascript" else ""), root)
     imports = [
         *_es_imports(found.get("import", [])),
         *_exports(found.get("export", [])),
