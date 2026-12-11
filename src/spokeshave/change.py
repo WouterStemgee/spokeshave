@@ -22,6 +22,7 @@ from spokeshave.analysis import (
     unit_finding,
 )
 from spokeshave.config import Config
+from spokeshave.duplication import CloneClass
 from spokeshave.findings import Finding
 from spokeshave.maintainability import MaintainabilityRatings, metric_value
 from spokeshave.model import UNIT_PROPERTIES, Model
@@ -291,7 +292,7 @@ def compare(
         if item.status == "deleted":
             after = _Side(work, item.path, [], ())
         _compare_file(change, before, after, result)
-    _compare_duplication(change, base, work, result)
+    _compare_duplication(_DuplicationContext(change, base, work, result))
     _compare_coupling(change, base, work, result)
     return result
 
@@ -459,31 +460,112 @@ def _with_change(finding: Finding, change: str, base_value: float | None) -> Fin
     return replace(finding, change=change, measure=measure)
 
 
-def _compare_duplication(
-    change: Change, base: Snapshot, work: Snapshot, result: _Comparison
-) -> None:
-    owner = {
+@dataclass(frozen=True)
+class _CloneFinding:
+    """A duplication finding paired with the clone class it describes."""
+
+    finding: Finding
+    clone: CloneClass
+
+
+@dataclass
+class _DuplicationContext:
+    """The change, both snapshots and the result, plus indexes derived from them once."""
+
+    change: Change
+    base: Snapshot
+    work: Snapshot
+    result: _Comparison
+    base_window_owners: dict[str, int] = field(init=False, repr=False)
+    work_window_digests: set[str] = field(init=False, repr=False)
+    changed_base_paths: set[str] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.base_window_owners = _base_window_owners(self.base)
+        self.work_window_digests = _window_digests(self.work)
+        self.changed_base_paths = _changed_base_paths(self.change)
+
+
+def _compare_duplication(context: _DuplicationContext) -> None:
+    """Record work clones the change introduced or worsened, and base clones it fixed."""
+    _record_introduced_or_worsened_clones(context)
+    _record_fixed_clones(context)
+
+
+def _record_introduced_or_worsened_clones(context: _DuplicationContext) -> None:
+    for clone_finding in _clone_findings(context.work):
+        if _change_touches_clone(context.change, clone_finding.clone):
+            _record_touched_work_clone(context, clone_finding)
+
+
+def _record_touched_work_clone(context: _DuplicationContext, clone_finding: _CloneFinding) -> None:
+    if _is_introduced_clone(context.base_window_owners, clone_finding.clone):
+        context.result.worse.append(_with_change(clone_finding.finding, "introduced", None))
+        return
+    previous_redundant_loc = _shared_base_redundant_loc(context, clone_finding.clone)
+    if clone_finding.clone.redundant_loc > previous_redundant_loc:
+        finding = _with_change(clone_finding.finding, "worsened", previous_redundant_loc)
+        context.result.worse.append(finding)
+
+
+def _record_fixed_clones(context: _DuplicationContext) -> None:
+    for clone_finding in _clone_findings(context.base):
+        if _clone_was_fixed(context, clone_finding.clone):
+            context.result.better.append(_with_change(clone_finding.finding, "fixed", None))
+
+
+def _change_touches_clone(change: Change, clone: CloneClass) -> bool:
+    return any(
+        change.touches(instance.path, instance.start_line, instance.end_line)
+        for instance in clone.instances
+    )
+
+
+def _is_introduced_clone(base_window_owners: dict[str, int], clone: CloneClass) -> bool:
+    return any(digest not in base_window_owners for digest in clone.window_hashes)
+
+
+def _shared_base_redundant_loc(context: _DuplicationContext, clone: CloneClass) -> int:
+    shared_base_indexes = {context.base_window_owners[digest] for digest in clone.window_hashes}
+    return sum(
+        context.base.duplication.classes[index].redundant_loc for index in shared_base_indexes
+    )
+
+
+def _clone_was_fixed(context: _DuplicationContext, clone: CloneClass) -> bool:
+    return _clone_disappeared(context.work_window_digests, clone) and _clone_uses_changed_path(
+        context.changed_base_paths, clone
+    )
+
+
+def _clone_disappeared(work_window_digests: set[str], clone: CloneClass) -> bool:
+    return all(digest not in work_window_digests for digest in clone.window_hashes)
+
+
+def _clone_uses_changed_path(changed_base_paths: set[str], clone: CloneClass) -> bool:
+    return any(instance.path in changed_base_paths for instance in clone.instances)
+
+
+def _clone_findings(snapshot: Snapshot) -> list[_CloneFinding]:
+    findings = duplication_findings(snapshot)
+    clones = snapshot.duplication.classes
+    return [_CloneFinding(finding, clone) for finding, clone in zip(findings, clones, strict=True)]
+
+
+def _base_window_owners(base: Snapshot) -> dict[str, int]:
+    return {
         digest: index
         for index, clone in enumerate(base.duplication.classes)
         for digest in clone.window_hashes
     }
-    for finding, clone in zip(duplication_findings(work), work.duplication.classes, strict=True):
-        touched = any(change.touches(i.path, i.start_line, i.end_line) for i in clone.instances)
-        if not touched:
-            continue
-        if any(digest not in owner for digest in clone.window_hashes):
-            result.worse.append(_with_change(finding, "introduced", None))
-            continue
-        shared = {owner[digest] for digest in clone.window_hashes}
-        before = sum(base.duplication.classes[index].redundant_loc for index in shared)
-        if clone.redundant_loc > before:
-            result.worse.append(_with_change(finding, "worsened", before))
-    work_windows = {digest for clone in work.duplication.classes for digest in clone.window_hashes}
-    changed_paths = {item.base_path or item.path for item in change.files}
-    for finding, clone in zip(duplication_findings(base), base.duplication.classes, strict=True):
-        gone = all(digest not in work_windows for digest in clone.window_hashes)
-        if gone and any(instance.path in changed_paths for instance in clone.instances):
-            result.better.append(_with_change(finding, "fixed", None))
+
+
+def _window_digests(snapshot: Snapshot) -> set[str]:
+    return {digest for clone in snapshot.duplication.classes for digest in clone.window_hashes}
+
+
+def _changed_base_paths(change: Change) -> set[str]:
+    return {file_change.base_path or file_change.path for file_change in change.files}
 
 
 @dataclass(frozen=True)
