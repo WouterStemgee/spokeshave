@@ -1,0 +1,3 @@
+[default.extend-words]
+# "ND" as in the CC-BY-NC-ND license identifier.
+nd = "nd"

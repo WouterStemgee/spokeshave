@@ -1,0 +1,58 @@
+name: False positive / wrong finding
+description: Spokeshave reported something that is not a problem, measured a value wrong, or missed a real problem.
+labels: ["false-positive", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Wrong findings cost every agent time on every turn, so these reports matter a lot. A minimal code snippet is the most useful thing you can give us.
+  - type: input
+    id: rule
+    attributes:
+      label: Rule ID
+      description: The rule from the finding, for example `maintainability/unit-complexity`.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong?
+      options:
+        - It is not a problem (false positive)
+        - The measured value is wrong
+        - A real problem was not reported (false negative)
+        - The fix guidance is wrong or unhelpful
+    validations:
+      required: true
+  - type: input
+    id: language
+    attributes:
+      label: Language
+    validations:
+      required: true
+  - type: textarea
+    id: snippet
+    attributes:
+      label: Minimal code
+      description: The smallest code that reproduces it. Remove anything proprietary.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: The finding as reported
+      description: Paste the finding from `spokeshave check --format json` or the hook output.
+      render: json
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Spokeshave version
+    validations:
+      required: true
