@@ -112,6 +112,7 @@ class Finding:
     change: str | None = None
     status: str = "RAW"
     related: tuple[Location, ...] = field(default=())
+    remark: str | None = None
 
     @property
     def guidance(self) -> str:
@@ -138,7 +139,7 @@ class Finding:
             "change": self.change,
             "source": {"tool": "spokeshave", "version": __version__},
             "classification": {"cwe": [], "categories": []},
-            "remark": None,
+            "remark": self.remark,
         }
 
 

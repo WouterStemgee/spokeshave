@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs the Spokeshave engine for the plugin: the installed CLI when there is one, otherwise a run
+# pinned to this plugin's version through uvx. Hooks must never break the agent, so a missing engine
+# produces a one-line notice and exit status 0 for hooks.
+SPOKESHAVE_PLUGIN_VERSION="0.2.0"
+HELP="https://github.com/WouterStemgee/spokeshave/blob/main/docs/agents.md"
+
+if command -v spokeshave >/dev/null 2>&1; then
+  exec spokeshave "$@"
+fi
+if command -v uvx >/dev/null 2>&1; then
+  exec uvx --quiet --from "spokeshave @ git+https://github.com/WouterStemgee/spokeshave@v${SPOKESHAVE_PLUGIN_VERSION}" spokeshave "$@"
+fi
+if [ "$1" = "hook" ]; then
+  printf '{"systemMessage":"spokeshave: not installed, see %s"}\n' "$HELP"
+  exit 0
+fi
+echo "spokeshave: not installed, see $HELP" >&2
+exit 1

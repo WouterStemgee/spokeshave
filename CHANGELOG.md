@@ -12,6 +12,14 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ### Added
 
+- Agent loop (milestone M2): the hook contract (`spokeshave hook`) for Claude Code, Codex, git and
+  generic runtimes, with prompt nudges, the end-of-turn change check (`continue-once`, `notify`,
+  `off`), session state and fail-open behaviour; a Claude Code and Codex plugin with the skills
+  `setup`, `change-feedback`, `diagnose` and `autofix`; the MCP server (`spokeshave mcp`) with
+  `guardrails_quality_check`, `check_changes`, `maintainability_get_ratings`,
+  `maintainability_get_findings`, `get_finding` and `update_finding`; the committed triage ledger
+  (`spokeshave triage`, `findings --status`, `findings --history`, inline acceptance); advisory git
+  hooks and a pre-commit hook; `spokeshave init --agents-md`; setup guides for other agents.
 - Maintainability engine (milestone M1): file categories and source roots, unit extraction with
   Lizard for 15 languages, lines of code, duplication, risk profiles, ratings, sub-characteristics
   and the overall maintainability rating of the `spokeshave-2026` model, and refactoring candidates.

@@ -1,0 +1,117 @@
+"""Questions agents and the CLI ask about a repository, shared by the CLI and the MCP server."""
+
+from __future__ import annotations
+
+import difflib
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from spokeshave import git
+from spokeshave.analysis import Snapshot, analyse_sources, revision_sources, scope_rules
+from spokeshave.change import Change, _compare, detect_change
+from spokeshave.config import Config
+from spokeshave.findings import Finding
+from spokeshave.maintainability import MaintainabilityRatings, rate_volume
+from spokeshave.model import Model
+from spokeshave.system import SystemResult
+from spokeshave.triage import apply, inline_acceptance, read
+
+
+def triaged(repo: Path, result: SystemResult) -> list[Finding]:
+    """System findings with ledger statuses and inline acceptances applied (SPEC §10.4)."""
+    findings = apply(result.findings, read(repo))
+    return [_inline(result.snapshot, finding) for finding in findings]
+
+
+def _inline(snapshot: Snapshot, finding: Finding) -> Finding:
+    item = snapshot.files.get(finding.location.path)
+    if item is None or finding.status != "RAW":
+        return finding
+    reason = inline_acceptance(item.lines, finding.location.start_line, finding.rule)
+    return replace(finding, status="ACCEPTED", remark=reason) if reason else finding
+
+
+def ratings_summary(ratings: MaintainabilityRatings) -> dict[str, Any]:
+    """A compact, JSON-ready view of maintainability ratings."""
+    return {
+        "maintainability": ratings.overall,
+        "sub_characteristics": ratings.sub_characteristics,
+        "properties": {name: value.rating for name, value in ratings.properties.items()},
+    }
+
+
+def component_ratings(snapshot: Snapshot) -> dict[str, dict[str, Any]]:
+    """Ratings per top-level component (SPEC §9.1.9)."""
+    groups: dict[str, list[str]] = defaultdict(list)
+    for item in snapshot.production():
+        groups[snapshot.component_of(item.path)].append(item.path)
+    return {
+        name: ratings_summary(rate_volume(snapshot.volume(paths), snapshot.model))
+        for name, paths in sorted(groups.items())
+    }
+
+
+def language_ratings(snapshot: Snapshot) -> dict[str, dict[str, Any]]:
+    """Ratings and LOC per language."""
+    groups: dict[str, list[str]] = defaultdict(list)
+    for item in snapshot.production():
+        if item.file.language is not None:
+            groups[item.file.language.name].append(item.path)
+    result = {}
+    for name, paths in sorted(groups.items()):
+        volume = snapshot.volume(paths)
+        result[name] = {"loc": volume.loc, **ratings_summary(rate_volume(volume, snapshot.model))}
+    return result
+
+
+@dataclass(frozen=True)
+class GuardrailResult:
+    """What a proposed file content would introduce (SPEC §12.6)."""
+
+    path: str
+    base: str | None
+    findings: list[Finding]
+
+    @property
+    def passed(self) -> bool:
+        return not self.findings
+
+
+def guardrails_check(
+    repo: Path, config: Config, model: Model, path: str, *, content: str
+) -> GuardrailResult:
+    """Judge one file's proposed content against the same file at the base revision."""
+    probe = detect_change(repo, config.get("project", "base") or None, staged=False)
+    rules = scope_rules(config)
+    depth = int(config.get("maintainability", "component_depth"))
+    base_sources = revision_sources(repo, probe.base) if probe.base else {}
+    old = base_sources.get(path)
+    work_sources = {**base_sources, path: content.encode("utf-8")}
+    base = analyse_sources(base_sources, rules, model, depth)
+    work = analyse_sources(work_sources, rules, model, depth)
+    status = "modified" if old is not None else "added"
+    lines = changed_lines(old.decode("utf-8", "replace"), content) if old is not None else None
+    change = Change(
+        probe.base_ref,
+        probe.base,
+        (git.FileChange(status, path, path if old else None),),
+        {path: lines},
+    )
+    worse = _compare(change, base, work).worse
+    return GuardrailResult(
+        path, probe.base, [finding for finding in worse if finding.location.path == path]
+    )
+
+
+def changed_lines(old: str, new: str) -> set[int]:
+    """Lines of ``new`` that are added or modified, plus neighbours of deletions."""
+    matcher = difflib.SequenceMatcher(None, old.splitlines(), new.splitlines(), autojunk=False)
+    lines: set[int] = set()
+    for tag, _, _, start, end in matcher.get_opcodes():
+        if tag in ("replace", "insert"):
+            lines.update(range(start + 1, end + 1))
+        elif tag == "delete":
+            lines.update((start, start + 1))
+    return lines

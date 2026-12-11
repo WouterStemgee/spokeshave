@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "spokeshave": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/spokeshave-run",
+      "args": ["-C", "${CLAUDE_PROJECT_DIR}", "mcp"]
+    }
+  }
+}

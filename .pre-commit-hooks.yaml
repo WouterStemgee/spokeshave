@@ -1,0 +1,9 @@
+- id: spokeshave
+  name: spokeshave
+  description: Advisory code quality check of the staged change. Prints findings; never blocks.
+  entry: spokeshave hook pre-commit --runtime git
+  language: python
+  pass_filenames: false
+  always_run: true
+  verbose: true
+  stages: [pre-commit]

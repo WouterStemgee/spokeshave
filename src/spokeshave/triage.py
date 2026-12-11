@@ -1,0 +1,147 @@
+"""The committed triage ledger (SPEC §10.4, ADR 0009)."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+from spokeshave.findings import SEVERITIES, Finding
+
+LEDGER = Path(".spokeshave") / "triage.jsonl"
+LABELS = ("INFORMATION", "LOW", "MEDIUM", "HIGH", "CRITICAL")
+_ALLOWED = {
+    "maintainability": ("RAW", "WILL_FIX", "ACCEPTED"),
+    "architecture": ("RAW", "WILL_FIX", "ACCEPTED"),
+    "security": ("RAW", "REFINED", "WILL_FIX", "ACCEPTED", "FALSE_POSITIVE"),
+    "reliability": ("RAW", "REFINED", "WILL_FIX", "ACCEPTED", "FALSE_POSITIVE"),
+}
+_NEEDS_EVIDENCE = ("ACCEPTED", "FALSE_POSITIVE")
+_SCORED_MODELS = ("security", "reliability")
+_INLINE = re.compile(r"spokeshave:\s*accept\s+(?P<rule>\S+)(?:\s+--\s*(?P<reason>\S.*))?")
+
+
+class TriageError(ValueError):
+    """A triage decision breaks the rules of SPEC §10.4."""
+
+
+@dataclass(frozen=True)
+class Decision:
+    """One event in the ledger."""
+
+    fingerprint: str
+    rule: str
+    status: str
+    actor: str
+    timestamp: str
+    remark: str | None = None
+    evidence: str | None = None
+    impact: str | None = None
+    exploitability: str | None = None
+
+
+def validate(decision: Decision, model: str) -> None:
+    """Raise ``TriageError`` when a decision breaks a triage rule."""
+    if model not in _ALLOWED:
+        raise TriageError(f"{model} findings have no status; record dependency decisions elsewhere")
+    if decision.status not in _ALLOWED[model]:
+        allowed = ", ".join(_ALLOWED[model])
+        raise TriageError(f"status {decision.status} is not valid for {model} (use {allowed})")
+    if decision.status in _NEEDS_EVIDENCE and not (decision.evidence or "").strip():
+        raise TriageError(f"{decision.status} needs evidence: a file and line plus one sentence")
+    _validate_scores(decision, model)
+
+
+def _validate_scores(decision: Decision, model: str) -> None:
+    scores = (decision.impact, decision.exploitability)
+    if (scores[0] is None) != (scores[1] is None):
+        raise TriageError("impact and exploitability are set together")
+    if any(score is not None and score not in LABELS for score in scores):
+        raise TriageError(f"impact and exploitability must be one of {', '.join(LABELS)}")
+    needs_scores = model in _SCORED_MODELS and decision.status not in ("FALSE_POSITIVE", "RAW")
+    if needs_scores and scores[0] is None:
+        raise TriageError(f"{model} decisions need impact and exploitability")
+
+
+def derived_severity(impact: str, exploitability: str) -> str:
+    """The lower label, raised one level when both are at least HIGH (SPEC §10.4)."""
+    low = min(LABELS.index(impact), LABELS.index(exploitability))
+    high_floor = LABELS.index("HIGH")
+    if low >= high_floor:
+        low = min(low + 1, len(LABELS) - 1)
+    return SEVERITIES[low]
+
+
+def record(repo: Path, decision: Decision, model: str) -> None:
+    """Validate a decision and append it to the ledger."""
+    validate(decision, model)
+    ledger = repo / LEDGER
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    with ledger.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(asdict(decision), sort_keys=True, ensure_ascii=False) + "\n")
+
+
+def read(repo: Path) -> list[Decision]:
+    """All decisions, ordered by fingerprint and then time; malformed lines are skipped."""
+    ledger = repo / LEDGER
+    if not ledger.is_file():
+        return []
+    decisions = [
+        decision
+        for line in ledger.read_text(encoding="utf-8").splitlines()
+        if (decision := _parse(line)) is not None
+    ]
+    return sorted(decisions, key=lambda item: (item.fingerprint, item.timestamp))
+
+
+def _parse(line: str) -> Decision | None:
+    try:
+        return Decision(**json.loads(line))
+    except (ValueError, TypeError):
+        return None
+
+
+def current(decisions: Iterable[Decision]) -> dict[str, Decision]:
+    """The latest decision per fingerprint."""
+    latest: dict[str, Decision] = {}
+    for decision in sorted(decisions, key=lambda item: (item.fingerprint, item.timestamp)):
+        latest[decision.fingerprint] = decision
+    return latest
+
+
+def history(decisions: Iterable[Decision], fingerprint: str) -> list[Decision]:
+    """The audit trail of one finding."""
+    return [decision for decision in decisions if decision.fingerprint == fingerprint]
+
+
+def apply(findings: Iterable[Finding], decisions: Iterable[Decision]) -> list[Finding]:
+    """Give findings their triaged status; a finding marked FIXED that reappears is RAW again."""
+    latest = current(decisions)
+    return [_apply_one(finding, latest.get(finding.fingerprint)) for finding in findings]
+
+
+def _apply_one(finding: Finding, decision: Decision | None) -> Finding:
+    if decision is None or decision.status == "FIXED":
+        return finding
+    severity = finding.severity
+    if decision.impact and decision.exploitability and finding.model in _SCORED_MODELS:
+        severity = derived_severity(decision.impact, decision.exploitability)
+    return replace(finding, status=decision.status, remark=decision.remark, severity=severity)
+
+
+def inline_acceptance(lines: tuple[str, ...], start_line: int, rule: str) -> str | None:
+    """The reason of a ``spokeshave: accept <rule> -- <reason>`` comment on or above a line."""
+    for number in (start_line, start_line - 1):
+        if 1 <= number <= len(lines):
+            match = _INLINE.search(lines[number - 1])
+            if match and match.group("rule") == rule:
+                return (match.group("reason") or "").strip() or None
+    return None
+
+
+def now() -> str:
+    """The current time for a ledger event, in UTC with seconds precision."""
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
