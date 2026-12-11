@@ -55,9 +55,18 @@ spokeshave init       # write spokeshave.toml with the defaults
 ```
 
 `spokeshave check --format markdown|json|sarif|junit|github` produces reports for pull requests and
-CI, and `--fail-on objectives` turns the verdict into an exit code. Version 0.1 covers the unit
-properties and duplication; the agent plugin, architecture, security and open-source health follow
-in the next milestones.
+CI, and `--fail-on objectives` turns the verdict into an exit code.
+
+For your agent, install the plugin (Claude Code shown; see [docs/agents.md](docs/agents.md) for
+Codex and MCP recipes for other agents):
+
+```text
+/plugin marketplace add WouterStemgee/spokeshave
+/plugin install spokeshave@spokeshave
+```
+
+The maintainability model covers the unit properties and duplication today; architecture, security
+and open-source health follow in the next milestones.
 
 ## How it works
 

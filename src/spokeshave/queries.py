@@ -9,8 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from spokeshave import git
-from spokeshave.analysis import Snapshot, analyse_sources, revision_sources, scope_rules
-from spokeshave.change import Change, _compare, detect_change
+from spokeshave.analysis import (
+    Snapshot,
+    analyse_sources,
+    revision_sources,
+    scope_rules,
+    source_lines,
+)
+from spokeshave.change import Change, compare, detect_change
 from spokeshave.config import Config
 from spokeshave.findings import Finding
 from spokeshave.maintainability import MaintainabilityRatings, rate_volume
@@ -99,7 +105,7 @@ def guardrails_check(
         (git.FileChange(status, path, path if old else None),),
         {path: lines},
     )
-    worse = _compare(change, base, work).worse
+    worse = compare(change, base, work).worse
     return GuardrailResult(
         path, probe.base, [finding for finding in worse if finding.location.path == path]
     )
@@ -107,7 +113,7 @@ def guardrails_check(
 
 def changed_lines(old: str, new: str) -> set[int]:
     """Lines of ``new`` that are added or modified, plus neighbours of deletions."""
-    matcher = difflib.SequenceMatcher(None, old.splitlines(), new.splitlines(), autojunk=False)
+    matcher = difflib.SequenceMatcher(None, source_lines(old), source_lines(new), autojunk=False)
     lines: set[int] = set()
     for tag, _, _, start, end in matcher.get_opcodes():
         if tag in ("replace", "insert"):

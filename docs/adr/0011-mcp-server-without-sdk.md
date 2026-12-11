@@ -16,10 +16,12 @@ The stdio transport is newline-delimited JSON-RPC 2.0, and the tools subset is a
 
 We will implement the stdio MCP server in Spokeshave itself (`spokeshave.mcp`), without the SDK:
 
-- negotiate the protocol version (answer with the client's version when we support it, otherwise
-  our latest),
-- answer `initialize`, `ping`, `tools/list` and `tools/call`, ignore notifications, and use the
-  JSON-RPC error codes the protocol prescribes,
+- support both protocol eras on stdio: the legacy handshake (`initialize`, answered with the
+  client's version when we support it, otherwise our latest legacy version, and `ping`) and the
+  stateless versions from `2026-07-28` (`server/discover`, per-request `_meta` validated on every
+  request, `resultType` and cache hints on results), choosing per request,
+- answer `tools/list` and `tools/call`, ignore notifications, never exit on an unknown method, and
+  use the JSON-RPC error codes the protocol prescribes,
 - return every tool result both as text content and as `structuredContent`,
 - write nothing but protocol messages to stdout; logs go to stderr.
 

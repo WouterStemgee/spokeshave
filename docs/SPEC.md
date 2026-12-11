@@ -1182,7 +1182,9 @@ turn:
 
 ### 12.6 MCP server
 
-`spokeshave mcp` starts a Model Context Protocol server over stdio. Tool names, parameters and result
+`spokeshave mcp` starts a Model Context Protocol server over stdio. It speaks both the legacy
+handshake versions (up to `2025-11-25`) and the stateless versions from `2026-07-28`
+([ADR 0011](adr/0011-mcp-server-without-sdk.md)). Tool names, parameters and result
 fields are public API ([§18](#18-compatibility-and-versioning)); names follow the established
 agent-facing vocabulary for code-quality platforms ([ADR 0007](adr/0007-one-hook-contract-thin-integrations.md)).
 Tools read the repository the server was started in. Unlike platform tools that describe the last
