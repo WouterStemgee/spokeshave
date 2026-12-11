@@ -10,5 +10,7 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ### Added
 
+- Release workflow: tag-triggered build, provenance attestations, GitHub release, and PyPI trusted
+  publishing once enabled (see `RELEASING.md`).
 - Project foundation: specification (`docs/SPEC.md`), architecture decision records, roadmap,
   community health files, CI, and the `spokeshave` package skeleton with a `--version` command.
