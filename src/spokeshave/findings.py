@@ -59,6 +59,31 @@ RULES: dict[str, Rule] = {
             "Extract the shared code into one unit and call it from every place that "
             "duplicated it.",
         ),
+        Rule(
+            "maintainability/module-coupling",
+            "maintainability",
+            "Module coupling",
+            "A module (source file) referenced from more than 10 statements in other modules.",
+            "Split the module along the responsibilities its callers use, or put a narrower "
+            "interface in front of it so callers depend on less.",
+        ),
+        Rule(
+            "maintainability/component-independence",
+            "maintainability",
+            "Component independence",
+            "A module that code in another top-level component depends on (an exposed module).",
+            "Keep implementation details hidden: route other components through a small set of "
+            "entry modules, or move the module to the component that uses it.",
+        ),
+        Rule(
+            "maintainability/component-entanglement",
+            "maintainability",
+            "Component entanglement",
+            "A dependency between top-level components that closes a cycle or skips a heavier "
+            "path (a cyclic, indirect cyclic or transitive dependency).",
+            "Break the cycle by moving the shared code to a component both can use, or invert "
+            "the dependency through an interface owned by the depending component.",
+        ),
     )
 }
 

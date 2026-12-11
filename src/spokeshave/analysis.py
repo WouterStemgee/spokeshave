@@ -10,7 +10,17 @@ from pathlib import Path, PurePosixPath
 
 from spokeshave import git
 from spokeshave.cache import cached_extract
+from spokeshave.components import (
+    CYCLIC,
+    Entanglement,
+    Independence,
+    Violation,
+    communication_lines,
+    entanglement,
+    independence,
+)
 from spokeshave.config import Config
+from spokeshave.dependencies import DependencyGraph, SourceModule, build_graph
 from spokeshave.duplication import (
     CloneClass,
     CodeLines,
@@ -24,6 +34,7 @@ from spokeshave.maintainability import (
     CodeVolume,
     LocatedUnit,
     MaintainabilityRatings,
+    Structure,
     metric_value,
     rate_volume,
 )
@@ -64,6 +75,15 @@ class AnalysedFile:
         return self.file.path
 
 
+@dataclass(frozen=True)
+class Corrections:
+    """Manual dependency corrections from `architecture.add_dependencies` and
+    `architecture.remove_dependencies` (SPEC §9.2.1)."""
+
+    add: tuple[dict[str, object], ...] = ()
+    remove: tuple[dict[str, object], ...] = ()
+
+
 @dataclass
 class Snapshot:
     """The analysis of one revision (or the working tree) of a repository."""
@@ -73,8 +93,11 @@ class Snapshot:
     model: Model
     component_depth: int = 1
     source_roots: tuple[str, ...] = (".",)
+    config_files: dict[str, bytes] = field(default_factory=dict, repr=False)
+    corrections: Corrections = field(default_factory=Corrections)
     _ratings: MaintainabilityRatings | None = field(default=None, repr=False)
     _system_volume: CodeVolume | None = field(default=None, repr=False)
+    _graph: DependencyGraph | None = field(default=None, repr=False)
 
     def production(self) -> list[AnalysedFile]:
         return [item for item in self.files.values() if item.file.category is Category.PRODUCTION]
@@ -97,9 +120,66 @@ class Snapshot:
         return _volume(production, self.duplication)
 
     def ratings(self) -> MaintainabilityRatings:
+        """The system's maintainability ratings, with every property (SPEC §9.1)."""
         if self._ratings is None:
-            self._ratings = rate_volume(self.volume(), self.model)
+            structure = self.structure()
+            self._ratings = rate_volume(
+                self.volume(),
+                self.model,
+                structure,
+                independence=self.independence().percentage,
+                entanglement=self.entanglement().degree,
+            )
         return self._ratings
+
+    def code_ratings(self, paths: Iterable[str] | None = None) -> MaintainabilityRatings | None:
+        """Ratings of some files (or all) on the code-level properties: the unit properties,
+        duplication and module coupling. Component properties need the whole system and are
+        left out, so ratings of a change and of the system compare like with like."""
+        volume = self.volume(paths)
+        if not volume.loc:
+            return None
+        chosen = None if paths is None else set(paths)
+        return rate_volume(volume, self.model, self.structure(chosen))
+
+    def graph(self) -> DependencyGraph:
+        """The dependency graph of the production modules (SPEC §9.2.1)."""
+        if self._graph is None:
+            modules = [
+                SourceModule(item.path, item.file.language.name, "\n".join(item.lines))
+                for item in self.production()
+                if item.facts is not None and item.file.language is not None
+            ]
+            self._graph = build_graph(
+                modules,
+                self.config_files,
+                source_roots=self.source_roots,
+                add=self.corrections.add,
+                remove=self.corrections.remove,
+            )
+        return self._graph
+
+    def module_loc(self) -> dict[str, int]:
+        """LOC of every production module in the dependency graph."""
+        return {
+            path: facts.loc
+            for path in self.graph().modules
+            if (facts := rated_facts(self.files.get(path))) is not None
+        }
+
+    def structure(self, paths: set[str] | None = None) -> Structure:
+        """Fan-in and LOC of the graph's modules, optionally restricted to some files."""
+        loc = self.module_loc()
+        if paths is not None:
+            loc = {path: value for path, value in loc.items() if path in paths}
+        fan_in = self.graph().fan_in()
+        return Structure({path: fan_in.get(path, 0) for path in loc}, loc)
+
+    def independence(self) -> Independence:
+        return independence(self.graph(), self.component_of, self.module_loc())
+
+    def entanglement(self) -> Entanglement:
+        return entanglement(communication_lines(self.graph(), self.component_of))
 
     def component_of(self, path: str) -> str:
         """The top-level component of a file (SPEC §4)."""
@@ -128,12 +208,48 @@ def scope_rules(config: Config) -> ScopeRules:
 
 
 def analyse_sources(
-    sources: Mapping[str, bytes], rules: ScopeRules, model: Model, component_depth: int = 1
+    sources: Mapping[str, bytes],
+    rules: ScopeRules,
+    model: Model,
+    component_depth: int = 1,
+    *,
+    corrections: Corrections | None = None,
 ) -> Snapshot:
     """Analyse file contents keyed by repository-relative path."""
     files = {path: _analyse_file(path, content, rules) for path, content in sorted(sources.items())}
     duplication = detect(_comparable_files(files))
-    return Snapshot(files, duplication, model, component_depth, rules.source_roots)
+    config_files = {
+        path: sources[path]
+        for path, item in files.items()
+        if _is_dependency_config(path)
+        and item.file.category not in (Category.EXCLUDED, Category.VENDORED)
+    }
+    return Snapshot(
+        files,
+        duplication,
+        model,
+        component_depth,
+        rules.source_roots,
+        config_files,
+        corrections or Corrections(),
+    )
+
+
+_DEPENDENCY_CONFIGS = frozenset({"package.json", "tsconfig.json", "jsconfig.json", "go.mod"})
+
+
+def _is_dependency_config(path: str) -> bool:
+    """Files the resolvers read: workspace manifests, compiler path aliases and Go modules."""
+    name = PurePosixPath(path).name
+    return name in _DEPENDENCY_CONFIGS or (name.startswith("tsconfig.") and name.endswith(".json"))
+
+
+def corrections(config: Config) -> Corrections:
+    """Manual dependency corrections from configuration."""
+    return Corrections(
+        add=tuple(config.get("architecture", "add_dependencies")),
+        remove=tuple(config.get("architecture", "remove_dependencies")),
+    )
 
 
 def _analyse_file(path: str, content: bytes, rules: ScopeRules) -> AnalysedFile:
@@ -264,6 +380,107 @@ def unit_finding(snapshot: Snapshot, path: str, unit: Unit, prop: str) -> Findin
             f"{unit.name} has {value} {_METRIC_LABEL[prop]}; the guideline is at most {edges[0]}."
         ),
     )
+
+
+def module_coupling_findings(snapshot: Snapshot) -> list[Finding]:
+    """Modules above low risk for fan-in (SPEC §9.1.4)."""
+    fan_in = snapshot.graph().fan_in()
+    return [
+        finding
+        for path in sorted(snapshot.module_loc())
+        if (finding := module_finding(snapshot, path, fan_in.get(path, 0))) is not None
+    ]
+
+
+def module_finding(snapshot: Snapshot, path: str, fan_in: int) -> Finding | None:
+    """The module coupling finding of a module, or ``None`` when its fan-in is low risk."""
+    edges = snapshot.model.risk_edges["module_coupling"]
+    risk = risk_category(fan_in, edges)
+    if risk is Risk.LOW:
+        return None
+    total = snapshot.volume().loc
+    return Finding(
+        fingerprint=fingerprint("maintainability/module-coupling", path),
+        rule="maintainability/module-coupling",
+        model="maintainability",
+        prop="module_coupling",
+        severity=severity_for_risk(risk),
+        risk=risk.label,
+        location=_whole_file(snapshot, path),
+        measure=Measure("fan_in", fan_in, edges[0]),
+        weight=snapshot.module_loc().get(path, 0) / total if total else 0.0,
+        message=(
+            f"{path} is referenced from {fan_in} statements in other modules; "
+            f"the guideline is at most {edges[0]}."
+        ),
+    )
+
+
+def independence_findings(snapshot: Snapshot) -> list[Finding]:
+    """Exposed modules: modules other top-level components depend on (SPEC §9.1.5)."""
+    users = snapshot.independence().users
+    loc = snapshot.module_loc()
+    total = snapshot.volume().loc
+    return [
+        Finding(
+            fingerprint=fingerprint("maintainability/component-independence", path),
+            rule="maintainability/component-independence",
+            model="maintainability",
+            prop="component_independence",
+            severity="low",
+            location=_whole_file(snapshot, path),
+            weight=loc.get(path, 0) / total if total else 0.0,
+            message=(
+                f"{path} is used from {len(components)} other component"
+                f"{'s' if len(components) != 1 else ''}: {', '.join(sorted(components))}."
+            ),
+        )
+        for path, components in sorted(users.items())
+    ]
+
+
+def entanglement_findings(snapshot: Snapshot) -> list[Finding]:
+    """Violating communication lines between top-level components (SPEC §9.1.6)."""
+    result = snapshot.entanglement()
+    total = result.total_weight
+    return [_violation_finding(snapshot, violation, total) for violation in result.violations]
+
+
+def _violation_finding(snapshot: Snapshot, violation: Violation, total: int) -> Finding:
+    edges = sorted(
+        (
+            edge
+            for edge in snapshot.graph().graph_edges()
+            if snapshot.component_of(edge.source) == violation.source
+            and snapshot.component_of(edge.target) == violation.target
+        ),
+        key=lambda edge: (-edge.weight, edge.source, edge.target),
+    )
+    heaviest = edges[0]
+    first_line = min((line for line, _ in heaviest.lines), default=1)
+    return Finding(
+        fingerprint=fingerprint(
+            "maintainability/component-entanglement", violation.source, violation.target
+        ),
+        rule="maintainability/component-entanglement",
+        model="maintainability",
+        prop="component_entanglement",
+        severity="medium" if violation.kind == CYCLIC else "low",
+        location=Location(heaviest.source, first_line, first_line, None, violation.source),
+        related=tuple(_whole_file(snapshot, edge.target) for edge in edges[:5]),
+        measure=Measure("references", violation.weight, 0),
+        weight=violation.weight / total if total else 0.0,
+        message=(
+            f"{violation.kind.capitalize()} dependency from component {violation.source} to "
+            f"{violation.target} ({violation.weight} references)."
+        ),
+    )
+
+
+def _whole_file(snapshot: Snapshot, path: str) -> Location:
+    item = snapshot.files.get(path)
+    end = max(1, len(item.lines)) if item is not None else 1
+    return Location(path, 1, end, None, snapshot.component_of(path))
 
 
 def duplication_findings(snapshot: Snapshot) -> list[Finding]:

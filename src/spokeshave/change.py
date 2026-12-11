@@ -12,7 +12,9 @@ from spokeshave import git
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
+    corrections,
     duplication_findings,
+    module_finding,
     rated_facts,
     read_file,
     revision_sources,
@@ -21,9 +23,9 @@ from spokeshave.analysis import (
 )
 from spokeshave.config import Config
 from spokeshave.findings import Finding
-from spokeshave.maintainability import MaintainabilityRatings, metric_value, rate_volume
+from spokeshave.maintainability import MaintainabilityRatings, metric_value
 from spokeshave.model import UNIT_PROPERTIES, Model
-from spokeshave.rating import risk_category
+from spokeshave.rating import Risk, risk_category
 from spokeshave.scope import Category
 from spokeshave.units import Unit
 
@@ -31,7 +33,7 @@ MODELS = ("maintainability", "architecture", "security", "reliability", "open-so
 AVAILABLE_MODELS = ("maintainability",)
 GROWTH = 1.25
 SIMILARITY = 0.7
-MAINTAINABILITY_PROPERTIES = (*UNIT_PROPERTIES, "duplication")
+MAINTAINABILITY_PROPERTIES = (*UNIT_PROPERTIES, "duplication", "module_coupling")
 
 
 @dataclass(frozen=True)
@@ -124,8 +126,9 @@ def snapshots(
         work_sources = revision_sources(repo, change.head)
     else:
         work_sources = _apply(change, base_sources, read)
-    base = analyse_sources(base_sources, rules, model, depth)
-    return base, analyse_sources(work_sources, rules, model, depth)
+    fixes = corrections(config)
+    base = analyse_sources(base_sources, rules, model, depth, corrections=fixes)
+    return base, analyse_sources(work_sources, rules, model, depth, corrections=fixes)
 
 
 def _disk_reader(repo: Path) -> Callable[[str], bytes | None]:
@@ -219,7 +222,30 @@ def compare(
             after = _Side(work, item.path, [], ())
         _compare_file(change, before, after, result)
     _compare_duplication(change, base, work, result)
+    _compare_coupling(change, base, work, result)
     return result
+
+
+def _compare_coupling(change: Change, base: Snapshot, work: Snapshot, result: _Comparison) -> None:
+    """Modules whose fan-in crossed a risk category because of the change (SPEC §11.3)."""
+    edges = work.model.risk_edges["module_coupling"]
+    base_fan_in = base.graph().fan_in()
+    renamed = {item.path: item.base_path for item in change.files if item.base_path}
+    for path, value in sorted(work.graph().fan_in().items()):
+        base_path = renamed.get(path, path)
+        before = base_fan_in.get(base_path)
+        risk_before = risk_category(before or 0, edges)
+        risk_after = risk_category(value, edges)
+        if risk_after > risk_before:
+            finding = module_finding(work, path, value)
+            if finding is not None:
+                kind = "introduced" if risk_before is Risk.LOW else "worsened"
+                result.worse.append(_with_change(finding, kind, before))
+        elif risk_after < risk_before and before is not None:
+            finding = module_finding(base, base_path, before)
+            if finding is not None:
+                kind = "fixed" if risk_after is Risk.LOW else "improved"
+                result.better.append(_with_change(finding, kind, before))
 
 
 def _compare_file(change: Change, before: _Side, after: _Side, result: _Comparison) -> None:
@@ -379,7 +405,7 @@ def _compare_duplication(
 
 @dataclass(frozen=True)
 class _Ratings:
-    system_at_base: MaintainabilityRatings
+    system_at_base: MaintainabilityRatings | None
     changed_before: MaintainabilityRatings | None
     changed_after: MaintainabilityRatings | None
     new_and_changed: MaintainabilityRatings | None
@@ -394,7 +420,7 @@ def _ratings(change: Change, base: Snapshot, work: Snapshot) -> _Ratings:
         _has_code(base, path) for path in before
     )
     return _Ratings(
-        system_at_base=base.ratings(),
+        system_at_base=base.code_ratings(),
         changed_before=_rate_paths(base, [item.base_path or item.path for item in modified]),
         changed_after=_rate_paths(work, [item.path for item in modified]),
         new_and_changed=_rate_paths(work, kept),
@@ -408,8 +434,7 @@ def _has_code(snapshot: Snapshot, path: str) -> bool:
 
 
 def _rate_paths(snapshot: Snapshot, paths: list[str]) -> MaintainabilityRatings | None:
-    volume = snapshot.volume(paths)
-    return rate_volume(volume, snapshot.model) if volume.loc else None
+    return snapshot.code_ratings(paths)
 
 
 def _rating(ratings: MaintainabilityRatings | None, prop: str | None = None) -> float | None:

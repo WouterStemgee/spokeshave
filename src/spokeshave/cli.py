@@ -8,7 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from spokeshave import __version__, cli_agent, git, report
+from spokeshave import __version__, cli_agent, cli_architecture, git, report
 from spokeshave.change import MODELS, CheckResult, detect_change, run_check
 from spokeshave.config import Config, ConfigError, load_config
 from spokeshave.findings import RULES, Finding, severity_rank
@@ -60,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--agents-md", action="store_true", help="add instructions to AGENTS.md")
     _add_simple(commands, "doctor", "show configuration, languages and available capabilities")
     _COMMANDS.update(cli_agent.register(commands))
+    cli_architecture.add_parsers(commands)
     return parser
 
 
@@ -300,4 +301,5 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "explain": _cmd_explain,
     "init": _cmd_init,
     "doctor": _cmd_doctor,
+    **cli_architecture.COMMANDS,
 }

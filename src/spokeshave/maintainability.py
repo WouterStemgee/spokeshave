@@ -46,6 +46,14 @@ class CodeVolume:
 
 
 @dataclass(frozen=True)
+class Structure:
+    """Fan-in and LOC of the modules in the dependency graph (SPEC §9.1.4)."""
+
+    fan_in: Mapping[str, int]
+    loc: Mapping[str, int]
+
+
+@dataclass(frozen=True)
 class PropertyResult:
     """A property's rating and, for risk-profile properties, its profile in % of LOC."""
 
@@ -93,11 +101,44 @@ def _cumulative(profile: Mapping[str, float]) -> tuple[float, float, float]:
     return (profile["moderate"] + high, high, very_high)
 
 
-def rate_volume(volume: CodeVolume, model: Model) -> MaintainabilityRatings:
-    """Rate production code per language, combined weighted by language LOC (SPEC §9.1.1)."""
+def rate_volume(
+    volume: CodeVolume,
+    model: Model,
+    structure: Structure | None = None,
+    *,
+    independence: float | None = None,
+    entanglement: float | None = None,
+) -> MaintainabilityRatings:
+    """Rate production code (SPEC §9.1.1).
+
+    Unit properties and duplication are rated per language and combined weighted by language LOC.
+    Module coupling is rated over the modules in `structure`; component independence (% hidden
+    LOC) and component entanglement (violation degree %) are system values. Properties without a
+    value are `not measured` and left out.
+    """
     properties = {prop: _rate_unit_property(volume, model, prop) for prop in UNIT_PROPERTIES}
     properties["duplication"] = _rate_duplication(volume, model)
+    if structure is not None and any(structure.loc.values()):
+        properties["module_coupling"] = rate_module_coupling(structure, model)
+    if independence is not None:
+        exposed = PERCENT - independence
+        rating = rate(exposed, model.system_scales["component_exposure"])
+        properties["component_independence"] = PropertyResult(rating, value=independence)
+    if entanglement is not None:
+        rating = rate(entanglement, model.system_scales["component_entanglement"])
+        properties["component_entanglement"] = PropertyResult(rating, value=entanglement)
     return _aggregate(properties, model)
+
+
+def rate_module_coupling(structure: Structure, model: Model) -> PropertyResult:
+    """Rate the fan-in risk profile of modules, weighted by module LOC (SPEC §9.1.4)."""
+    edges = model.risk_edges["module_coupling"]
+    total = sum(structure.loc.values())
+    totals: dict[Risk, int] = defaultdict(int)
+    for path, loc in structure.loc.items():
+        totals[risk_category(structure.fan_in.get(path, 0), edges)] += loc
+    profile = {risk.label: _percent(totals[risk], total) for risk in Risk if risk != Risk.LOW}
+    return PropertyResult(rate_profile(profile, model, "module_coupling"), profile)
 
 
 def _rate_unit_property(volume: CodeVolume, model: Model, prop: str) -> PropertyResult:
