@@ -11,7 +11,9 @@ import hashlib
 import json
 import re
 import uuid
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
@@ -24,7 +26,12 @@ if TYPE_CHECKING:
 
 SBOM_DIRECTORY = Path(".spokeshave") / "sbom"
 FORMATS = ("cyclonedx-json", "spdx-json")
-_PURL = re.compile(r"^pkg:(?P<type>[a-zA-Z][\w.+-]*)/(?P<path>[^@?#]+)(?:@(?P<version>[^?#]+))?")
+# The version follows the last `@` of the last path segment, so an unencoded npm scope
+# (`pkg:npm/@angular/core@16.0.0`) stays part of the name.
+_PURL = re.compile(
+    r"^pkg:(?P<type>[a-zA-Z][\w.+-]*)/(?P<path>(?:[^?#]*/)?[^@?#/]+|@[^?#/]+/[^@?#/]+)"
+    r"(?:@(?P<version>[^?#]+))?"
+)
 _SPDX_EXPRESSION = re.compile(
     r"^\(?[A-Za-z0-9.+-]+(?::[A-Za-z0-9.+-]+)?\)?"
     r"(?:\s+(?:AND|OR|WITH)\s+\(?[A-Za-z0-9.+-]+(?::[A-Za-z0-9.+-]+)?\)?)*$"
@@ -195,9 +202,16 @@ def _inside(repo: Path, file: Path) -> str | None:
 def cyclonedx(
     result: OpenSourceResult, *, name: str, revision: str | None, timestamp: str
 ) -> dict[str, Any]:
-    """A CycloneDX 1.6 JSON document of the inventory with risk and rating properties."""
-    items = sorted(result.assessments, key=lambda item: item.dependency.purl)
-    components = [_cyclonedx_component(item) for item in items]
+    """A CycloneDX 1.6 JSON document of the inventory with risk and rating properties, and the
+    dependency graph the lockfiles record."""
+    items = sorted(
+        result.assessments, key=lambda item: (item.dependency.purl, item.dependency.manifest)
+    )
+    references = _references(items)
+    components = [
+        _cyclonedx_component(item, reference)
+        for item, reference in zip(items, references, strict=True)
+    ]
     root_properties = [
         {"name": f"spokeshave:ratings:{dimension}", "value": _number(value)}
         for dimension, value in result.ratings.dimensions.items()
@@ -207,7 +221,11 @@ def cyclonedx(
         root_properties.append(
             {"name": "spokeshave:ratings:open_source", "value": _number(result.ratings.overall)}
         )
-    direct = sorted({item.dependency.purl for item in items if item.dependency.direct})
+    direct = sorted(
+        reference
+        for item, reference in zip(items, references, strict=True)
+        if item.dependency.direct
+    )
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.6",
@@ -229,18 +247,51 @@ def cyclonedx(
             },
         },
         "components": components,
-        "dependencies": [{"ref": "root", "dependsOn": direct}],
-        "vulnerabilities": _vulnerabilities(items),
+        "dependencies": [{"ref": "root", "dependsOn": direct}, *_graph(items, references)],
+        "vulnerabilities": _vulnerabilities(items, references),
     }
 
 
 _METHODS = {"CVSS:4.0": "CVSSv4", "CVSS:3.1": "CVSSv31", "CVSS:3.0": "CVSSv3"}
 
 
-def _vulnerabilities(items: Sequence[Any]) -> list[dict[str, Any]]:
+def _references(items: Sequence[Any]) -> list[str]:
+    """A unique `bom-ref` per component: its package URL, numbered when two manifests declare
+    the same one differently (a range here, another there)."""
+    counts = Counter(item.dependency.purl for item in items)
+    seen: Counter[str] = Counter()
+    references = []
+    for item in items:
+        purl = item.dependency.purl
+        seen[purl] += 1
+        references.append(purl if counts[purl] == 1 else f"{purl}#{seen[purl]}")
+    return references
+
+
+def _graph(items: Sequence[Any], references: Sequence[str]) -> list[dict[str, Any]]:
+    """Each component's own dependencies, as its lockfile records them."""
+    by_key: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for item, reference in zip(items, references, strict=True):
+        by_key[(item.dependency.ecosystem, item.dependency.key)].append(reference)
+    graph = []
+    for item, reference in zip(items, references, strict=True):
+        needed = sorted(
+            {
+                target
+                for name in item.dependency.requires
+                for target in by_key.get((item.dependency.ecosystem, name), [])
+                if target != reference
+            }
+        )
+        if needed:
+            graph.append({"ref": reference, "dependsOn": needed})
+    return graph
+
+
+def _vulnerabilities(items: Sequence[Any], references: Sequence[str]) -> list[dict[str, Any]]:
     """CycloneDX vulnerabilities: one per advisory and affected component, with its rating."""
     found = []
-    for item in items:
+    for item, reference in zip(items, references, strict=True):
         dependency: Dependency = item.dependency
         for advisory in item.advisories:
             rating: dict[str, Any] = {"source": {"name": "OSV"}, "severity": advisory.severity}
@@ -249,11 +300,11 @@ def _vulnerabilities(items: Sequence[Any]) -> list[dict[str, Any]]:
                 rating |= {"score": advisory.score, "method": method, "vector": advisory.vector}
             fix = advisory.fix_after(dependency.version or "")
             entry: dict[str, Any] = {
-                "bom-ref": f"{advisory.id}/{dependency.purl}",
+                "bom-ref": f"{advisory.id}/{reference}",
                 "id": advisory.id,
                 "source": {"name": "OSV", "url": advisory.url},
                 "ratings": [rating],
-                "affects": [{"ref": dependency.purl}],
+                "affects": [{"ref": reference}],
             }
             if advisory.cwe:
                 entry["cwes"] = list(advisory.cwe)
@@ -266,7 +317,7 @@ def _vulnerabilities(items: Sequence[Any]) -> list[dict[str, Any]]:
     return sorted(found, key=lambda entry: entry["bom-ref"])
 
 
-def _cyclonedx_component(item: Any) -> dict[str, Any]:
+def _cyclonedx_component(item: Any, reference: str) -> dict[str, Any]:
     dependency: Dependency = item.dependency
     group, _, simple = (
         dependency.name.partition(":")
@@ -277,7 +328,7 @@ def _cyclonedx_component(item: Any) -> dict[str, Any]:
         group, simple = "", dependency.name
     component: dict[str, Any] = {
         "type": "library",
-        "bom-ref": dependency.purl,
+        "bom-ref": reference,
         "name": simple or dependency.name,
         "purl": dependency.purl,
         "scope": "required",
@@ -326,7 +377,9 @@ def spdx(
     result: OpenSourceResult, *, name: str, revision: str | None, timestamp: str
 ) -> dict[str, Any]:
     """An SPDX 2.3 JSON document of the inventory; risks are package annotations."""
-    items = sorted(result.assessments, key=lambda item: item.dependency.purl)
+    items = sorted(
+        result.assessments, key=lambda item: (item.dependency.purl, item.dependency.manifest)
+    )
     creator = f"Tool: spokeshave-{__version__}"
     packages = [
         {
@@ -400,6 +453,14 @@ def spdx(
         "packages": packages,
         "relationships": relationships,
     }
+
+
+def utc(committed: str | None) -> str:
+    """A commit date as `YYYY-MM-DDThh:mm:ssZ`, which SPDX requires and CycloneDX accepts; the
+    epoch for a repository without commits."""
+    if committed is None:
+        return "1970-01-01T00:00:00Z"
+    return datetime.fromisoformat(committed).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _identity(revision: str | None, content: Any) -> uuid.UUID:

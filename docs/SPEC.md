@@ -784,7 +784,13 @@ It also detects **unmanaged dependencies**: third-party files copied into the re
 libraries with a recognisable header, `.jar` and `.dll` files) that no manifest declares.
 
 - Only production dependencies count: development, test and `provided`-scope dependencies are
-  ignored.
+  ignored. A manifest's production dependencies are the roots of its lockfile, even when it
+  declares none; declared dependencies the lockfile lacks count with their declared ranges.
+- A version range is never taken for a version: only a lockfile or a pin in the ecosystem's own
+  syntax gives an exact version.
+- Manifests and lockfiles are data: a lockfile's "generated" header does not exclude it, and
+  inventory files are read up to 32 MiB (source files up to 1 MiB, §6.2). A file that cannot be
+  read is noted; it never stops the analysis (§16.4).
 - Transitive dependencies (from lockfiles) are off by default (`open_source.transitive`); when on,
   they count only for vulnerability and license risk.
 - An imported CycloneDX or SPDX SBOM (`open_source.sbom`, or files in `.spokeshave/sbom/`) is merged
@@ -807,21 +813,23 @@ Each dependency gets a risk level (`none`, `low`, `medium`, `high`, `critical`) 
 | Dimension | Risk | Levels |
 |---|---|---|
 | **Vulnerability** | known vulnerabilities affecting the used version (CVSS v4 preferred, v3 otherwise) | the highest severity band of any affecting advisory |
-| **License** | the license's risk class | default classes, following the published guidance: `critical` AGPL; `high` CC-BY-NC, CC-BY-NC-ND, CC-BY-SA; `medium` GPL, MPL, CC-BY-ND; `low` LGPL, CDDL, EPL; `none` MIT, BSD, Apache, ISC and similar permissive licenses; unknown or missing license `high`. A multi-licensed dependency (`OR`) takes its least restrictive license. |
+| **License** | the license's risk class | default classes, following the published guidance: `critical` AGPL; `high` CC-BY-NC, CC-BY-NC-ND, CC-BY-SA; `medium` GPL, MPL, CC-BY-ND; `low` LGPL, CDDL, EPL; `none` MIT, BSD, Apache, ISC and similar permissive licenses; unknown or missing license `high`. An SPDX expression is evaluated with its grouping and precedence (`WITH`, then `AND`, then `OR`): a choice (`OR`) takes its least restrictive term, a combination (`AND`) its most restrictive one. |
 | **Freshness** | how long a newer version has been available, measured to the committer date of `HEAD` | `none` latest; `low` ≤ 1 year; `medium` > 1 year; `high` > 2 years; `critical` > 3.5 years |
-| **Activity** | time since the project's latest release | `none` ≤ 1 year; `low` > 1 year; `medium` > 2 years; `high` > 4 years; `critical` > 5.5 years, or deprecated or archived |
-| **Stability** | the used version is not stable | `medium` a pre-release (alpha, beta, rc) or a `0.x` version; `high` a yanked version (reported, not rated) |
+| **Activity** | time since the project's latest release | `none` ≤ 1 year; `low` > 1 year; `medium` > 2 years; `high` > 4 years; `critical` > 5.5 years, or deprecated, discontinued or abandoned at the registry |
+| **Stability** | the used version is not stable | `medium` a pre-release (alpha, beta, rc; in SemVer ecosystems any `-` suffix) or a `0.x` version; `high` a version the registry withdrew: yanked, retracted, retired or deprecated (reported, not rated) |
 | **Management** | the dependency is not managed by a package manager | `high` unmanaged dependency; `low` declared without a lockfile in an ecosystem that supports one |
 
 Teams replace the license classes with their own policy (`open_source.license_policy`). Risks can be
 excluded by path, advisory ID, license, or dimension (`open_source.exclude`, each with a reason);
-excluded risks do not count in ratings. Each vulnerable dependency reports whether a fix exists and
+excluded risks do not count in ratings. An entry naming a license and no dimension excludes only
+the license risk; a path entry covers a dependency only when every manifest declaring it matches. Each vulnerable dependency reports whether a fix exists and
 the **next** and **latest** versions with their release dates.
 
 Vulnerability data comes from OSV (online, or from an offline OSV database the user downloaded with
 OSV-Scanner, at `open_source.osv_database`). Freshness, activity and license metadata come from deps.dev or the ecosystem's
 registry and need the network ([§16](#16-security-and-privacy)). Missing data is `not measured`,
-never `none`.
+never `none`: vulnerabilities count as measured only when OSV answered, and release ages only in a
+repository with a commit to date them.
 
 #### 9.5.3 Ratings
 
@@ -857,10 +865,11 @@ the geometric mean of the other rated dimensions.
 #### 9.5.4 SBOM
 
 `spokeshave sbom` writes a CycloneDX 1.6 JSON SBOM (or SPDX 2.3 JSON with `--format spdx-json`) of
-the inventory, with each component's purl, evidence (the manifest that declares it), whether it is
-transitive, its risk per dimension as `spokeshave:risk:<dimension>` properties, its release date,
-the next and latest versions, and its vulnerabilities with ratings. The root carries the ratings as
-`spokeshave:ratings:<dimension>` properties.
+the inventory, with each component's purl, a unique `bom-ref`, evidence (the manifest that declares
+it), whether it is transitive, its risk per dimension as `spokeshave:risk:<dimension>` properties,
+its release date, the next and latest versions, and its vulnerabilities with ratings. The root
+carries the ratings as `spokeshave:ratings:<dimension>` properties; the dependency graph follows the
+lockfiles. Dates are the commit date in UTC.
 
 #### 9.5.5 AI technology inventory
 
@@ -1110,7 +1119,7 @@ were deleted inside it.
 | Architecture | a dependency qualified `UNDESIRABLE`, `CYCLIC`, `BYPASSED_GATEWAY` or `NEW` ([§9.2.7](#927-rules-and-drift)) |
 | Security, reliability | a finding on an added or modified line that did not exist at the base revision |
 | Secrets | any secret in added lines or in the change's commits |
-| Open-source health | a dependency added or upgraded in a manifest or lockfile with a risk above the objective |
+| Open-source health | a dependency added or upgraded in a manifest or lockfile with a vulnerability, license or freshness risk above its objective; risks in other dimensions, or below the objective, are not reported |
 
 Findings that the change resolved or reduced are reported as `fixed` or `improved`. Changed units
 that stay in the same risk category above low risk are `unchanged`; they are listed in the report as
@@ -1124,7 +1133,7 @@ Each model gets a verdict, following the objectives ([§9.6.2](#962-objectives))
 |---|---|
 | Maintainability | `achieved` if the new-and-changed-code rating meets the objective. Otherwise, if the change modified existing files, compare the changed code before and after: `improved`, `unchanged` or `worsened`; if it only added files, compare the new code with the system rating at the base revision. Ratings of a change and the system rating it is compared with use the code-level properties only (unit properties, duplication and module coupling, with fan-in measured on the whole system); component properties need the whole system and are not rated for part of it. Ratings are compared truncated to two decimals. `unknown` when no production files changed. **Fails only when `worsened`.** Per-property objectives are evaluated the same way. |
 | Security, reliability | **Fails** when an introduced finding is more severe than the max-severity objective. |
-| Open-source health | **Fails** when an added or upgraded dependency violates an objective **and** a fixed version exists; violations without a fix are reported as `needs investigation` and do not fail. |
+| Open-source health | **Fails** when an added or upgraded dependency violates an objective **and** one newer version fixes every violation; violations without a fix are reported as `needs investigation` and do not fail. `unknown` when a dimension that has an objective could not be measured. |
 | Architecture | Never fails, unless `--fail-on` names `architecture`. |
 
 The overall verdict is `passed` when no model fails, else `failed`. A secret always makes the

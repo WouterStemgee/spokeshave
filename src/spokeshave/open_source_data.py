@@ -5,6 +5,7 @@ an exact version are looked up, never those matching `open_source.blocklist`."""
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -26,6 +27,7 @@ class Enrichment:
     advisories: Mapping[str, list[Advisory]] = field(default_factory=dict)
     packages: Mapping[tuple[str, str], Package] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
+    advisories_measured: bool = False  # OSV answered, online or offline
 
 
 def eligible(dependency: Dependency, blocklist: Sequence[re.Pattern[str]]) -> bool:
@@ -46,6 +48,7 @@ def enrich(
     wanted = [dependency for dependency in dependencies if eligible(dependency, blocklist)]
     notes: list[str] = []
     advisories = _advisories(wanted, client, osv_database, notes)
+    measured = advisories is not None
     packages = _packages(wanted, client, notes) if client.enabled else {}
     if not client.enabled:
         notes.append("not run: freshness and activity need network (" + _ALLOW + ")")
@@ -53,7 +56,7 @@ def enrich(
             notes.append(
                 "not run: vulnerabilities need network or an OSV database (" + _ALLOW + ")"
             )
-    return Enrichment(advisories, packages, tuple(notes))
+    return Enrichment(advisories or {}, packages, tuple(notes), measured)
 
 
 _ALLOW = "allow it with --network or network.enabled = true"
@@ -61,28 +64,34 @@ _ALLOW = "allow it with --network or network.enabled = true"
 
 def _advisories(
     wanted: list[Dependency], client: Client, osv_database: Path | None, notes: list[str]
-) -> dict[str, list[Advisory]]:
+) -> dict[str, list[Advisory]] | None:
+    """Advisories per package URL; ``None`` when OSV was not asked or did not answer, so that
+    nothing counts as measured (a vulnerability is never taken as fixed for want of an answer)."""
     if osv_database is not None:
         if osv_database.is_dir():
             return osv.OfflineDatabase(osv_database).query(wanted)
         notes.append(f"not run: no OSV database at {osv_database}")
-        return {}
+        return None
     if not client.enabled:
-        return {}
+        return None
     try:
         return osv.query(client, wanted)
     except NetworkError as error:
         notes.append(f"not run: OSV failed: {error}")
-        return {}
+        return None
 
 
 def _packages(
     wanted: list[Dependency], client: Client, notes: list[str]
 ) -> dict[tuple[str, str], Package]:
     packages: dict[tuple[str, str], Package] = {}
+    versions: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for item in wanted:
+        versions[(item.ecosystem, item.name)].add(item.exact_version or "")
     for dependency in {(item.ecosystem, item.name): item for item in wanted}.values():
+        key = (dependency.ecosystem, dependency.name)
         try:
-            found = registries.package(client, dependency)
+            found = registries.package(client, dependency, sorted(versions[key] - {""}))
         except NetworkError as error:
             notes.append(f"not run: release data failed: {error}")
             return packages

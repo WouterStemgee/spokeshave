@@ -34,7 +34,7 @@ from spokeshave.architecture import ArchitectureResult, Settings
 from spokeshave.config import Config
 from spokeshave.deadlines import summary
 from spokeshave.findings import SCHEMA_VERSION, SEVERITIES, Finding
-from spokeshave.findings_models import ModelFindings
+from spokeshave.findings_models import ModelFindings, enabled
 from spokeshave.maintainability import MaintainabilityRatings
 from spokeshave.model import Model
 from spokeshave.open_source import OpenSourceResult
@@ -190,7 +190,8 @@ def _add_vulnerabilities(
     """Known vulnerabilities of dependencies join the security findings (SPEC §9.3.1), with
     their categories and triage status."""
     found = categorize(
-        open_source.vulnerability_findings(health.assessments), str(config.get("security", "model"))
+        enabled(config, "security", open_source.vulnerability_findings(health.assessments)),
+        str(config.get("security", "model")),
     )
     security.findings = sorted(
         [*security.findings, *triage.apply(found, triage.read(repo))],

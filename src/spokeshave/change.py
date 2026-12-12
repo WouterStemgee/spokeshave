@@ -238,13 +238,21 @@ def _check_open_source(
     judged = open_source_change.check(repo, config, sides)
     result.findings += judged.findings
     result.notes += judged.notes
+    unmeasured = sorted(set(judged.unmeasured))
     if judged.violations:
         detail = f"{len(judged.violations)} fixable: " + "; ".join(judged.violations)
     elif judged.investigate:
         detail = "needs investigation (no fix known): " + "; ".join(judged.investigate)
+    elif unmeasured:
+        detail = f"{judged.changed} added or upgraded dependency(ies); not measured: " + ", ".join(
+            unmeasured
+        )
     else:
         detail = f"{judged.changed} added or upgraded dependency(ies), none above the objectives"
-    status = "worsened" if judged.violations or judged.investigate else "achieved"
+    if judged.violations or judged.investigate:
+        status = "worsened"
+    else:
+        status = "unknown" if unmeasured else "achieved"
     result.verdicts.append(Verdict("open-source", status, bool(judged.violations), detail))
 
 

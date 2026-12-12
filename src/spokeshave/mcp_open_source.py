@@ -165,7 +165,7 @@ def _summary(item: open_source.Assessment) -> dict[str, Any]:
         "manifest": dependency.manifest,
         "direct": dependency.direct,
         "managed": dependency.managed,
-        "license": dependency.license,
+        "license": open_source.shown_license(item.license),
         "risks": {name: item.counted(name) for name in open_source.DIMENSIONS},
         "excluded": sorted(item.excluded),
     }

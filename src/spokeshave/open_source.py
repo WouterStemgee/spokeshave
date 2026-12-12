@@ -16,11 +16,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from spokeshave import git, sbom
+from spokeshave import git, sbom, spdx
 from spokeshave.ai_inventory import Technology, technologies
 from spokeshave.analysis import LIBRARY_CATEGORIES, Snapshot
 from spokeshave.config import OPEN_SOURCE_DIMENSIONS, Config, ConfigError
-from spokeshave.findings import Finding, Location, Measure, fingerprint, register
+from spokeshave.findings import Finding, Location, Measure, fingerprint, quoted, register
 from spokeshave.findings import Rule as RuleDocumentation
 from spokeshave.globs import matches_any
 from spokeshave.inventory import Dependency, inventory, merged
@@ -180,15 +180,22 @@ def license_risk(expression: str | None, policy: LicensePolicy = DEFAULT_POLICY)
     the most restrictive. ``None`` when no license is known (not measured)."""
     if not expression or not expression.strip():
         return None
-    cleaned = expression.replace("(", " ").replace(")", " ")
-    choices = [
-        choice for choice in re.split(r"\s+OR\s+", cleaned, flags=re.IGNORECASE) if choice.strip()
-    ]
-    risks = []
-    for choice in choices:
-        parts = [part.strip() for part in re.split(r"\s+AND\s+", choice, flags=re.IGNORECASE)]
-        risks.append(max((policy.risk_of(part) for part in parts if part), key=RISKS.index))
-    return min(risks, key=RISKS.index)
+    try:
+        parsed = spdx.parse(expression)
+    except spdx.SpdxError:
+        return policy.risk_of(expression.strip())  # not an expression: an unknown identifier
+    return RISKS[spdx.evaluate(parsed, lambda identifier: RISKS.index(policy.risk_of(identifier)))]
+
+
+def shown_license(expression: str | None) -> str | None:
+    """A license for agents and reports: a valid SPDX expression as it is, anything else quoted
+    as third-party text (SPEC §16.5)."""
+    if expression is None or (len(expression) <= _LICENSE_LIMIT and spdx.is_valid(expression)):
+        return expression
+    return quoted(expression)
+
+
+_LICENSE_LIMIT = 300
 
 
 def stability_risk(version: str | None, scheme: str = "generic") -> str | None:
@@ -221,24 +228,33 @@ class Exclusion:
     license: str | None = None
     dimension: str | None = None
 
-    def covers(self, dependency: Dependency, dimension: str) -> bool:
+    def covers(self, dependency: Dependency, dimension: str, expression: str | None) -> bool:
         """Whether this entry excludes a dependency's risk in a dimension. Entries naming an
-        advisory apply to that advisory only, not to the whole vulnerability dimension."""
-        if self.advisory is not None or (self.dimension and self.dimension != dimension):
+        advisory apply to that advisory only; an entry naming a license, and no dimension,
+        applies to the license dimension only. `license` is the dependency's license expression,
+        from its lockfile or its registry."""
+        if self.advisory is not None:
             return False
-        if self.purl and not _same_package(self.purl, dependency.purl):
-            return False
-        if self.path and not matches_any(dependency.manifest, (self.path,)):
-            return False
-        return not self.license or (dependency.license or "").casefold() == self.license.casefold()
+        dimensions = self.dimension or ("license" if self.license else None)
+        return (dimensions is None or dimensions == dimension) and self._selects(
+            dependency, expression
+        )
 
-    def covers_advisory(self, dependency: Dependency, advisory: Advisory) -> bool:
+    def covers_advisory(
+        self, dependency: Dependency, advisory: Advisory, expression: str | None
+    ) -> bool:
         """Whether this entry excludes one advisory (by its ID or an alias) for a dependency."""
         if self.advisory is None or self.advisory not in (advisory.id, *advisory.aliases):
             return False
+        return self._selects(dependency, expression)
+
+    def _selects(self, dependency: Dependency, expression: str | None) -> bool:
+        """The package, path (every manifest that declares it) and license selectors."""
         if self.purl and not _same_package(self.purl, dependency.purl):
             return False
-        return not self.path or matches_any(dependency.manifest, (self.path,))
+        if self.path and not all(matches_any(path, (self.path,)) for path in dependency.paths):
+            return False
+        return not self.license or (expression or "").casefold() == self.license.casefold()
 
 
 def _same_package(pattern: str, purl: str) -> bool:
@@ -260,7 +276,9 @@ class Settings:
     client: Client = field(default_factory=lambda: Client(enabled=False))
     osv_database: Path | None = None
     blocklist: tuple[re.Pattern[str], ...] = ()
-    reference: datetime = field(default_factory=lambda: datetime.now(UTC))  # HEAD's date
+    # HEAD's committer date; ``None`` in a repository without commits, where release ages are
+    # not measured, so the same sources always give the same result.
+    reference: datetime | None = field(default_factory=lambda: datetime.now(UTC))
 
 
 def settings_of(config: Config, repo: Path) -> Settings:
@@ -268,7 +286,7 @@ def settings_of(config: Config, repo: Path) -> Settings:
     policy = DEFAULT_POLICY if policy_path == "default" else load_policy(repo / policy_path)
     exclusions = tuple(Exclusion(**entry) for entry in config.get("open_source", "exclude"))
     imported, notes = sbom.imported(repo, [str(item) for item in config.get("open_source", "sbom")])
-    database = str(config.get("open_source", "osv_database") or "")
+    database = Path(str(config.get("open_source", "osv_database") or "")).expanduser()
     committed = git.committed_at(repo)
     return Settings(
         bool(config.get("open_source", "transitive")),
@@ -278,9 +296,9 @@ def settings_of(config: Config, repo: Path) -> Settings:
         config.get("open_source", "source") == "sbom",
         tuple(notes),
         Client(enabled=bool(config.get("network", "enabled"))),
-        (repo / database).expanduser() if database else None,
+        repo / database if str(database) not in ("", ".") else None,
         tuple(re.compile(pattern) for pattern in config.get("open_source", "blocklist")),
-        datetime.fromisoformat(committed) if committed else datetime.now(UTC),
+        datetime.fromisoformat(committed) if committed else None,
     )
 
 
@@ -294,6 +312,7 @@ class Assessment:
     excluded: frozenset[str] = frozenset()
     advisories: tuple[Advisory, ...] = ()  # those that count: not excluded
     releases: Releases | None = None
+    license: str | None = None  # the license expression, from the lockfile or the registry
 
     def counted(self, dimension: str) -> str | None:
         """The risk that counts in ratings and findings: ``None`` when unmeasured or excluded."""
@@ -309,49 +328,71 @@ def assess(
     enrichment = enrichment or Enrichment()
     assessed = []
     for dependency in dependencies:
-        package = enrichment.packages.get((dependency.ecosystem, dependency.name))
-        history = releases(dependency, package, settings.reference) if dependency.direct else None
-        advisories = tuple(
-            advisory
-            for advisory in enrichment.advisories.get(dependency.purl, ())
-            if not any(entry.covers_advisory(dependency, advisory) for entry in settings.exclusions)
-        )
-        measured = dependency.purl in enrichment.advisories
-        risks: dict[str, str | None] = {
-            "vulnerability": _worst(advisory.severity for advisory in advisories)
-            if measured
-            else None,
-            "license": _license(dependency, package, settings.policy),
-            "freshness": history.freshness if history else None,
-            "activity": history.activity if history else None,
-            "stability": (
-                stability_risk(dependency.exact_version, scheme_of(dependency.ecosystem))
-                if dependency.direct
-                else None
-            ),
-            "management": management_risk(dependency) if dependency.direct else None,
-        }
-        excluded = frozenset(
-            dimension
-            for dimension in DIMENSIONS
-            if any(entry.covers(dependency, dimension) for entry in settings.exclusions)
-        )
-        assessed.append(Assessment(dependency, risks, excluded, advisories, history))
+        assessed.append(_assessed(dependency, settings, enrichment))
     return assessed
+
+
+def _assessed(dependency: Dependency, settings: Settings, enrichment: Enrichment) -> Assessment:
+    package = enrichment.packages.get((dependency.ecosystem, dependency.name))
+    expression = _license_of(dependency, package)
+    history = (
+        releases(dependency, package, settings.reference)
+        if dependency.direct and settings.reference is not None
+        else None
+    )
+    advisories = tuple(
+        advisory
+        for advisory in enrichment.advisories.get(dependency.purl, ())
+        if not any(
+            entry.covers_advisory(dependency, advisory, expression) for entry in settings.exclusions
+        )
+    )
+    measured = dependency.purl in enrichment.advisories
+    risks: dict[str, str | None] = {
+        "vulnerability": _worst(advisory.severity for advisory in advisories) if measured else None,
+        "license": _license(dependency, package, expression, settings.policy),
+        "freshness": history.freshness if history else None,
+        "activity": history.activity if history else None,
+        "stability": _stability(dependency, package) if dependency.direct else None,
+        "management": management_risk(dependency) if dependency.direct else None,
+    }
+    excluded = frozenset(
+        dimension
+        for dimension in DIMENSIONS
+        if any(entry.covers(dependency, dimension, expression) for entry in settings.exclusions)
+    )
+    return Assessment(dependency, risks, excluded, advisories, history, expression)
+
+
+def _stability(dependency: Dependency, package: Package | None) -> str | None:
+    """`high` for a version its registry withdrew (yanked, retracted, retired or deprecated);
+    otherwise from the version itself."""
+    exact = dependency.exact_version
+    if exact is not None and package is not None and exact in package.withdrawn:
+        return "high"
+    return stability_risk(exact, scheme_of(dependency.ecosystem))
 
 
 def _worst(levels: Iterable[str]) -> str:
     return max(levels, key=RISKS.index, default="none")
 
 
-def _license(dependency: Dependency, package: Package | None, policy: LicensePolicy) -> str | None:
-    """The license risk from the lockfile, else from the registry; a registry that reports
-    licenses but has none for this version means a missing license: `high` (SPEC §9.5.2)."""
-    expression = dependency.license
-    if expression is None and package is not None and dependency.version:
-        expression = package.licenses.get(dependency.version)
-        if expression is None and package.reports_licenses and package.released:
-            return policy.unknown
+def _license_of(dependency: Dependency, package: Package | None) -> str | None:
+    """The license expression from the lockfile, else from the registry for the version used."""
+    if dependency.license is not None:
+        return dependency.license
+    exact = dependency.exact_version
+    return package.licenses.get(exact) if package is not None and exact else None
+
+
+def _license(
+    dependency: Dependency, package: Package | None, expression: str | None, policy: LicensePolicy
+) -> str | None:
+    """The license risk; a registry that reports licenses but has none for this version means a
+    missing license: the policy's unknown risk (SPEC §9.5.2)."""
+    reported = package is not None and package.reports_licenses and bool(package.released)
+    if expression is None and dependency.exact_version and reported:
+        return policy.unknown
     return license_risk(expression, policy)
 
 
@@ -642,7 +683,8 @@ class OpenSourceResult:
                     "manifest": item.dependency.manifest,
                     "direct": item.dependency.direct,
                     "managed": item.dependency.managed,
-                    "license": item.dependency.license,
+                    "manifests": list(item.dependency.paths),
+                    "license": shown_license(item.license),
                     "risks": dict(item.risks),
                     "excluded": sorted(item.excluded),
                     "vulnerabilities": [
@@ -672,9 +714,10 @@ def analyse(snapshot: Snapshot, settings: Settings = Settings()) -> OpenSourceRe
     assessments = assess([*declared, *copies], settings, data)
     ai = technologies(declared)
     notes += data.notes
-    measured = settings.client.enabled or settings.osv_database is not None
+    if settings.reference is None and settings.client.enabled:
+        notes.append("not run: freshness and activity need a commit to date them")
     result = OpenSourceResult(assessments, findings(assessments), ratings(assessments), notes, ai)
-    return dataclasses.replace(result, vulnerabilities_measured=measured)
+    return dataclasses.replace(result, vulnerabilities_measured=data.advisories_measured)
 
 
 def _release_dict(history: Releases | None) -> dict[str, object]:

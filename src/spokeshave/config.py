@@ -238,6 +238,9 @@ def _check_exclusion(where: str, entry: Any) -> None:
         raise ConfigError(f"{where}: name a purl, path, advisory, license or dimension")
     if not all(isinstance(entry.get(key, ""), str) for key in _EXCLUDE_SELECTORS):
         raise ConfigError(f"{where}: selectors are strings")
+    empty = [key for key in _EXCLUDE_SELECTORS if key in entry and not entry[key].strip()]
+    if empty:
+        raise ConfigError(f"{where}.{empty[0]}: an empty selector would match everything")
     if entry.get("dimension", "vulnerability") not in OPEN_SOURCE_DIMENSIONS:
         raise ConfigError(f"{where}.dimension: one of {', '.join(OPEN_SOURCE_DIMENSIONS)}")
 

@@ -29,6 +29,8 @@ from spokeshave.system import working_snapshot
             ("golang", "github.com/spf13/cobra", "v1.8.0"),
         ),
         ("pkg:pypi/requests", ("pypi", "requests", None)),
+        ("pkg:npm/@angular/core@16.0.0", ("npm", "@angular/core", "16.0.0")),
+        ("pkg:npm/@scope/ui", ("npm", "@scope/ui", None)),
         ("not a purl", None),
     ],
 )
@@ -173,3 +175,37 @@ def test_exports_are_deterministic_and_read_back(
     assert express["evidence"] == {"occurrences": [{"location": "package-lock.json"}]}
     root = {p["name"] for p in document["metadata"]["component"]["properties"]}
     assert "spokeshave:ratings:license" in root
+
+
+def test_exports_have_unique_references_a_graph_and_utc_dates(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two manifests that declare one package differently get two components with distinct
+    `bom-ref`s; the lockfile's dependency lists become the graph; dates are UTC (SPDX 2.3)."""
+    lock = {
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"dependencies": {"express": "^4.18.0"}},
+            "node_modules/express": {"version": "4.18.2", "dependencies": {"accepts": "~1.3.8"}},
+            "node_modules/accepts": {"version": "1.3.8"},
+        },
+    }
+    repo = git_repo(
+        {
+            "package.json": '{"dependencies": {"express": "^4.18.0"}}',
+            "package-lock.json": json.dumps(lock),
+            "a/package.json": '{"dependencies": {"lodash": "^4"}}',
+            "b/package.json": '{"dependencies": {"lodash": "~4.17"}}',
+        }
+    )
+
+    assert main(["-C", str(repo), "sbom", "--format", "cyclonedx-json"]) == EXIT_OK
+    document = json.loads(capsys.readouterr().out)
+    references = [component["bom-ref"] for component in document["components"]]
+    graph = {entry["ref"]: entry["dependsOn"] for entry in document["dependencies"]}
+
+    assert len(references) == len(set(references))
+    assert {"pkg:npm/lodash#1", "pkg:npm/lodash#2"} <= set(references)
+    assert graph["pkg:npm/express@4.18.2"] == ["pkg:npm/accepts@1.3.8"]
+    assert sbom.utc("2026-06-01T10:00:00+02:00") == "2026-06-01T08:00:00Z"
+    assert sbom.utc(None) == "1970-01-01T00:00:00Z"

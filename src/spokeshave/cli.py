@@ -414,7 +414,7 @@ def _cmd_sbom(args: argparse.Namespace) -> int:
     settings = dataclasses.replace(open_source.settings_of(config, repo), transitive=True)
     result = open_source.analyse(snapshot, settings)
     revision = git.head(repo)
-    timestamp = git.committed_at(repo) or "1970-01-01T00:00:00Z"
+    timestamp = sbom.utc(git.committed_at(repo))
     write = sbom.spdx if args.format == "spdx-json" else sbom.cyclonedx
     document = write(result, name=repo.name, revision=revision, timestamp=timestamp)
     text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"

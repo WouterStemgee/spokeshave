@@ -25,7 +25,7 @@ works offline and cannot run install scripts.
 |---|---|---|
 | npm, pnpm, Yarn | `package.json` (with workspaces and catalogs) | `package-lock.json`, `npm-shrinkwrap.json` (versions 1 to 3), `pnpm-lock.yaml` (versions 5 to 9), `yarn.lock` (classic and Berry) |
 | Bower, LibMan | `bower.json`, `libman.json` | (no lockfile) |
-| Python | `pyproject.toml` (PEP 621 and Poetry), `Pipfile`, `requirements*.txt` | `uv.lock`, `poetry.lock`, `pdm.lock`, `pylock.toml`, `Pipfile.lock` |
+| Python | `pyproject.toml` (PEP 621 and Poetry), `Pipfile`, `requirements*.txt`, `requirements/*.txt` and the files they include with `-r` | `uv.lock`, `poetry.lock`, `pdm.lock`, `pylock.toml`, `Pipfile.lock` |
 | Maven, Gradle, Ivy, sbt | `pom.xml`, `build.gradle`, `build.gradle.kts` (with `gradle/libs.versions.toml` catalogs and bundles), `ivy.xml`, `build.sbt` | `gradle.lockfile` |
 | Go | `go.mod` | (`go.sum` pins `go.mod`) |
 | Rust | `Cargo.toml` | `Cargo.lock` |
@@ -40,17 +40,26 @@ works offline and cannot run install scripts.
 
 - **Production only.** Development, test, `provided`, build-time and annotation-processor
   dependencies are left out: npm `devDependencies`, Python dependency groups and extras, Maven
-  `test`/`provided` scopes, Gradle `test*`/`compileOnly`/`annotationProcessor` configurations,
-  Cargo `dev-dependencies`/`build-dependencies`, Gemfile `development`/`test` groups, .NET
-  `PrivateAssets="all"`, Dart `dev_dependencies`, Mix `only: [:dev, :test]`.
+  `test`/`provided` scopes, Gradle `test*`/`compileOnly`/`annotationProcessor` configurations
+  (in `gradle.lockfile`, only runtime classpaths of non-test variants count), Cargo
+  `dev-dependencies`/`build-dependencies`, Gemfile `development`/`test` groups, .NET
+  `PrivateAssets="all"`, Dart `dev_dependencies`, Mix `only: [:dev, :test]`. Requirement files
+  named for development (a `dev`, `test`, `docs`, `lint` or `ci` word in the name) are skipped.
 - **Manifest and lockfile.** A manifest is resolved by the nearest lockfile in its folder or above
   (a workspace root). The manifest's production dependencies are the direct ones. The transitive
   ones are those reachable from them through the lockfile's own dependency lists, so packages that
-  only development tools need stay out. Peer dependencies are not followed: whoever depends on the
-  package provides them.
-- **Without a readable lockfile**, a manifest counts with its declared ranges, and the
-  dependencies get `low` management risk in ecosystems that can lock. A fully pinned requirements
-  file counts as locked.
+  only development tools need stay out. A manifest that declares no production dependencies has
+  none, whatever its lockfile holds; a gem library's own runtime dependencies (the `PATH` section
+  of `Gemfile.lock`) count as direct. Declared dependencies that the lockfile does not have (a
+  nested project it does not cover) count with their declared ranges. Peer dependencies are not
+  followed: whoever depends on the package provides them.
+- **One package in several manifests** is one dependency that keeps every manifest that declares
+  it.
+- **Without a lockfile**, a manifest counts with its declared ranges, and the dependencies get
+  `low` management risk in ecosystems that can lock. A range is never looked up as a version: a
+  bare Cargo `1`, an npm `4.17` or a Swift `from:` is a range. A fully pinned requirements file
+  counts as locked. A lockfile that exists but cannot be read (malformed, or larger than 32 MiB)
+  is noted; its manifest counts with its ranges but is not reported as unlocked.
 - **Transitive dependencies** count only with `open_source.transitive = true`, and then only for
   vulnerability and license risk.
 - **Internal packages** are left out: workspace and path dependencies, local `replace` directives
@@ -75,11 +84,11 @@ are skipped.
 | Dimension | Measured in this version | How |
 |---|---|---|
 | License | when a lockfile or SBOM records the license (npm, Composer, SBOMs) | the license's risk class, or your policy |
-| Stability | yes | `medium` for a pre-release (alpha, beta, rc, dev, snapshot, milestone) or a `0.x` version |
+| Stability | yes; withdrawn versions with network access | `medium` for a pre-release (alpha, beta, rc, dev, snapshot, milestone, or any SemVer `-` suffix) or a `0.x` version; `high` for a version its registry withdrew (yanked, retracted, retired or deprecated) |
 | Management | yes | `high` for an unmanaged dependency; `low` for a declaration without a lockfile where the ecosystem has one |
 | Vulnerability | with network access, or an offline OSV database | the highest severity band of the advisories affecting the version in use |
 | Freshness | with network access | how long a newer release has been available, measured to the committer date of `HEAD`: `none` latest, `low` up to 1 year, `medium` over 1, `high` over 2, `critical` over 3.5 years |
-| Activity | with network access | time since the project's latest release: `none` up to 1 year, `low` over 1, `medium` over 2, `high` over 4, `critical` over 5.5 years, or deprecated |
+| Activity | with network access | time since the project's latest release: `none` up to 1 year, `low` over 1, `medium` over 2, `high` over 4, `critical` over 5.5 years, or deprecated, discontinued or abandoned at the registry |
 
 Dimensions without data are `not measured`, never `none`.
 
@@ -138,9 +147,15 @@ unknown = "high"          # licenses the policy does not name
 
 ### Exclusions
 
+Release ages are measured to the committer date of `HEAD`; in a repository without commits they
+are not measured, so the same sources always give the same result.
+
 Risks you accept are excluded in configuration, each with a reason. Excluded risks do not count in
 ratings or findings. Open-source findings have no triage status. An `advisory` entry excludes one
-advisory, by its ID or an alias.
+advisory, by its ID or an alias. An entry with a `license` and no `dimension` excludes the license
+risk only, never a vulnerability. The license is the one from the lockfile, or else the registry's.
+A `path` entry covers a dependency only when every manifest that declares it matches. Empty
+selectors are refused.
 
 ```toml
 [open_source]
@@ -172,13 +187,15 @@ An entry names a `purl` (with a version: only that version), a manifest `path` g
 `--format spdx-json`. It covers the whole inventory, transitive dependencies included. Each
 component has:
 
-- its package URL;
+- its package URL, and a `bom-ref` that is the package URL, numbered when two manifests declare
+  the same package with different ranges;
 - evidence: the manifest that declares it;
 - `spokeshave:transitive` and `spokeshave:managed`;
 - one `spokeshave:risk:<dimension>` property per measured dimension.
 
-The root carries `spokeshave:ratings:<dimension>`. The serial number and timestamp come from the
-revision and the content, so the same commit gives the same document.
+The root carries `spokeshave:ratings:<dimension>`, and the dependency graph lists what each
+component needs, as its lockfile records it. The serial number and timestamp (the commit date, in
+UTC) come from the revision and the content, so the same commit gives the same document.
 
 **Import.** CycloneDX and SPDX JSON files are imported from `.spokeshave/sbom/*.json` and from the
 paths in `open_source.sbom`. They are merged with the scan, or replace it with

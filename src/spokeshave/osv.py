@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import quote
 
 from spokeshave import cvss
+from spokeshave.findings import quoted
 from spokeshave.inventory import Dependency
 from spokeshave.network import Client
 from spokeshave.versions import Version, scheme_of
@@ -74,7 +75,7 @@ class Advisory:
         return {
             "id": self.id,
             "aliases": list(self.aliases),
-            "summary": self.summary,
+            "summary": quoted(self.summary),  # third-party text (SPEC §16.5)
             "severity": self.severity,
             "score": self.score,
             "vector": self.vector,

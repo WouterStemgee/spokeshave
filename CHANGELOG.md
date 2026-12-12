@@ -64,6 +64,16 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 - Scala units end at their own closing brace. Lizard ended them on the next definition's line,
   adding a line to every method and making neighbouring methods overlap.
 
+### Changed
+
+- `security.enabled_rules` and `disabled_rules` entries ending in `/` name every rule under them,
+  for example `security/spokeshave-open-source/`; the lists also apply to dependency
+  vulnerabilities.
+
+### Fixed
+
+- `spokeshave triage` reports an invalid decision before it asks for a git identity.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
