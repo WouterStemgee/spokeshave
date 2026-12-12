@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +60,16 @@ def _check(repo: Path, models: tuple[str, ...], **detect: Any):  # type: ignore[
     return run_check(repo, config, load_model(), change, models=models)
 
 
+def _identify(repo: Path) -> None:
+    """A git author for the triage ledger, also on machines without a global identity."""
+    git(repo, "config", "user.name", "Test")
+    git(repo, "config", "user.email", "test@example.com")
+
+
 def _executable(path: Path, text: str = "#!/bin/sh\nexit 0\n") -> Path:
+    """A program file that `PATH` lookup finds: Windows needs an extension from PATHEXT."""
+    if sys.platform == "win32":
+        path = path.with_suffix(".bat")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -81,14 +91,14 @@ def test_programs_inside_the_repository_are_never_run(
 ) -> None:
     repo = git_repo({".gitignore": ".venv/\n"})
     _executable(repo / "bin" / "gitleaks")
-    _executable(repo / ".venv" / "bin" / "ruff")
+    ruff = _executable(repo / ".venv" / "bin" / "ruff")
     outside = _executable(tmp_path / "tools" / "bandit")
     inside = [str(repo / "bin"), str(repo / ".venv" / "bin"), "bin"]
     monkeypatch.setenv("PATH", os.pathsep.join([*inside, os.environ["PATH"]]))
     config = load_config(repo, environ={"SPOKESHAVE__TOOLS__BANDIT": str(outside)})
 
     assert scanners._tool(config, "gitleaks", repo) is None  # tracked by nobody, not ignored
-    assert scanners._tool(config, "ruff", repo) == str(repo / ".venv" / "bin" / "ruff")
+    assert scanners._tool(config, "ruff", repo) == str(ruff)
     assert scanners._tool(config, "bandit", repo) == str(outside)
 
 
@@ -365,6 +375,7 @@ def test_results_that_are_not_failures_are_skipped(tmp_path: Path) -> None:
 
 def test_triaged_findings_no_longer_lower_the_rating(git_repo: GitRepo) -> None:
     repo = git_repo({"a.py": "import hashlib\n\nh = hashlib.md5(b'x')\n"})
+    _identify(repo)
     [finding] = _analyse(repo).findings
     evidence = ["--evidence", "a.py:3 hashes a cache key, not a password"]
     arguments = ["-C", str(repo), "triage", finding.fingerprint, "--status", "FALSE_POSITIVE"]
@@ -439,6 +450,7 @@ def test_rule_ids_do_not_depend_on_where_the_rule_file_is(git_repo: GitRepo) -> 
 def test_a_triaged_security_finding_that_returns_is_raw_again(git_repo: GitRepo) -> None:
     code = "import hashlib\n\nh = hashlib.md5(b'x')\n"
     repo = git_repo({"a.py": code})
+    _identify(repo)
     [finding] = _analyse(repo).findings
     triage = ["-C", str(repo), "triage", finding.fingerprint, "--status", "FALSE_POSITIVE"]
     assert main([*triage, "--evidence", "a.py:3 hashes a cache key only"]) == EXIT_OK
@@ -544,6 +556,7 @@ def test_rules_catch_variants_the_pull_request_review_named(
 def test_a_disabled_rule_keeps_its_triage_history(git_repo: GitRepo) -> None:
     code = "import hashlib\n\nh = hashlib.md5(b'x')\n"
     repo = git_repo({"a.py": code})
+    _identify(repo)
     [finding] = _analyse(repo).findings
     triage = ["-C", str(repo), "triage", finding.fingerprint, "--status", "FALSE_POSITIVE"]
     assert main([*triage, "--evidence", "a.py:3 hashes a cache key only"]) == EXIT_OK
