@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import statistics
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,7 +16,10 @@ from spokeshave import __version__, git
 from spokeshave.config import Config
 from spokeshave.objectives import evaluate
 from spokeshave.queries import triaged
+from spokeshave.security import OPEN_STATUSES
 from spokeshave.system import SystemResult, ratings_dict
+from spokeshave.triage import Decision
+from spokeshave.triage import read as read_ledger
 
 SCHEMA_VERSION = 1
 SNAPSHOT_DIRECTORY = Path(".spokeshave") / "snapshots"
@@ -30,8 +34,11 @@ def build(repo: Path, config: Config, result: SystemResult) -> dict[str, Any]:
     if result.revision is None:
         raise SnapshotError("a snapshot needs a commit: the repository has none yet")
     counts: dict[str, Counter[tuple[str, str]]] = {}
+    open_findings: dict[str, list[str]] = {}
     for finding in triaged(repo, result):
         counts.setdefault(finding.model, Counter())[(finding.status, finding.severity)] += 1
+        if finding.model in PROCESS_MODELS and finding.status in OPEN_STATUSES:
+            open_findings.setdefault(finding.model, []).append(finding.fingerprint)
     return {
         "schema_version": SCHEMA_VERSION,
         "spokeshave": __version__,
@@ -44,7 +51,29 @@ def build(repo: Path, config: Config, result: SystemResult) -> dict[str, Any]:
         "ratings": ratings_dict(result),
         "objectives": evaluate(config, result),
         "findings": {model: _nested(counter) for model, counter in sorted(counts.items())},
+        "open_findings": {model: sorted(found) for model, found in sorted(open_findings.items())},
+        "time_to_resolve_days": time_to_resolve(read_ledger(repo)),
     }
+
+
+# Findings-based models whose process signals are tracked (SPEC §9.3.5).
+PROCESS_MODELS = ("security", "reliability", "open-source")
+
+
+def time_to_resolve(decisions: list[Decision]) -> dict[str, float]:
+    """The median days from a finding's first triage decision to its FIXED event, per model."""
+    first: dict[str, Decision] = {}
+    days: dict[str, list[float]] = {}
+    for decision in decisions:  # ordered by fingerprint, then time
+        start = first.setdefault(decision.fingerprint, decision)
+        if decision.status == "FIXED" and decision is not start:
+            model = decision.rule.split("/", 1)[0]
+            elapsed = datetime.fromisoformat(decision.timestamp) - datetime.fromisoformat(
+                start.timestamp
+            )
+            days.setdefault(model, []).append(elapsed.total_seconds() / 86_400)
+            first.pop(decision.fingerprint)  # a finding that returns starts again
+    return {model: round(statistics.median(found), 1) for model, found in sorted(days.items())}
 
 
 def _nested(counter: Counter[tuple[str, str]]) -> dict[str, dict[str, int]]:

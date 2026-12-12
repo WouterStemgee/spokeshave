@@ -8,6 +8,7 @@ import html
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 
 from spokeshave import __version__
@@ -125,6 +126,7 @@ def repository_report(history: Sequence[dict[str, Any]]) -> Document:
             for model in sorted(latest.get("findings") or {})
         ],
     )
+    process = _process(snapshots)
     labels = [str(item["revision"])[:8] for item in snapshots]
     charts = [
         (TITLES[model], [rating_of(item, model) for item in snapshots], labels)
@@ -135,9 +137,51 @@ def repository_report(history: Sequence[dict[str, Any]]) -> Document:
         f"{latest.get('repository', '')} at {str(latest['revision'])[:12]}"
         f" ({latest.get('committed_at') or 'no commit date'}), {len(snapshots)} snapshot(s)"
     )
-    return Document(
-        "Spokeshave report", subtitle, [ratings, objectives, properties, findings], charts
+    tables = [ratings, objectives, properties, findings, *process]
+    return Document("Spokeshave report", subtitle, tables, charts)
+
+
+def _process(snapshots: Sequence[dict[str, Any]]) -> list[Table]:
+    """Process signals (SPEC §9.3.5): open findings per snapshot, findings that are new,
+    recurring or resolved since the previous snapshot, and the time to resolve."""
+    models = sorted({model for item in snapshots for model in item.get("open_findings") or {}})
+    if not models:
+        return []
+    over_time = Table(
+        "Open findings over time",
+        ("Snapshot", *models),
+        [
+            (
+                str(item["revision"])[:8],
+                *(str(len((item.get("open_findings") or {}).get(model, []))) for model in models),
+            )
+            for item in snapshots
+        ],
     )
+    activity = []
+    for previous, latest in pairwise(snapshots):
+        for model in models:
+            before = set((previous.get("open_findings") or {}).get(model, []))
+            after = set((latest.get("open_findings") or {}).get(model, []))
+            activity.append(
+                (
+                    str(latest["revision"])[:8],
+                    model,
+                    str(len(after - before)),
+                    str(len(after & before)),
+                    str(len(before - after)),
+                )
+            )
+    resolve = snapshots[-1].get("time_to_resolve_days") or {}
+    return [
+        over_time,
+        Table("Finding activity", ("Snapshot", "Model", "New", "Recurring", "Resolved"), activity),
+        Table(
+            "Time to resolve (median days, from the triage ledger)",
+            ("Model", "Days"),
+            [(model, f"{days}") for model, days in sorted(resolve.items())],
+        ),
+    ]
 
 
 def _change(previous: dict[str, Any] | None, latest: dict[str, Any], model: str) -> str:

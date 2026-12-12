@@ -316,3 +316,33 @@ def test_met_objectives_lower_a_model_and_changed_files_rise(
     assert unmet == ["security:src/new.py", "security:src/old.py", "reliability:src/fragile.py"]
     # Security met: it shares a tier with reliability, where changed files come first.
     assert met == ["security:src/new.py", "reliability:src/fragile.py", "security:src/old.py"]
+
+
+def test_process_signals_in_the_report(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = git_repo({"src/a.py": UNSAFE})
+    _snapshot(repo, capsys)
+    write(repo, {"src/a.py": SIMPLE, "src/b.py": UNSAFE.replace("def load(", "def load_b(")})
+    commit(repo, "move the problem")
+
+    assert main(["-C", str(repo), "report", "--format", "markdown"]) == EXIT_OK
+    text = capsys.readouterr().out
+
+    assert "## Finding activity" in text
+    assert "| security | 1 | 0 | 1 |" in text  # one new, none recurring, one resolved
+
+
+def test_time_to_resolve_from_the_ledger() -> None:
+    from spokeshave.snapshots import time_to_resolve  # noqa: PLC0415
+    from spokeshave.triage import Decision  # noqa: PLC0415
+
+    events = [
+        Decision("a", "security/x/y", "WILL_FIX", "me", "2026-01-01T00:00:00+00:00"),
+        Decision("a", "security/x/y", "FIXED", "me", "2026-01-11T00:00:00+00:00"),
+        Decision("b", "security/x/z", "WILL_FIX", "me", "2026-01-01T00:00:00+00:00"),
+        Decision("b", "security/x/z", "FIXED", "me", "2026-01-31T00:00:00+00:00"),
+        Decision("c", "reliability/x/w", "ACCEPTED", "me", "2026-01-01T00:00:00+00:00"),
+    ]
+
+    assert time_to_resolve(events) == {"security": 20.0}
