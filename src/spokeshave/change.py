@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from spokeshave import git
+from spokeshave import architecture_rules, drift, git
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
@@ -30,7 +30,7 @@ from spokeshave.scope import Category
 from spokeshave.units import Unit
 
 MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
-AVAILABLE_MODELS = ("maintainability",)
+AVAILABLE_MODELS = ("maintainability", "architecture")
 GROWTH = 1.25
 SIMILARITY = 0.7
 MAINTAINABILITY_PROPERTIES = (*UNIT_PROPERTIES, "duplication", "module_coupling")
@@ -166,21 +166,47 @@ def run_check(
         for name in models
         if name not in AVAILABLE_MODELS
     ]
-    if "maintainability" not in models:
-        return CheckResult(change, model.label, [], [], [], [], {}, notes)
+    result = CheckResult(change, model.label, [], [], [], [], {}, notes)
+    if not any(name in models for name in AVAILABLE_MODELS):
+        return result
     base, work = snapshots(repo, change, config, model)
-    comparison = compare(change, base, work, include_tests=bool(config.get("scope", "check_tests")))
-    ratings = _ratings(change, base, work)
-    return CheckResult(
-        change=change,
-        model_label=model.label,
-        findings=comparison.worse,
-        unchanged=comparison.unchanged,
-        resolved=comparison.better,
-        verdicts=[_maintainability_verdict(ratings, config)],
-        ratings=_ratings_table(ratings),
-        notes=notes,
+    if "maintainability" in models:
+        include_tests = bool(config.get("scope", "check_tests"))
+        comparison = compare(change, base, work, include_tests=include_tests)
+        ratings = _ratings(change, base, work)
+        result.findings += comparison.worse
+        result.unchanged += comparison.unchanged
+        result.resolved += comparison.better
+        result.verdicts.append(_maintainability_verdict(ratings, config))
+        result.ratings = _ratings_table(ratings)
+    if "architecture" in models:
+        _check_architecture(change, (base, work), config, result)
+    return result
+
+
+def _check_architecture(
+    change: Change, sides: tuple[Snapshot, Snapshot], config: Config, result: CheckResult
+) -> None:
+    """Architecture drift (SPEC §9.2.7); it never fails the check by itself (SPEC §11.4)."""
+    renames = {item.path: item.base_path for item in change.files if item.base_path}
+    changed = {item.path for item in change.files} | {
+        item.base_path for item in change.files if item.base_path
+    }
+    rules = architecture_rules.rules_from(
+        config.get("architecture", "rules"), config.get("architecture", "layers")
     )
+    found = drift.drift(renames, changed, drift.Sides(*sides, rules))
+    worse, better = drift.findings(found)
+    result.findings += worse
+    result.resolved += better
+    status = "worsened" if worse else "achieved"
+    detail = (
+        f"{len(worse)} dependency finding(s) introduced or worsened; advisory unless "
+        "--fail-on architecture"
+        if worse
+        else "no architecture drift"
+    )
+    result.verdicts.append(Verdict("architecture", status, False, detail))
 
 
 @dataclass

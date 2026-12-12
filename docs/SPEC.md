@@ -616,7 +616,7 @@ working tree and classifies every edge whose weight changed, in this order of pr
 |---|---|
 | `UNDESIRABLE` | the edge matches a rule |
 | `CYCLIC` | the edge is part of a cycle between top-level components (`maintainability.component_depth`) |
-| `BYPASSED_GATEWAY` | the target component receives at least 80% of its incoming references through at most 3 entry modules, and the edge targets a different module |
+| `BYPASSED_GATEWAY` | at the base revision, the target component receives at least 80% of its incoming references (at least 5 of them) through at most 3 entry modules, and the edge targets a different module |
 | `NEW` | no edge existed between the two components, in that direction, at the base revision |
 
 Each edge also gets an activity: `INTRODUCED`, `REMOVED`, `INCREASED` or `DECREASED`.
@@ -1165,7 +1165,7 @@ Nudges are short, fixed texts added on every `prompt` event. Each can be switche
 | Nudge | Default | Text |
 |---|---|---|
 | `guardrails` | on | Keep units short and focused, branching shallow, parameter lists small, and code in one place. Spokeshave checks your change when you finish; you can check earlier with `guardrails_quality_check` or `spokeshave check`. Resolve what your change introduced or worsened in production code. If you decide to keep something, say what and why. Fix security findings when the fix stays within your change; otherwise tell the user. |
-| `architecture_explorer` | on from 0.3, when the agent ships | Prefer the `spokeshave:architecture-explorer` agent over a generic explorer for questions about code structure. |
+| `architecture_explorer` | on | Prefer the `spokeshave:architecture-explorer` agent over a generic explorer for questions about code structure. |
 | `architecture_drift` | off | Before pushing or opening a pull request, run the `architecture-drift` skill; fix drift or explain why the new dependency is intended. |
 | `profile` | on when `.spokeshave/profile.md` has behaviour guidance | Adds the profile's behaviour guidance verbatim, capped at 1,000 characters. |
 

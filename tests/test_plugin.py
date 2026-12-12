@@ -152,13 +152,18 @@ def test_launcher_fails_open_for_hooks_with_a_wrong_engine(tmp_path: Path) -> No
     assert json.loads(completed.stdout)["systemMessage"].startswith("spokeshave: check skipped")
 
 
-def test_architecture_explorer_nudge_is_off_until_the_agent_ships() -> None:
+def test_the_architecture_explorer_agent_ships_with_the_nudge() -> None:
     from spokeshave.config import DEFAULTS  # noqa: PLC0415
 
     agent = DEFAULTS["agent"]
     assert isinstance(agent, dict)
-    assert agent["nudges"]["architecture_explorer"] is False
-    assert not (PLUGIN / "agents").exists()
+    assert agent["nudges"]["architecture_explorer"] is True
+    text = (PLUGIN / "agents" / "architecture-explorer.md").read_text(encoding="utf-8")
+    frontmatter = text.split("---\n")[1]
+    assert re.search(r"^name: architecture-explorer$", frontmatter, re.MULTILINE)
+    tools = re.search(r"^tools: (.+)$", frontmatter, re.MULTILINE)
+    assert tools is not None
+    assert "mcp__plugin_spokeshave_spokeshave__architecture_get_internal" in tools.group(1)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the launcher is a POSIX shell script")

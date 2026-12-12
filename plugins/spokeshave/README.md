@@ -6,8 +6,14 @@ This plugin connects your coding agent to [Spokeshave](../../README.md), which r
   checks what the change made worse and hands the findings back to the agent, at most once per
   prompt. Hooks never block a commit or push, and they fail open.
 - **MCP server.** Exposes `guardrails_quality_check`, `check_changes`, `maintainability_get_ratings`,
-  `maintainability_get_findings`, `get_finding` and `update_finding`.
-- **Skills.** `setup`, `change-feedback`, `diagnose` and `autofix`.
+  `maintainability_get_findings`, `get_finding`, `update_finding`, and the architecture tools
+  `architecture_get_internal`, `architecture_get_external_deps`, `architecture_get_worst_dirs` and
+  `architecture_get_findings`.
+- **Skills.** `setup`, `change-feedback`, `diagnose`, `autofix`, `explore-architecture` and
+  `architecture-drift`.
+- **Agent** (Claude Code). `architecture-explorer` answers questions about code structure from the
+  dependency graph. Codex has no plugin agents; its prompt nudge points at the
+  `explore-architecture` skill instead.
 
 The plugin needs the engine, installed once with [uv](https://docs.astral.sh/uv/):
 
@@ -52,7 +58,7 @@ Behaviour is configured per repository in `spokeshave.toml`
 [agent]
 mode = "continue-once"   # or "notify" (never continue a turn) or "off"
 post_edit = false        # check each edited file right away
-nudges = { guardrails = true, architecture_explorer = true, profile = true }
+nudges = { guardrails = true, architecture_explorer = true, architecture_drift = false, profile = true }
 ```
 
 Set `SPOKESHAVE_DISABLE=1` to turn every hook off for a shell or session.

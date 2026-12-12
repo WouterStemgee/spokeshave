@@ -36,6 +36,11 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
     `spokeshave ratings`, and the MCP tools `architecture_get_internal`,
     `architecture_get_external_deps`, `architecture_get_worst_dirs` and
     `architecture_get_findings`.
+- Architecture drift in the change check (`--models architecture`): undesirable, cyclic,
+  bypassed-gateway and new dependencies between components, `introduced`, `worsened`, `improved`
+  or `fixed`. It never fails the check unless `--fail-on architecture` is given.
+- Plugin: the `architecture-explorer` agent (Claude Code), the `explore-architecture` and
+  `architecture-drift` skills, and the `architecture_explorer` nudge, now on by default.
 
 ### Changed
 

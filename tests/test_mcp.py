@@ -364,10 +364,10 @@ def test_check_changes_runs_only_the_requested_models(git_repo: GitRepo) -> None
     repo = git_repo({"app.py": "def ok():\n    return 1\n"})
     write(repo, {"app.py": COMPLEX})
 
-    report = _call(repo, "check_changes", {"models": ["architecture"]})["structuredContent"]
+    report = _call(repo, "check_changes", {"models": ["security"]})["structuredContent"]
 
     assert report["findings"] == []
-    assert "not run: architecture arrives in a later release" in report["notes"]
+    assert "not run: security arrives in a later release" in report["notes"]
 
 
 def test_guardrails_keeps_a_clone_anchored_at_an_earlier_file(git_repo: GitRepo) -> None:

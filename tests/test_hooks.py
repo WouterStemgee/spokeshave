@@ -279,3 +279,11 @@ def test_stop_checks_session_edits_in_a_repository_without_commits(tmp_path: Pat
     write(repo, {"app.py": COMPLEX})
 
     assert _hook("stop", repo)["decision"] == "block"
+
+
+def test_codex_gets_the_skill_instead_of_the_explorer_agent(repo: Path) -> None:
+    claude = _hook("prompt", repo)["hookSpecificOutput"]["additionalContext"]
+    codex = _hook("prompt", repo, runtime="codex")["hookSpecificOutput"]["additionalContext"]
+    assert "spokeshave:architecture-explorer" in claude
+    assert "explore-architecture skill" in codex
+    assert "architecture-explorer agent" not in codex

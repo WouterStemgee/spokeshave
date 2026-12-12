@@ -100,6 +100,24 @@ RULES: dict[str, Rule] = {
             "Find the lightest dependency in the cycle and remove it: move the code it needs, or "
             "invert it through an interface owned by the depending component.",
         ),
+        Rule(
+            "architecture/bypassed-gateway",
+            "architecture",
+            "Bypassed gateway",
+            "A change's dependency on a module of a component that other components otherwise "
+            "use through a few entry modules.",
+            "Call the component through its entry modules; if the entry modules lack what you "
+            "need, extend them rather than reaching past them.",
+        ),
+        Rule(
+            "architecture/new-dependency",
+            "architecture",
+            "New dependency",
+            "A change's dependency between two components that had no dependency in that "
+            "direction.",
+            "Make sure the new dependency is intended; if it is, say so in the change "
+            "description, otherwise move the code so the components stay independent.",
+        ),
     )
 }
 

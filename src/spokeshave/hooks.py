@@ -193,9 +193,22 @@ def _on_prompt(call: HookCall) -> HookOutcome | None:
     return HookOutcome(context="\n\n".join(parts)) if parts else None
 
 
+_CODEX_NUDGES = {
+    # Codex plugins have no agents: point at the skill instead.
+    "architecture_explorer": (
+        "Spokeshave: for questions about code structure, use the explore-architecture skill "
+        "(the dependency graph) before reading code at random."
+    ),
+}
+
+
 def _nudges(call: HookCall) -> list[str]:
     enabled = call.config.get("agent", "nudges")
-    texts = [text for name, text in NUDGES.items() if enabled.get(name)]
+    texts = [
+        _CODEX_NUDGES.get(name, text) if call.runtime == "codex" else text
+        for name, text in NUDGES.items()
+        if enabled.get(name)
+    ]
     profile = _profile_guidance(call.repo) if enabled.get("profile") else None
     return [*texts, *([profile] if profile else [])]
 
