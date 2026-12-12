@@ -82,6 +82,29 @@ left out.
 **External dependencies:** the first two parts of imported package names outside the repository and
 the JDK (`java`, `javax`, `jdk`, `sun`).
 
+## Kotlin
+
+Kotlin and Java files of one repository share one index, so each can refer to the other's types.
+
+**Resolved:**
+
+- Explicit imports, also with an alias (`import a.b.C as D`), of classes, interfaces, objects, type
+  aliases, top-level functions and top-level properties; then declarations of the same package;
+  then those of packages imported with `import a.b.*`, as in Java.
+- Uses: types in declarations, calls (`helper()`, constructors such as `Model(1)`), callable
+  references (`::helper`), and capitalised receivers (`Cache.instance`, `Service.create()`).
+- Type parameters, nested types, parameters and local values shadow imported names.
+
+**Not resolved:**
+
+- fully qualified names in code;
+- extension functions and members called on a receiver (`value.extension()`);
+- members reached through inheritance or a companion object's type;
+- top-level functions from Java (`UtilKt.helper()`).
+
+**External dependencies:** the first two parts of imported package names outside the repository,
+the JDK and the Kotlin standard library (`kotlin.*`; `kotlinx.*` libraries are external).
+
 ## Go
 
 **Resolved:**
@@ -103,7 +126,7 @@ the JDK (`java`, `javax`, `jdk`, `sun`).
 
 ## Other languages
 
-Kotlin, C#, Rust, PHP, Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
+C#, Rust, PHP, Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
 Their production modules are listed as `partial`: they count for unit properties and duplication but
 not for module coupling, component independence or component entanglement, and `spokeshave ratings`
 names them.

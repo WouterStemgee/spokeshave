@@ -172,8 +172,12 @@ def _members(root: Node) -> dict[str, int]:
     return members
 
 
+# Packages of the JDK and the Kotlin standard library: not external dependencies.
+_PLATFORM = frozenset({"java", "javax", "jdk", "sun", "kotlin"})
+
+
 class JavaResolver:
-    """Resolves Java type names to the files that declare them."""
+    """Resolves Java and Kotlin names to the files that declare them."""
 
     def __init__(self, modules: Mapping[str, ModuleSyntax]) -> None:
         self.modules = modules
@@ -247,8 +251,8 @@ class JavaResolver:
             if item.kind == "type":
                 single.add(item.local)
                 target = self._type(f"{item.source}.{item.member}")
-                if target is not None:
-                    names[item.local] = self._located(target, item.local)
+                if target is not None:  # `import a.B as C` (Kotlin) binds C to B
+                    names[item.local] = self._located(target, item.member or item.local)
             elif item.kind == "import" and item.member is not None:
                 owner = self._type(item.source)
                 if owner is not None:
@@ -273,7 +277,7 @@ class JavaResolver:
             if item.source in self.packages or self._type(qualified) is not None:
                 continue
             parts = item.source.split(".")
-            if parts[0] in ("java", "javax", "jdk", "sun"):
+            if parts[0] in _PLATFORM:
                 continue
             packages.add(".".join(parts[:2]))
         return packages
