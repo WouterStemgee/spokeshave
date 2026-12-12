@@ -25,7 +25,12 @@ from spokeshave.model import Model
 from spokeshave.system import SystemResult
 from spokeshave.triage import apply, inline_acceptance, read, reconcile
 
-ANALYSED_MODELS = ("maintainability",)  # the models whose findings this version detects
+# The rules whose findings a full analysis detects: their absence means fixed.
+ANALYSED_RULES = (
+    "maintainability/",
+    "architecture/undesirable-dependency",
+    "architecture/cyclic-dependency",
+)
 
 
 def record_fixed(repo: Path, result: SystemResult) -> None:
@@ -34,7 +39,7 @@ def record_fixed(repo: Path, result: SystemResult) -> None:
         identity = git.author_identity(repo)
     except git.GitError:
         identity = "unknown"
-    reconcile(repo, result.findings, f"spokeshave ({identity})", ANALYSED_MODELS)
+    reconcile(repo, result.findings, f"spokeshave ({identity})", ANALYSED_RULES)
 
 
 def triaged(repo: Path, result: SystemResult) -> list[Finding]:

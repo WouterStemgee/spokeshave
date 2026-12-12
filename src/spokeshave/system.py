@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -38,7 +39,15 @@ class SystemResult:
     revision: str | None
     ratings: MaintainabilityRatings
     findings: list[Finding]
-    architecture: ArchitectureResult | None = None
+    repo: Path | None = None
+    config: Config | None = None
+
+    @cached_property
+    def architecture(self) -> ArchitectureResult | None:
+        """The architecture model, computed on first use: it reads the git history."""
+        if self.repo is None or self.config is None:
+            return None
+        return analyse_architecture(self.repo, self.config, self.snapshot)
 
     @property
     def production_loc(self) -> int:
@@ -83,8 +92,7 @@ def analyse_repository(repo: Path, config: Config, model: Model) -> SystemResult
     findings.sort(
         key=lambda f: (-(f.weight or 0.0), f.location.path, f.location.start_line, f.rule)
     )
-    structure = analyse_architecture(repo, config, snapshot)
-    return SystemResult(snapshot, git.head(repo), snapshot.ratings(), findings, structure)
+    return SystemResult(snapshot, git.head(repo), snapshot.ratings(), findings, repo, config)
 
 
 def architecture_settings(config: Config) -> Settings:
@@ -99,10 +107,14 @@ def architecture_settings(config: Config) -> Settings:
     )
 
 
-def analyse_architecture(repo: Path, config: Config, snapshot: Snapshot) -> ArchitectureResult:
-    """The architecture model of a snapshot of the working tree (SPEC §9.2)."""
+def analyse_architecture(
+    repo: Path, config: Config, snapshot: Snapshot, *, process: bool = True
+) -> ArchitectureResult:
+    """The architecture model of a snapshot of the working tree (SPEC §9.2). Without `process`
+    the git history is not read: enough for views that need no ratings."""
     settings = architecture_settings(config)
-    commits = history.commits(repo, settings.history_months) if settings.process_metrics else None
+    wanted = process and settings.process_metrics
+    commits = history.commits(repo, settings.history_months) if wanted else None
     return architecture.analyse(
         snapshot.graph(), snapshot.module_loc(), snapshot.model, settings, commits=commits
     )

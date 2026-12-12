@@ -287,3 +287,8 @@ def test_codex_gets_the_skill_instead_of_the_explorer_agent(repo: Path) -> None:
     assert "spokeshave:architecture-explorer" in claude
     assert "explore-architecture skill" in codex
     assert "architecture-explorer agent" not in codex
+
+
+def test_generic_runtimes_get_the_skill_nudge(repo: Path) -> None:
+    output = run_hook("prompt", "generic", json.dumps({"cwd": str(repo)}), {})
+    assert "explore-architecture skill" in output

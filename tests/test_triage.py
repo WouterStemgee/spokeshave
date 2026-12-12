@@ -228,3 +228,12 @@ def test_reconcile_leaves_models_that_were_not_analysed(tmp_path: Path) -> None:
         "security",
     )
     assert reconcile(tmp_path, [], "spokeshave", ("maintainability",)) == []
+
+
+def test_reconcile_takes_rule_prefixes(tmp_path: Path) -> None:
+    decision = Decision(
+        "sha256:7", "architecture/cyclic-dependency", "WILL_FIX", "a", "2026-12-11T10:00:00+00:00"
+    )
+    record(tmp_path, decision, "architecture")
+    fixed = reconcile(tmp_path, [], "spokeshave", ("architecture/cyclic-dependency",))
+    assert [item.status for item in fixed] == ["FIXED"]

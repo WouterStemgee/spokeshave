@@ -120,15 +120,16 @@ def _ledger(repo: Path) -> Path | None:
 
 
 def reconcile(
-    repo: Path, findings: Iterable[Finding], actor: str, models: tuple[str, ...]
+    repo: Path, findings: Iterable[Finding], actor: str, rules: tuple[str, ...]
 ) -> list[Decision]:
-    """Record `FIXED` for triaged findings of the analysed models that are no longer detected,
-    so a finding that comes back is `RAW` again (SPEC §10.4). Returns the recorded events."""
+    """Record `FIXED` for triaged findings of the analysed rules (rule ID prefixes) that are no
+    longer detected, so a finding that comes back is `RAW` again (SPEC §10.4). Returns the
+    recorded events."""
     ledger = _ledger(repo)
     if ledger is None or not ledger.is_file():
         return []
     present = {finding.fingerprint for finding in findings}
-    prefixes = tuple(f"{model}/" for model in models)
+    prefixes = rules
     fixed = [
         Decision(fingerprint, decision.rule, "FIXED", actor, now())
         for fingerprint, decision in sorted(current(read(repo)).items())

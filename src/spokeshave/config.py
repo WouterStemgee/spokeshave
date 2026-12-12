@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -161,7 +162,46 @@ def load_config(repo: Path, environ: Mapping[str, str] | None = None) -> Config:
     raw, source = _read_repository_config(repo)
     merged = _merge(copy.deepcopy(DEFAULTS), _resolve_extends(repo, raw, depth=0))
     _apply_environment(merged, os.environ if environ is None else environ)
+    _check_architecture(merged["architecture"])
     return Config(merged, source)
+
+
+_RULE_KEYS = {"from", "to", "type", "bidirectional", "reason"}
+
+
+def _check_architecture(section: Mapping[str, Any]) -> None:
+    """Regular expressions compile, rules are well formed and the history period is positive,
+    so a mistake fails as a configuration error with the key named, not later (SPEC §14)."""
+    for index, pattern in enumerate(section["utility"]):
+        _regex(f"architecture.utility[{index}]", pattern)
+    for index, pattern in enumerate(section["layers"]):
+        _regex(f"architecture.layers[{index}]", pattern)
+    for index, rule in enumerate(section["rules"]):
+        _check_rule(f"architecture.rules[{index}]", rule)
+    months = section["history_months"]
+    if isinstance(months, bool) or not isinstance(months, int) or months < 1:
+        raise ConfigError("architecture.history_months: expected a whole number of at least 1")
+
+
+def _check_rule(where: str, rule: Mapping[str, Any]) -> None:
+    unknown = set(rule) - _RULE_KEYS
+    if unknown:
+        raise ConfigError(f"{where}: unknown key {sorted(unknown)[0]!r}")
+    for key in ("from", "to"):
+        _regex(f"{where}.{key}", rule.get(key))
+    if rule.get("type", "CODE_CALL") != "CODE_CALL":
+        raise ConfigError(f"{where}.type: only CODE_CALL dependencies are measured yet")
+    if not isinstance(rule.get("bidirectional", False), bool):
+        raise ConfigError(f"{where}.bidirectional: expected true or false")
+
+
+def _regex(where: str, pattern: Any) -> None:
+    if not isinstance(pattern, str):
+        raise ConfigError(f"{where}: expected a regular expression")
+    try:
+        re.compile(pattern)
+    except re.error as error:
+        raise ConfigError(f"{where}: invalid regular expression: {error}") from error
 
 
 def _read_repository_config(repo: Path) -> tuple[dict[str, Any], Path | None]:

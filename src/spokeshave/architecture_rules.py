@@ -50,7 +50,7 @@ def rules_from(entries: Iterable[Mapping[str, Any]], layers: Iterable[str]) -> l
     patterns = [_compile(layer, f"architecture.layers[{n}]") for n, layer in enumerate(layers)]
     for lower_index, lower in enumerate(patterns):
         for upper in patterns[:lower_index]:
-            label = f"layer {lower.pattern} may not depend on layer {upper.pattern} above it"
+            label = f"layer {lower_index + 1} may not depend on layer {patterns.index(upper) + 1}"
             rules.append(Rule(lower, upper, label=label))
     return rules
 
@@ -61,8 +61,10 @@ def _rule(index: int, entry: Mapping[str, Any]) -> Rule:
     if not isinstance(source, str) or not isinstance(target, str):
         raise ConfigError(f"{where}: needs a `from` and a `to` regular expression")
     kind = entry.get("type", CODE_CALL)
-    if kind not in (CODE_CALL, "INTERFACE_CALL", "DATA_ACCESS"):
-        raise ConfigError(f"{where}: unknown dependency type {kind!r}")
+    if kind != CODE_CALL:
+        raise ConfigError(
+            f"{where}: dependency type {kind!r} is not measured yet; rules apply to {CODE_CALL}"
+        )
     bidirectional = entry.get("bidirectional", False)
     if not isinstance(bidirectional, bool):
         raise ConfigError(f"{where}: bidirectional must be true or false")
@@ -71,7 +73,7 @@ def _rule(index: int, entry: Mapping[str, Any]) -> Rule:
         _compile(target, where),
         str(kind),
         bidirectional,
-        f"rule {index}: {source} may not depend on {target}",
+        f"architecture rule {index}",
     )
 
 
@@ -178,8 +180,8 @@ def findings_view(
     optionally only those with an end in `path` (SPEC §12.6)."""
     entries = [(UNDESIRABLE, edge) for edge, _ in violations(graph, rules)]
     entries += [(CYCLIC, edge) for edge in cyclic_edges(graph, component_of)]
-    if path:
-        prefix = path.rstrip("/")
+    if path and path.strip("/") not in ("", "."):
+        prefix = path.strip("/").removeprefix("./")
         entries = [
             (rule, edge)
             for rule, edge in entries

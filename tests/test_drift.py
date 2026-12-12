@@ -127,3 +127,57 @@ def test_removing_a_forbidden_dependency_fixes_it(git_repo: GitRepo) -> None:
     assert [(f.rule, f.change) for f in result.resolved] == [
         ("architecture/undesirable-dependency", "fixed")
     ]
+
+
+def test_moving_dependencies_between_files_of_a_pair_is_not_drift(git_repo: GitRepo) -> None:
+    rules = '[architecture]\nrules = [{ from = "^src/api/", to = "^src/db/" }]\n'
+    repo = git_repo(
+        {
+            **BASE,
+            "spokeshave.toml": CONFIG + rules,
+            "src/api/one.py": _module(("db.store", "load")),
+            "src/api/two.py": "x = 1\n",
+        }
+    )
+    write(repo, {"src/api/one.py": "x = 1\n", "src/api/two.py": _module(("db.store", "load"))})
+    result = _check(repo)
+    assert result.findings == []
+    assert result.resolved == []
+
+
+def test_moving_a_file_into_another_component_is_drift(git_repo: GitRepo) -> None:
+    from conftest import git  # noqa: PLC0415
+
+    repo = git_repo({**BASE, "src/service/helper.py": _module(("db.store", "load"))})
+    git(repo, "mv", "src/service/helper.py", "src/api/helper.py")
+
+    assert [(rule, change) for rule, change, _ in _found(_check(repo))] == [
+        ("architecture/new-dependency", "introduced")
+    ]
+
+
+def test_severity_fail_on_ignores_architecture_findings(git_repo: GitRepo) -> None:
+    rules = '[architecture]\nrules = [{ from = "^src/api/", to = "^src/db/" }]\n'
+    repo = git_repo({**BASE, "spokeshave.toml": CONFIG + rules})
+    write(repo, {"src/api/routes.py": _module(("service.logic", "run"), ("db.store", "load"))})
+    arguments = ["-C", str(repo), "check", "--models", "architecture", "--fail-on", "low"]
+    assert main(arguments) == EXIT_OK
+
+
+def test_a_bypassed_gateway_names_the_entry_modules(git_repo: GitRepo) -> None:
+    core = {
+        f"src/core/part_{index}.py": f"def part_{index}():\n    return {index}\n"
+        for index in range(4)
+    }
+    facade = _module(*((f"core.part_{index}", f"part_{index}") for index in range(4)))
+    users = {
+        f"src/user_{index}/use.py": _module(("core.facade", "entry")).replace(
+            "def entry", "def use"
+        )
+        for index in range(5)
+    }
+    repo = git_repo({**BASE, **core, "src/core/facade.py": facade, **users})
+    changed = _module(("core.facade", "entry"), ("core.part_2", "part_2"))
+    write(repo, {"src/user_0/use.py": changed.replace("def entry", "def use")})
+    finding = _check(repo).findings[0]
+    assert [location.path for location in finding.related] == ["src/core/facade.py"]

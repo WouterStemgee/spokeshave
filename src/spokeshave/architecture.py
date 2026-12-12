@@ -112,11 +112,22 @@ def _components(
         for name in path_chain:
             components.setdefault(name, Component(name)).loc += loc[module]
         components[path_chain[-1]].files.append(module)
-    for component in components.values():
-        component.utility = component.path != ROOT and any(
-            pattern.search(component.path) for pattern in utility
-        )
+    for path_chain in chains.values():
+        _mark_utility(components, path_chain, utility)
     return components, chains
+
+
+def _mark_utility(
+    components: Mapping[str, Component], path_chain: list[str], utility: list[re.Pattern[str]]
+) -> None:
+    """A component is a utility when its path below the source root matches a utility pattern,
+    or when an ancestor is a utility. The source root itself never is (SPEC §9.2.2)."""
+    root = path_chain[0]
+    inherited = False
+    for name in path_chain[1:]:
+        relative = name if root == ROOT else name[len(root) + 1 :]
+        inherited = inherited or any(pattern.search(relative) for pattern in utility)
+        components[name].utility = inherited
 
 
 # -- graph properties (SPEC §9.2.4) ------------------------------------------------------------
@@ -125,7 +136,8 @@ def _components(
 @dataclass
 class _Traffic:
     internal: int = 0
-    external: int = 0
+    external: int = 0  # all edges across the boundary
+    coupled: int = 0  # edges across the boundary, except those with a utility component
     neighbours: set[str] = field(default_factory=set)
     communicating: set[str] = field(default_factory=set)  # own modules with an external edge
 
@@ -176,10 +188,10 @@ def _traffic(
 
 
 def _cross(traffic: dict[str, _Traffic], components: Mapping[str, Component], side: _Side) -> None:
-    """Record an edge for each component that contains this end but not the other one. Edges to
-    utility components do not count (SPEC §9.2.2)."""
-    if components[side.other[-1]].utility:
-        return
+    """Record an edge for each component that contains this end but not the other one. Edges
+    with a utility component count for cohesion and centralization, not for coupling or adjacency
+    (SPEC §9.2.2)."""
+    to_utility = components[side.other[-1]].utility
     # The far component: the other end's component just below the lowest common ancestor. When
     # the other module sits directly in that ancestor, the far end is an ancestor: no neighbour.
     far = side.other[side.shared] if len(side.other) > side.shared else None
@@ -187,8 +199,10 @@ def _cross(traffic: dict[str, _Traffic], components: Mapping[str, Component], si
         record = traffic[component]
         record.external += side.weight
         record.communicating.add(side.module)
-        if far is not None:
-            record.neighbours.add(far)
+        if not to_utility:
+            record.coupled += side.weight
+            if far is not None:
+                record.neighbours.add(far)
 
 
 def _graph_values(
@@ -198,7 +212,7 @@ def _graph_values(
     quiet = component.loc - sum(loc.get(module, 0) for module in record.communicating)
     return {
         "code_breakdown": float(len(component.files)) if component.children else 0.0,
-        "component_coupling": None if component.utility else float(record.external),
+        "component_coupling": None if component.utility else float(record.coupled),
         "component_adjacency": None if component.utility else float(len(record.neighbours)),
         "component_cohesion": PERCENT * record.internal / total if total else None,
         "communication_centralization": PERCENT * quiet / component.loc if component.loc else None,
@@ -209,29 +223,47 @@ def _graph_values(
 
 
 def _process_values(
-    path: str, chains: Mapping[str, list[str]], commits: list[Commit], *, loc: int, months: int
-) -> dict[str, float | None]:
-    def inside(file: str) -> bool:
-        return file in chains and path in chains[file]
+    components: Mapping[str, Component],
+    chains: Mapping[str, list[str]],
+    commits: list[Commit],
+    months: int,
+) -> dict[str, dict[str, float | None]]:
+    """Process properties of every component in one pass over the history (SPEC §9.2.4).
 
-    own = [commit for commit in commits if any(inside(file) for file in commit.files)]
-    if not own or not loc:
-        return dict.fromkeys(PROCESS_PROPERTIES)
-    crossing = sum(
-        1 for commit in own if any(file in chains and not inside(file) for file in commit.files)
-    )
-    lines: dict[str, int] = defaultdict(int)
-    for commit in own:
-        for file, changed in commit.files.items():
-            if inside(file):
-                lines[commit.author] += changed
-    changed_total = sum(lines.values())
-    threshold = SIGNIFICANT_SHARE * changed_total
-    significant = sum(1 for count in lines.values() if changed_total and count >= threshold)
+    A component without commits in the period has freshness 0 and knowledge distribution 0;
+    its bounded evolution is not measured.
+    """
+    own: dict[str, int] = defaultdict(int)
+    crossing: dict[str, int] = defaultdict(int)
+    lines: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for commit in commits:
+        touched = [file for file in commit.files if file in chains]
+        inside: dict[str, int] = defaultdict(int)
+        for file in touched:
+            for component in chains[file]:
+                inside[component] += 1
+                lines[component][commit.author] += commit.files[file]
+        for component, count in inside.items():
+            own[component] += 1
+            crossing[component] += count < len(touched)
     return {
-        "bounded_evolution": PERCENT * crossing / len(own),
+        path: _process_of(component.loc, own[path], crossing[path], lines[path], months=months)
+        for path, component in components.items()
+    }
+
+
+def _process_of(
+    loc: int, own: int, crossing: int, authors: Mapping[str, int], *, months: int
+) -> dict[str, float | None]:
+    if not loc:
+        return dict.fromkeys(PROCESS_PROPERTIES)
+    changed = sum(authors.values())
+    threshold = SIGNIFICANT_SHARE * changed
+    significant = sum(1 for count in authors.values() if changed and count >= threshold)
+    return {
+        "bounded_evolution": PERCENT * crossing / own if own else None,
         "knowledge_distribution": significant / (loc / KLOC),
-        "component_freshness": PERCENT * changed_total * MONTHS_PER_YEAR / months / loc,
+        "component_freshness": PERCENT * changed * MONTHS_PER_YEAR / months / loc,
     }
 
 
@@ -269,10 +301,12 @@ def _weighted(pairs: list[tuple[float, int]]) -> float | None:
 
 
 def _bottom_up(components: Mapping[str, Component]) -> list[Component]:
-    return sorted(components.values(), key=lambda component: -component.path.count("/"))
+    """Children before parents: deepest first (the repository root has depth 0)."""
+    return sorted(components.values(), key=lambda component: -_depth(component.path))
 
 
-# -- analysis ----------------------------------------------------------------------------------
+def _depth(path: str) -> int:
+    return 0 if path == ROOT else path.count("/") + 1
 
 
 @dataclass(frozen=True)
@@ -299,17 +333,15 @@ def analyse(
     components, chains = _components(modules, settings.roots, utility)
     traffic = _traffic(module_weights(graph), chains, components)
     process = settings.process_metrics and commits is not None
+    history = (
+        _process_values(components, chains, commits, settings.history_months)
+        if process and commits is not None
+        else {}
+    )
     for component in components.values():
         component.values = _graph_values(component, traffic[component.path], modules)
         component.values["data_coupling"] = None  # data stores are not detected yet
-        if process and commits is not None:
-            component.values |= _process_values(
-                component.path,
-                chains,
-                commits,
-                loc=component.loc,
-                months=settings.history_months,
-            )
+        component.values |= history.get(component.path, {})
     for component in _bottom_up(components):
         _rate(component, model, components)
     roots = tuple(root for root in settings.roots if root in components) or (
@@ -325,21 +357,57 @@ def analyse(
     return ArchitectureResult(components, roots, chains, system, process)
 
 
+class PathNotFoundError(ValueError):
+    """A path that holds no production module with dependency support."""
+
+
+def _normalised(path: str | None) -> str:
+    return posixpath.normpath(path).removeprefix("./") if path else ROOT
+
+
+def modules_under(result: ArchitectureResult, path: str | None) -> set[str]:
+    """The modules at or below a file or directory path (all of them for `.`)."""
+    prefix = _normalised(path)
+    if prefix == ROOT:
+        return set(result.chains)
+    return {
+        module for module in result.chains if module == prefix or module.startswith(f"{prefix}/")
+    }
+
+
 def component_at(result: ArchitectureResult, path: str) -> Component | None:
     """The component for a directory path (`.` or empty for the repository root)."""
-    normalised = posixpath.normpath(path) if path else ROOT
-    return result.components.get(normalised)
+    return result.components.get(_normalised(path))
+
+
+def _children_at(result: ArchitectureResult, path: str) -> list[Component]:
+    """A component's children; for a directory that is no component (for example a directory
+    above the source roots), the outermost components below it."""
+    parent = component_at(result, path)
+    if parent is not None:
+        return [result.components[child] for child in sorted(parent.children)] or [parent]
+    prefix = _normalised(path)
+    found = {
+        next(
+            name
+            for name in result.chains[module]
+            if name == prefix or name.startswith(f"{prefix}/")
+        )
+        for module in modules_under(result, prefix)
+        if any(name == prefix or name.startswith(f"{prefix}/") for name in result.chains[module])
+    }
+    if not found:
+        raise PathNotFoundError(f"{path}: no production module with dependency support here")
+    return [result.components[name] for name in sorted(found)]
 
 
 def internal_view(
     result: ArchitectureResult, graph: DependencyGraph, path: str | None
 ) -> dict[str, Any]:
     """The children of a component, their LOC, and the dependencies among them (SPEC §12.6)."""
-    if path:
-        parent = component_at(result, path)
-        children = [result.components[c] for c in sorted(parent.children)] if parent else []
-    else:
-        children = result.top_level()
+    children = (
+        _children_at(result, path) if path and _normalised(path) != ROOT else result.top_level()
+    )
     names = {child.path for child in children}
     lines: dict[tuple[str, str], int] = defaultdict(int)
     for (source, target), weight in module_weights(graph).items():
@@ -366,12 +434,10 @@ def external_view(
     result: ArchitectureResult, graph: DependencyGraph, path: str, direction: str = "all"
 ) -> dict[str, Any]:
     """One-hop dependencies across the boundary of a file or directory (SPEC §12.6)."""
-    normalised = posixpath.normpath(path)
-    inside = {
-        module
-        for module in result.chains
-        if module == normalised or normalised in result.chains[module] or normalised == ROOT
-    }
+    normalised = _normalised(path)
+    inside = modules_under(result, normalised)
+    if not inside:
+        raise PathNotFoundError(f"{path}: no production module with dependency support here")
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     for (source, target), weight in sorted(module_weights(graph).items()):
         for wanted, here, there in (("outgoing", source, target), ("incoming", target, source)):

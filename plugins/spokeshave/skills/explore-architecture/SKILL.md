@@ -10,7 +10,8 @@ description: >
 # Explore architecture
 
 Answer structural questions from the dependency graph, then confirm in the code. Never change
-files.
+files. In Claude Code, hand the question to the `spokeshave:architecture-explorer` agent when it is
+available; it follows these same steps in its own context.
 
 Use the MCP tools when they are available (`architecture_get_internal`,
 `architecture_get_external_deps`, `architecture_get_worst_dirs`, `architecture_get_findings`);

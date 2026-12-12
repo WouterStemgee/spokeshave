@@ -194,7 +194,7 @@ def _on_prompt(call: HookCall) -> HookOutcome | None:
 
 
 _CODEX_NUDGES = {
-    # Codex plugins have no agents: point at the skill instead.
+    # Only Claude Code plugins have agents: other runtimes are pointed at the skill.
     "architecture_explorer": (
         "Spokeshave: for questions about code structure, use the explore-architecture skill "
         "(the dependency graph) before reading code at random."
@@ -205,7 +205,7 @@ _CODEX_NUDGES = {
 def _nudges(call: HookCall) -> list[str]:
     enabled = call.config.get("agent", "nudges")
     texts = [
-        _CODEX_NUDGES.get(name, text) if call.runtime == "codex" else text
+        text if call.runtime == "claude-code" else _CODEX_NUDGES.get(name, text)
         for name, text in NUDGES.items()
         if enabled.get(name)
     ]

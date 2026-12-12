@@ -119,6 +119,16 @@ def resolve_base_ref(repo: Path, configured: str | None) -> str | None:
     return next((ref for ref in candidates if rev_exists(repo, ref)), None)
 
 
+def has_uncommitted_changes(repo: Path) -> bool:
+    """Whether the working tree or the index differ from `HEAD`, untracked files included."""
+    return bool(_text(repo, "status", "--porcelain", "--untracked-files=normal").strip())
+
+
+def is_shallow(repo: Path) -> bool:
+    """Whether the repository is a shallow clone."""
+    return _text(repo, "rev-parse", "--is-shallow-repository").strip() == "true"
+
+
 def log(repo: Path, *args: str) -> str:
     """The output of `git log` with the given arguments."""
     return _text(repo, "log", *args)

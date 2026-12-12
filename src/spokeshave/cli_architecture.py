@@ -14,8 +14,14 @@ from typing import Any
 from spokeshave.analysis import (
     Snapshot,
 )
-from spokeshave.architecture import external_view, internal_view, worst_view
+from spokeshave.architecture import (
+    PathNotFoundError,
+    external_view,
+    internal_view,
+    worst_view,
+)
 from spokeshave.architecture_rules import findings_view
+from spokeshave.cli_agent import CommandError
 from spokeshave.components import communication_lines
 from spokeshave.config import Config, load_config
 from spokeshave.dependencies import DependencyGraph
@@ -59,6 +65,13 @@ def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
 
 def run(args: argparse.Namespace) -> int:
     """Run an `architecture` subcommand."""
+    try:
+        return _run(args)
+    except PathNotFoundError as error:
+        raise CommandError(str(error)) from error
+
+
+def _run(args: argparse.Namespace) -> int:
     repo = args.repo.resolve()
     config = load_config(repo)
     snapshot = _snapshot(repo, config)
@@ -71,7 +84,7 @@ def run(args: argparse.Namespace) -> int:
             snapshot.graph(), rules, snapshot.component_of, path=args.path, limit=args.limit
         )
         return _print_json(view)
-    result = analyse_architecture(repo, config, snapshot)
+    result = analyse_architecture(repo, config, snapshot, process=args.view == "worst")
     if args.view == "internal":
         return _print_json(internal_view(result, snapshot.graph(), args.path))
     if args.view == "deps":

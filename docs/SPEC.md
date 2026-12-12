@@ -564,6 +564,9 @@ distort authorship.
 
 Bounded evolution, knowledge distribution and component freshness read the git history of the
 period: merge commits are skipped, squashed commits count as one, and only production files count.
+Moved files count only their changed lines, authors are identified after `.mailmap`, and a
+component without commits in the period has freshness and knowledge distribution 0. A shallow
+clone has no reliable history, so its process properties are `not measured`.
 Author identities are reduced to opaque counts in memory and never written to any output unless
 `--show-authors` is passed. Co-evolution between components (pairs changing together in at least
 20% of either one's commits) is exported as `CO_EVOLUTION` edges, and clone classes spanning

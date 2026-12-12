@@ -36,13 +36,15 @@ class _Analysis:
     def __init__(self, repo: Path) -> None:
         self.repo = repo
 
-    def run(self) -> tuple[Config, Any, ArchitectureResult]:
+    def run(self, *, ratings: bool = False) -> tuple[Config, Any, ArchitectureResult]:
+        """Analyse the working tree; the git history is read only when ratings are needed."""
         config = load_config(self.repo)
         model = load_model(
             str(config.get("model", "name")), config.get("model", "thresholds") or None
         )
         snapshot = working_snapshot(self.repo, config, model)
-        return config, snapshot, analyse_architecture(self.repo, config, snapshot)
+        result = analyse_architecture(self.repo, config, snapshot, process=ratings)
+        return config, snapshot, result
 
 
 def architecture_tools(repo: Path) -> list[Tool]:
@@ -130,7 +132,7 @@ def _worst(analysis: _Analysis) -> Tool:
         count = arguments.get("count", 10)
         if not isinstance(min_volume, int | float) or not isinstance(count, int):
             raise ToolError("min_volume must be a number and count an integer")
-        _, _, result = analysis.run()
+        _, _, result = analysis.run(ratings=True)
         return worst_view(result, path, float(min_volume), count)
 
     return _tool(

@@ -213,7 +213,12 @@ def _condition_holds(condition: str, result: CheckResult) -> bool:
         return result.failed
     if condition == "architecture":
         return any(finding.model == "architecture" for finding in worse)
-    return any(severity_rank(finding.severity) >= severity_rank(condition) for finding in worse)
+    # Architecture findings fail a check only through `--fail-on architecture` (SPEC §11.4).
+    return any(
+        severity_rank(finding.severity) >= severity_rank(condition)
+        for finding in worse
+        if finding.model != "architecture"
+    )
 
 
 def _cmd_analyze(args: argparse.Namespace) -> int:
