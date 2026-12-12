@@ -8,11 +8,13 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from spokeshave import __version__, cli_agent, cli_architecture, git, report
+from spokeshave import __version__, cli_agent, cli_architecture, cli_findings, git, report
 from spokeshave.change import MODELS, CheckResult, detect_change, run_check
+from spokeshave.cli_findings import with_activity
 from spokeshave.config import Config, ConfigError, load_config
 from spokeshave.findings import RULES, Finding, severity_rank
 from spokeshave.findings_models import store_sarif
+from spokeshave.grouping import fixed_before
 from spokeshave.model import Model, ModelError, load_model
 from spokeshave.queries import record_fixed, triaged
 from spokeshave.sarif import SarifError
@@ -54,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ratings = _add_simple(commands, "ratings", "show maintainability ratings")
     ratings.add_argument("--format", choices=("text", "json"), default="text")
-    _add_findings(commands)
+    cli_findings.add_options(_add_findings(commands), ratings)
     explain = commands.add_parser("explain", help="explain a rule")
     explain.add_argument("rule", choices=sorted(RULES))
     init = _add_simple(
@@ -101,7 +103,9 @@ def _add_check(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
 
 
-def _add_findings(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+def _add_findings(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> argparse.ArgumentParser:
     findings = commands.add_parser("findings", help="list findings of the whole system")
     findings.add_argument("--model", choices=MODELS)
     findings.add_argument("--property")
@@ -112,6 +116,7 @@ def _add_findings(commands: argparse._SubParsersAction[argparse.ArgumentParser])
         "--status", help="comma-separated statuses to show (default: all except FIXED)"
     )
     findings.add_argument("--history", metavar="ID", help="print the triage history of a finding")
+    return findings
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -267,8 +272,11 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
 def _cmd_ratings(args: argparse.Namespace) -> int:
     repo, config = _repository(args)
     result = analyse_repository(repo, config, _model(config))
+    subset = cli_findings.ratings_subset(result, args)
     if args.format == "json":
-        print(json.dumps(ratings_dict(result), indent=2, sort_keys=True))
+        print(json.dumps(subset or ratings_dict(result), indent=2, sort_keys=True))
+    elif subset is not None:
+        print(cli_findings.subset_text(subset), end="")
     else:
         print(render_ratings_text(result), end="")
     return EXIT_OK
@@ -276,6 +284,8 @@ def _cmd_ratings(args: argparse.Namespace) -> int:
 
 def _cmd_findings(args: argparse.Namespace) -> int:
     repo, config = _repository(args)
+    if args.action == "add":
+        return cli_findings.add(repo, args)
     if args.history:
         trail = [quoted_decision(decision) for decision in history(read(repo), args.history)]
         print(json.dumps(trail, indent=2, sort_keys=True, ensure_ascii=False))
@@ -283,8 +293,15 @@ def _cmd_findings(args: argparse.Namespace) -> int:
     findings = _selected_findings(
         args, triaged(repo, analyse_repository(repo, config, _model(config)))
     )
-    if args.format == "json":
-        print(json.dumps([finding.to_dict() for finding in findings], indent=2, sort_keys=True))
+    if args.group_by and args.format == "sarif":
+        raise cli_agent.CommandError("--group-by gives text or JSON; SARIF has no groups")
+    if args.group_by:
+        cli_findings.print_grouped(repo, findings, args.group_by, args.format)
+    elif args.format == "json":
+        fixed = fixed_before(read(repo))
+        print(
+            json.dumps([with_activity(item, fixed) for item in findings], indent=2, sort_keys=True)
+        )
     elif args.format == "sarif":
         print(report.render_sarif(findings), end="")
     else:

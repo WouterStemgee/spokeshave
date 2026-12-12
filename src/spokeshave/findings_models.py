@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from spokeshave import builtin_rules, scanners, triage
+from spokeshave import builtin_rules, manual, scanners, triage
 from spokeshave.analysis import Snapshot
 from spokeshave.builtin_rules import SourceFile
 from spokeshave.config import Config
@@ -136,7 +136,11 @@ def analyse(
     imported, notes = imported_findings(repo, model, lines_of)
     found += [finding for finding in imported if _imported_in_scope(snapshot, config, finding)]
     result.notes += notes
-    selected = deduplicated(_enabled(config, model, found))
+    # Manual findings are a reviewer's own: never merged with a tool's, never switched off.
+    selected = deduplicated(_enabled(config, model, found)) + manual.findings(
+        manual.read(repo), model, lines_of
+    )
+    result.analysed.append(f"{model}/manual")
     ordered = sorted(
         selected,
         key=lambda finding: (finding.location.path, finding.location.start_line, finding.rule),

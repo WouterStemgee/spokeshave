@@ -568,7 +568,7 @@ Moved files count only their changed lines, authors are identified after `.mailm
 component without commits in the period has freshness and knowledge distribution 0. A shallow
 clone has no reliable history, so its process properties are `not measured`.
 Author identities are reduced to opaque counts in memory and never written to any output unless
-`--show-authors` is passed. Co-evolution between components (pairs changing together in at least
+`--show-authors` is passed, and then only in that run's output. Co-evolution between components (pairs changing together in at least
 20% of either one's commits) is exported as `CO_EVOLUTION` edges, and clone classes spanning
 components as `DUPLICATION` edges, so agents can see coupling the call graph cannot.
 
@@ -650,6 +650,7 @@ runs them in their own build and Spokeshave imports the results.
 | KICS | Dockerfiles, Kubernetes, Terraform, Ansible, other IaC | run |
 | gosec, ESLint with security plugins, njsscan, SpotBugs with FindSecBugs, Error Prone, Roslyn analyzers (Security Code Scan, Puma), Fortify, Checkmarx, SonarQube | Go, JavaScript, TypeScript, Java, Kotlin, C#, any | SARIF import |
 | Any SARIF 2.1.0 file | any | `spokeshave import-sarif`, or `*.sarif` files placed in `.spokeshave/sarif/` |
+| Manual findings | any | `spokeshave findings add`: a reviewer's finding with Impact and Exploitability labels, kept in `.spokeshave/findings.jsonl` under the rule `<model>/manual`; it starts `REFINED`, follows its first line when lines move, and is never merged with a tool's finding |
 
 Tools are found on `PATH` or at paths given in the environment (`SPOKESHAVE__TOOLS__<NAME>`,
 [§14](#14-configuration)), never in repository configuration, and a program inside the repository
@@ -743,8 +744,10 @@ Spokeshave's own and uncalibrated.
 From the triage ledger and snapshots Spokeshave reports, per severity: open versus resolved findings
 over time, time to resolve, and findings past their **remediation deadline** (`security.sla_days`,
 default critical 14, high 30, medium 60, low 90 days from first detection, measured to the committer
-date of `HEAD`). Each finding has an **activity**: `new` (first seen in the current period),
-`recurring`, or `resolved`.
+date of `HEAD`). Each finding has an **activity**, from the triage ledger: `resolved` when it is
+fixed, `recurring` when it is open again after it was fixed, and `new` otherwise.
+`spokeshave findings --group-by` groups findings by activity, tool, severity, status, CWE, location
+(file) or model.
 
 ### 9.4 Reliability
 
@@ -1322,10 +1325,10 @@ source, so the version is pinned with the action. Other CI systems run the same 
 | `spokeshave init` | Detect languages, source roots, base branch and scope patterns; write `spokeshave.toml`; add local paths to `.gitignore`; mark the triage ledger `merge=union` in `.gitattributes`; `--agents-md` adds standing instructions for agents to `AGENTS.md` (or `CLAUDE.md`). |
 | `spokeshave check` | Change check ([§11](#11-change-check)). Options: `--base`, `--staged`, `--models`, `--format`, `--out <dir>`, `--sarif-models` (the models in `report.sarif`; `none` for none), `--detail-level default|full`, `--fail-on`, `--max-findings`. |
 | `spokeshave analyze` | Full analysis of the system; writes `.spokeshave/reports/latest.json`. |
-| `spokeshave ratings` | Ratings of the last analysis (runs one if missing or stale); `--component`, `--technology`. |
+| `spokeshave ratings` | Ratings of the last analysis (runs one if missing or stale); `--component <path>` or `--technology <language>` for the maintainability ratings of one top-level component or one language. |
 | `spokeshave findings` | List findings: `--model`, `--property`, `--status`, `--severity`, `--group-by`, `--rank weight|prioritized`, `--history <id>`, `--format`. `findings add` records a manual security or reliability finding. |
 | `spokeshave delta <from> <to>` | Delta quality between two revisions ([§9.1.11](#9111-delta-quality)). |
-| `spokeshave architecture` | `graph` (JSON, CSV, DOT; `--level module|component`), `internal [path]`, `deps <path>`, `worst`, `findings`; `--show-authors` includes author identities in process metrics. |
+| `spokeshave architecture` | `graph` (JSON, CSV, DOT; `--level module|component`), `internal [path]`, `deps <path>`, `worst`, `findings`; `worst --show-authors` lists the authors of each component's changes in the history period (identity, changed lines, share). |
 | `spokeshave open-source` | Open-source health of the inventory, and the AI technology inventory. |
 | `spokeshave sbom` | Write an SBOM: `--format cyclonedx-json|spdx-json`. |
 | `spokeshave triage <id>` | Record a triage decision: `--status`, `--impact`, `--exploitability`, `--remark`, `--evidence`. |
