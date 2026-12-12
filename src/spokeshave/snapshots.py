@@ -165,13 +165,13 @@ def _replace(target: Path, text: str) -> None:
 MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 
 
-def read(path: Path) -> dict[str, Any]:
-    """A snapshot file: a regular file (never a symbolic link) of at most 16 MB, with the known
-    schema version and a valid shape. Snapshots may come from elsewhere, so anything else is a
-    `SnapshotError`, never a crash."""
+def read(path: Path, *, follow: bool = False) -> dict[str, Any]:
+    """A snapshot file of at most 16 MB, with the known schema version and a valid shape: a
+    regular file, or with `follow` (a file named on the command line) a symbolic link to one.
+    Snapshots may come from elsewhere, so anything else is a `SnapshotError`, never a crash."""
+    if (path.is_symlink() and not follow) or not path.is_file():
+        raise SnapshotError(f"{path}: not a regular file")
     try:
-        if path.is_symlink() or not path.is_file():
-            raise SnapshotError(f"{path}: not a regular file")
         with path.open("rb") as handle:
             raw = handle.read(MAX_SNAPSHOT_BYTES + 1)
         if len(raw) > MAX_SNAPSHOT_BYTES:
@@ -191,42 +191,119 @@ def _no_constant(name: str) -> Any:
     raise ValueError(f"{name} is not a number")
 
 
-# The fields every snapshot has, and their types (SPEC §9.6.3).
-_SHAPE: dict[str, tuple[type, ...]] = {
-    "revision": (str,),
-    "repository": (str,),
-    "committed_at": (str, type(None)),
-    "ratings": (dict,),
-    "objectives": (dict,),
-    "findings": (dict,),
-}
-
-
 def shape_problem(data: Mapping[str, Any]) -> str | None:
-    """What is wrong with a snapshot's shape, or ``None``."""
-    for key, kinds in _SHAPE.items():
-        if not isinstance(data.get(key), kinds):
-            return f"`{key}` is missing or of the wrong type"
-    optional = {
-        "open_findings": dict,
-        "time_to_resolve_days": dict,
-        "activity": dict,
-        "dependencies": list,
-        "metadata": dict,
-    }
-    for key, kind in optional.items():
-        if data.get(key) is not None and not isinstance(data[key], kind):
-            return f"`{key}` is of the wrong type"
+    """What is wrong with a snapshot's shape, nested values included, or ``None``. Reports read
+    snapshots from elsewhere, so every value they use is checked here."""
+    for key, check in _SHAPE:
+        if not check(data.get(key)):
+            return f"`{key}` is missing or has the wrong shape"
     return None if _finite(data) else "a number is not finite"
 
 
+def _text(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _optional(check: Any) -> Any:
+    return lambda value: value is None or check(value)
+
+
+def _mapping(check: Any) -> Any:
+    return lambda value: isinstance(value, dict) and all(check(item) for item in value.values())
+
+
+def _listing(check: Any) -> Any:
+    return lambda value: isinstance(value, list) and all(check(item) for item in value)
+
+
+def _rated(value: Any) -> bool:
+    """A model's ratings: a mapping whose `rating` is a number or missing."""
+    return isinstance(value, dict) and _optional(_number)(value.get("rating"))
+
+
+def _property(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and _optional(_number)(value.get("rating"))
+        and _optional(_mapping(_optional(_number)))(value.get("risk_profile"))
+    )
+
+
+def _ratings(value: Any) -> bool:
+    if not isinstance(value, dict):
+        return False
+    models = ("architecture", "security", "reliability", "open_source")
+    return (
+        _optional(_number)(value.get("maintainability"))
+        and all(_optional(_rated)(value.get(model)) for model in models)
+        and _optional(_mapping(_property))(value.get("properties"))
+        and _optional(_mapping(_optional(_number)))(value.get("sub_characteristics"))
+    )
+
+
+def _objective(value: Any) -> bool:
+    scalar = _optional(lambda item: _text(item) or _number(item))
+    return (
+        isinstance(value, dict)
+        and scalar(value.get("target"))
+        and scalar(value.get("value"))
+        and _optional(_text)(value.get("status"))
+    )
+
+
+def _dependency(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and _text(value.get("purl"))
+        and _optional(lambda item: isinstance(item, bool))(value.get("direct"))
+        and _optional(_listing(_text))(value.get("manifests"))
+    )
+
+
+def _count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+# Every field a report reads, with the shape it needs (SPEC §9.6.3).
+_SHAPE: tuple[tuple[str, Any], ...] = (
+    ("revision", lambda value: _text(value) and bool(value)),
+    ("repository", _text),
+    ("repository_id", _optional(_text)),
+    ("committed_at", _optional(_text)),
+    ("ratings", _ratings),
+    ("objectives", _mapping(_objective)),
+    ("findings", _mapping(_mapping(_mapping(_count)))),
+    ("open_findings", _optional(_mapping(_listing(_text)))),
+    ("time_to_resolve_days", _optional(_mapping(_number))),
+    (
+        "activity",
+        _optional(
+            lambda value: (
+                isinstance(value, dict) and _optional(_count)(value.get("commits_90_days"))
+            )
+        ),
+    ),
+    ("dependencies", _optional(_listing(_dependency))),
+    ("metadata", _optional(lambda value: isinstance(value, dict))),
+)
+
+
 def _finite(value: Any) -> bool:
+    """No NaN or infinity, and no integer beyond what a float holds."""
     pending = [value]
     while pending:
         item = pending.pop()
-        if isinstance(item, float) and not math.isfinite(item):
-            return False
-        if isinstance(item, dict):
+        if _number(item):
+            try:
+                if not math.isfinite(float(item)):
+                    return False
+            except OverflowError:
+                return False
+        elif isinstance(item, dict):
             pending.extend(item.values())
         elif isinstance(item, list):
             pending.extend(item)
@@ -255,10 +332,11 @@ def own_folder(repo: Path) -> Path | None:
 
 
 def distinct(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One snapshot per repository and revision: the last one given wins."""
-    latest: dict[tuple[str, str, str], dict[str, Any]] = {}
+    """One snapshot per repository and revision: the last one given wins. A revision is a commit
+    id, so a snapshot without a repository identity (from a shallow clone) is the same one."""
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
     for item in found:
-        key = (str(item.get("repository")), str(item.get("repository_id")), item["revision"])
+        key = (str(item.get("repository")), item["revision"])
         latest.pop(key, None)
         latest[key] = item
     return list(latest.values())

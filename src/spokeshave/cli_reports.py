@@ -174,7 +174,7 @@ def _given(paths: list[Path]) -> list[dict[str, Any]]:
         if path.is_dir():
             loaded += snapshots.read_folder(path)
         elif path.is_file():
-            loaded.append(snapshots.read(path))
+            loaded.append(snapshots.read(path, follow=True))  # named on the command line
         else:
             raise snapshots.SnapshotError(f"{path}: no such file or folder")
     return snapshots.distinct(loaded)

@@ -65,9 +65,15 @@ def by_repository(snapshots: Sequence[dict[str, Any]]) -> dict[str, list[dict[st
     """Snapshots per repository, keyed by its name. Repositories are told apart by their root
     commit (`repository_id`), so two that share a folder name are labelled with it."""
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    identities: dict[str, set[str]] = defaultdict(set)
+    for item in snapshots:
+        if item.get("repository_id"):
+            identities[str(item.get("repository") or "repository")].add(str(item["repository_id"]))
     for item in snapshots:
         name = str(item.get("repository") or "repository")
         identity = str(item.get("repository_id") or "")
+        if not identity and len(identities[name]) == 1:  # a shallow clone of the same repository
+            identity = next(iter(identities[name]))
         groups.setdefault((name, identity), []).append(item)
     names = Counter(name for name, _ in groups)
     return {
@@ -253,7 +259,9 @@ def _difference(previous: dict[str, Any] | None, latest: dict[str, Any]) -> floa
     """The maintainability rating change; ``None`` unless both snapshots have a rating."""
     before = rating_of(previous, "maintainability") if previous else None
     after = rating_of(latest, "maintainability")
-    return None if before is None or after is None else after - before
+    if before is None or after is None:
+        return None
+    return round(float(display(after)) - float(display(before)), 1)  # as shown, truncated
 
 
 def _change(previous: dict[str, Any] | None, latest: dict[str, Any], model: str) -> str:
@@ -312,7 +320,7 @@ def overview(latest_by_repository: dict[str, list[dict[str, Any]]]) -> Document:
         )
         if severe:
             attention.append((name, str(severe)))
-        if change is not None and abs(change) >= 0.05:  # noqa: PLR2004
+        if change:  # any change in the truncated ratings
             movement.append((name, "improving" if change > 0 else "declining", f"{change:+.1f}"))
         activity = _count((latest.get("activity") or {}).get("commits_90_days"))
         hotspots.append((name, str(activity), "" if change is None else f"{change:+.1f}"))
@@ -373,7 +381,7 @@ def library_inventory(latest_by_repository: dict[str, list[dict[str, Any]]]) -> 
 def markdown(document: Document) -> str:
     """The document as Markdown. Every value is escaped, so text from a snapshot can never become
     a link, an image or markup."""
-    lines = [f"# {_cell(document.title)}", "", _cell(document.subtitle), ""]
+    lines = [f"# {_cell(document.title)}", "", _line(_cell(document.subtitle)), ""]
     for title, values, labels in document.charts:
         points = ", ".join(
             f"{_cell(label)}: {'n/a' if value is None else f'{display(value)}'}"
@@ -409,6 +417,16 @@ def _cell(text: str) -> str:
 
 
 _LINE_BREAKS = re.compile(r"[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]")
+
+
+def _line(text: str) -> str:
+    """A paragraph that cannot open a block: a leading heading, list, quote or setext marker is
+    escaped, and leading spaces (an indented code block) are dropped."""
+    stripped = text.lstrip()
+    numbered = re.match(r"^(\d+)([.)])", stripped)
+    if numbered:
+        return f"{numbered.group(1)}\\{numbered.group(2)}{stripped[numbered.end() :]}"
+    return f"\\{stripped}" if stripped[:1] in ("#", ">", "-", "+", "=", "*") else stripped
 
 
 def _metadata(snapshot: dict[str, Any]) -> str:

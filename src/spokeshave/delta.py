@@ -55,7 +55,8 @@ class FileDelta:
         after = BEST if self.status == "deleted" or not self.loc_after else self.rating_after
         if before is None or after is None:
             return None
-        loc = self.loc_before if self.status == "deleted" else self.loc_after
+        # the code that is there after the change, or for code that went away, before it
+        loc = self.loc_before if self.status == "deleted" else (self.loc_after or self.loc_before)
         return round(loc * (after - before), 2)
 
     def to_dict(self) -> dict[str, Any]:

@@ -61,16 +61,15 @@ class Diff:
 
 
 # Git never fetches missing objects of a partial clone on Spokeshave's behalf: reading a revision
-# stays local (SPEC §16.2). Supported from git 2.44; older versions refuse to run in one.
-_OFFLINE = {"GIT_NO_LAZY_FETCH": "1"}
-_LAZY_FETCH_SWITCH = (2, 44)
+# stays local (SPEC §16.2). A git without the switch refuses to run in a partial clone.
+OFFLINE = {"GIT_NO_LAZY_FETCH": "1"}
 
 
 def _git(
     repo: Path, *args: str, env: Mapping[str, str] | None = None, stdin: bytes | None = None
 ) -> bytes:
     _refuse_lazy_fetch(str(repo))
-    environment = {**os.environ, **_OFFLINE, **(env or {})}
+    environment = {**os.environ, **OFFLINE, **(env or {})}
     result = subprocess.run(
         ["git", *_GLOBAL_OPTIONS, "-C", str(repo), *args],
         capture_output=True,
@@ -152,27 +151,51 @@ _BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ (\d+)")
 
 @cache
 def _refuse_lazy_fetch(repo: str) -> None:
-    """In a partial clone, a git too old to honour `GIT_NO_LAZY_FETCH` would download missing
-    objects: refuse instead."""
-    found = subprocess.run(
-        ["git", "-C", repo, "config", "--get", "extensions.partialClone"],
-        capture_output=True,
-        check=False,
-    )
-    if found.returncode != 0 or not found.stdout.strip():
-        return
-    if _version() < _LAZY_FETCH_SWITCH:
+    """In a partial clone, a git that cannot switch lazy fetching off would download missing
+    objects to read them: refuse instead."""
+    if _is_partial(repo) and not _can_stay_offline():
         raise PartialCloneError(
-            "this is a partial clone, and git before 2.44 would download missing objects; "
-            "upgrade git, or analyse a full clone"
+            "this is a partial clone, and this git cannot read it without downloading missing "
+            "objects (git --no-lazy-fetch is not supported); upgrade git, or analyse a full clone"
         )
 
 
+def _is_partial(repo: str) -> bool:
+    """A partial clone: a promisor remote, `extensions.partialClone`, or promisor packs."""
+    config = subprocess.run(
+        [
+            "git",
+            "-C",
+            repo,
+            "config",
+            "--get-regexp",
+            r"^(extensions\.partialclone|remote\..*\.promisor)$",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    for line in config.stdout.splitlines():
+        key, _, value = line.partition(" ")
+        if key.endswith(".promisor") and value.strip().lower() in ("true", "yes", "on", "1"):
+            return True
+        if key == "extensions.partialclone" and value.strip():
+            return True
+    common = subprocess.run(
+        ["git", "-C", repo, "rev-parse", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    packs = (Path(repo) / common / "objects" / "pack") if common else None
+    return packs is not None and packs.is_dir() and any(packs.glob("*.promisor"))
+
+
 @cache
-def _version() -> tuple[int, ...]:
-    output = subprocess.run(["git", "--version"], capture_output=True, check=False).stdout
-    match = re.search(rb"(\d+)\.(\d+)", output)
-    return (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+def _can_stay_offline() -> bool:
+    """Whether git supports switching lazy fetching off (`--no-lazy-fetch`, `GIT_NO_LAZY_FETCH`)."""
+    probe = subprocess.run(["git", "--no-lazy-fetch", "version"], capture_output=True, check=False)
+    return probe.returncode == 0
 
 
 def is_ignored(repo: Path, path: str) -> bool:
@@ -183,7 +206,7 @@ def is_ignored(repo: Path, path: str) -> bool:
             ["git", "-C", str(repo), "check-ignore", "-q", "--", path],
             capture_output=True,
             check=False,
-            env={**os.environ, **_OFFLINE},
+            env={**os.environ, **OFFLINE},
         )
     except OSError:
         return False
@@ -226,7 +249,16 @@ def has_uncommitted_changes(repo: Path) -> bool:
     """Whether the working tree or the index differ from `HEAD`, untracked files included;
     Spokeshave's own `.spokeshave/` folder (snapshots, reports) does not count."""
     lines = _text(repo, "status", "--porcelain", "--untracked-files=normal").splitlines()
-    return any(not line[3:].startswith(".spokeshave/") for line in lines if line.strip())
+    return any(line.strip() and not _own_output(line) for line in lines)
+
+
+def _own_output(line: str) -> bool:
+    """Spokeshave's own output: untracked files under `.spokeshave/`, and its snapshots. The
+    committed triage ledger and manual findings do count: they change what a snapshot says."""
+    path = line[3:]
+    return (line.startswith("??") and path.startswith(".spokeshave/")) or path.startswith(
+        ".spokeshave/snapshots/"
+    )
 
 
 def is_shallow(repo: Path) -> bool:

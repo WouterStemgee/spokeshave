@@ -52,12 +52,15 @@ def test_git_never_fetches_missing_objects(monkeypatch: pytest.MonkeyPatch, tmp_
     assert all(env.get("GIT_NO_LAZY_FETCH") == "1" for env in seen)
 
 
-def test_an_old_git_refuses_a_partial_clone(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("key", "value"), [("remote.origin.promisor", "true"), ("extensions.partialClone", "origin")]
+)
+def test_a_git_that_cannot_stay_offline_refuses_a_partial_clone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str, value: str
 ) -> None:
     git(tmp_path, "init", "-q")
-    git(tmp_path, "config", "extensions.partialClone", "origin")
-    monkeypatch.setattr(git_module, "_version", lambda: (2, 40))
+    git(tmp_path, "config", key, value)
+    monkeypatch.setattr(git_module, "_can_stay_offline", lambda: False)
     git_module._refuse_lazy_fetch.cache_clear()
 
     with pytest.raises(git_module.PartialCloneError, match="partial clone"):
@@ -236,3 +239,77 @@ def test_the_overview_shows_metadata_and_counts_reliability() -> None:
     rows = {row[0]: row for row in tables["Repositories"].rows}
     assert rows["repo"][1] == "team: payments"
     assert rows["repo"][-1] == "3"
+
+
+def test_nested_values_of_the_wrong_shape_are_refused(tmp_path: Path) -> None:
+    cases: list[dict[str, Any]] = [
+        {"objectives": {"maintainability": "x"}},
+        {"ratings": {"maintainability": 3.0, "architecture": [1]}},
+        {"ratings": {"maintainability": 10**400}},
+        {"ratings": {"properties": {"unit_size": "x"}}},
+        {"ratings": {"properties": {"unit_size": {"rating": "4"}}}},
+        {"open_findings": {"security": 3}},
+        {"dependencies": [1]},
+        {"findings": {"security": {"RAW": {"high": "2"}}}},
+    ]
+    for number, change in enumerate(cases):
+        path = tmp_path / f"{number}.json"
+        path.write_text(json.dumps({**_stored("a"), **change}), encoding="utf-8")
+        with pytest.raises(SnapshotError):
+            read(path)
+
+
+def test_a_shallow_snapshot_joins_its_repository() -> None:
+    from spokeshave.reports import by_repository  # noqa: PLC0415
+
+    full = _stored("a", repository_id="root")
+    shallow = {**_stored("b"), "repository_id": None}
+
+    assert list(by_repository([full, shallow])) == ["repo"]
+
+
+def test_an_emptied_file_has_a_risk_change() -> None:
+    emptied = FileDelta("src/emptied.py", "modified", None, 103, 0, 2.0, None)
+
+    assert emptied.risk_change == pytest.approx(103 * (5.5 - 2.0))
+
+
+def test_the_overview_moves_on_truncated_ratings() -> None:
+    before = _stored("a")
+    after = {**_stored("b"), "committed_at": "2026-06-02T08:00:00+00:00"}
+    before["ratings"] = {"maintainability": 2.8119}
+    after["ratings"] = {"maintainability": 2.7898}
+
+    tables = {table.title: table for table in overview({"repo": [before, after]}).tables}
+
+    assert tables["Improving and declining"].rows == [("repo", "declining", "-0.1")]
+
+
+def test_an_edited_ledger_is_an_uncommitted_change(git_repo: GitRepo) -> None:
+    repo = git_repo({"app.py": APP, ".spokeshave/triage.jsonl": ""})
+    (repo / ".spokeshave" / "triage.jsonl").write_text('{"x": 1}\n', encoding="utf-8")
+    (repo / ".spokeshave" / "snapshots").mkdir()
+    (repo / ".spokeshave" / "snapshots" / "a.json").write_text("{}", encoding="utf-8")
+
+    assert git_module.has_uncommitted_changes(repo)
+
+
+def test_a_markdown_subtitle_cannot_open_a_block() -> None:
+    from spokeshave.reports import _line  # noqa: PLC0415
+
+    assert _line("# Owned at abc") == "\\# Owned at abc"
+    assert _line("1. item") == "1\\. item"
+    assert _line("    code") == "code"
+
+
+def test_a_snapshot_named_on_the_command_line_may_be_a_link(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    repo = git_repo({"app.py": APP})
+    real = tmp_path / "abc.json"
+    real.write_text(json.dumps(_stored("a" * 40)), encoding="utf-8")
+    latest = tmp_path / "latest.json"
+    latest.symlink_to(real)
+
+    assert main(["-C", str(repo), "report", "--format", "markdown", str(latest)]) == EXIT_OK
+    assert "1 snapshot(s)" in capsys.readouterr().out
