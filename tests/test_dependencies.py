@@ -28,6 +28,7 @@ _LANGUAGES = {
     "php": "php",
     "go": "go",
     "rb": "ruby",
+    "swift": "swift",
 }
 
 
@@ -317,8 +318,8 @@ def test_go_external_modules() -> None:
 
 
 def test_languages_without_a_resolver_are_partial() -> None:
-    graph = _graph({"a.rb": "require 'b'\n", "b.py": ""})
-    assert graph.partial == {"a.rb": "ruby"}
+    graph = _graph({"a.swift": "import Foundation\n", "b.py": ""})
+    assert graph.partial == {"a.swift": "swift"}
     assert set(graph.modules) == {"b.py"}
 
 
@@ -862,3 +863,65 @@ def test_php_unqualified_names_stay_in_their_namespace() -> None:
 
     # `Thing` in namespace B is B\Thing; `Twice` is declared twice (case-insensitively matched).
     assert _edges(graph) == {("src/B/Use.php", "src/B/Thing.php"): 1}
+
+
+# -- Ruby --------------------------------------------------------------------------------------
+
+
+def test_ruby_constants_resolve_through_their_lexical_scopes() -> None:
+    graph = _graph(
+        {
+            "app/models/order.rb": "class Order < ApplicationRecord\nend\n",
+            "app/models/application_record.rb": "class ApplicationRecord\nend\n",
+            "app/models/user.rb": "class User\nend\n",
+            "app/services/shop/billing/invoice.rb": (
+                "module Shop\n  module Billing\n    class Invoice\n    end\n  end\nend\n"
+            ),
+            "app/services/shop/order.rb": "module Shop\n  class Order\n  end\nend\n",
+            "app/controllers/shop/orders_controller.rb": (
+                "module Shop\n"
+                "  class OrdersController\n"
+                "    def show\n"
+                "      order = Order.find(1)\n"
+                "      Billing::Invoice.new(order)\n"
+                "      ::Order.first\n"
+                "      User.first\n"
+                "    end\n"
+                "  end\n"
+                "end\n"
+            ),
+        }
+    )
+
+    source = "app/controllers/shop/orders_controller.rb"
+    assert {key: weight for key, weight in _edges(graph).items() if key[0] == source} == {
+        (source, "app/services/shop/order.rb"): 1,  # `Order` inside `Shop` is `Shop::Order`
+        (source, "app/services/shop/billing/invoice.rb"): 1,
+        (source, "app/models/order.rb"): 1,  # `::Order` is the top-level one
+        (source, "app/models/user.rb"): 1,
+    }
+    assert _edges(graph)[("app/models/order.rb", "app/models/application_record.rb")] == 1
+
+
+def test_ruby_requires_reopened_classes_and_externals() -> None:
+    graph = _graph(
+        {
+            "lib/acme/client.rb": "module Acme\n  class Client\n  end\nend\n",
+            "lib/acme/config.rb": "module Acme\n  Config = Struct.new(:url)\nend\n",
+            "lib/acme.rb": (
+                'require "json"\nrequire "faraday"\nrequire "acme/client"\n'
+                'require_relative "acme/config"\n\n'
+                "module Acme\n  def self.client\n    Client.new(Config.new)\n  end\nend\n"
+            ),
+            "lib/patch_a.rb": "class String\n  def a; end\nend\n",
+            "lib/patch_b.rb": "class String\n  def b; end\nend\n",
+            "lib/uses.rb": "module Uses\n  def self.x\n    String.new\n  end\nend\n",
+        }
+    )
+
+    assert {key: weight for key, weight in _edges(graph).items() if key[0] == "lib/acme.rb"} == {
+        ("lib/acme.rb", "lib/acme/client.rb"): 2,  # the `require` and `Client`
+        ("lib/acme.rb", "lib/acme/config.rb"): 2,  # the `require_relative` and `Config`
+    }
+    assert not [key for key in _edges(graph) if key[0] == "lib/uses.rb"]  # reopened: ambiguous
+    assert graph.external["lib/acme.rb"] == {"faraday"}

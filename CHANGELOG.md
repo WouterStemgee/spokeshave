@@ -53,6 +53,8 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
   declarations, `crate::`/`self::`/`super::` paths, workspace crates and re-exports (refs #29).
 - A PHP dependency resolver: namespaces, `use` imports of classes and functions, qualified and
   fully qualified names, resolved as PHP resolves them (refs #29).
+- A Ruby dependency resolver: constants by lexical scope (`module Shop; class Orders`),
+  `A::B` paths, superclasses, `require_relative` and `require` of repository files (closes #29).
 - A GitHub Action (`action.yml`) that runs the change check on pull requests, uploads SARIF to
   code scanning and keeps one pull request comment up to date. The engine is installed from the
   action's own source. CI recipes for GitHub, GitLab and Azure Pipelines are in `docs/ci.md`.
