@@ -651,11 +651,22 @@ runs them in their own build and Spokeshave imports the results.
 | gosec, ESLint with security plugins, njsscan, SpotBugs with FindSecBugs, Error Prone, Roslyn analyzers (Security Code Scan, Puma), Fortify, Checkmarx, SonarQube | Go, JavaScript, TypeScript, Java, Kotlin, C#, any | SARIF import |
 | Any SARIF 2.1.0 file | any | `spokeshave import-sarif`, or `*.sarif` files placed in `.spokeshave/sarif/` |
 
-Tools are found on `PATH` or at the paths in `[tools]` ([§14](#14-configuration)). Opengrep and
+Tools are found on `PATH` or at paths given in the environment (`SPOKESHAVE__TOOLS__<NAME>`,
+[§14](#14-configuration)), never in repository configuration, and a program inside the repository
+runs only from a location git ignores (a local virtual environment). Scanners run with
+Spokeshave's own settings: the repository's scanner configuration files (`.gitleaks.toml`,
+`.gitleaksignore`, `.semgrepignore`, `.bandit`) and inline suppressions (`# nosec`, `# noqa`,
+`nosemgrep`, `gitleaks:allow`) are ignored, so a security or reliability finding is accepted only
+through triage, with evidence ([§10.4](#104-statuses-and-triage)). Opengrep and
 Semgrep are treated as one engine (`opengrep`), so switching between them keeps findings and their
 triage. Open-source vulnerabilities ([§9.5](#95-open-source-health)) also appear in the security
 findings list, with tool `spokeshave-open-source`. Imported SARIF results marked as suppressed
 (`suppressions`) are imported as `ACCEPTED` with the tool's justification as remark.
+
+Version 0.4 ships the built-in rules, the Gitleaks, Bandit, Opengrep/Semgrep and Ruff adapters, and
+SARIF import ([security.md](security.md)). The change check runs the built-in rules on both versions
+of the changed files and looks for secrets in the changed files and the change's commits; the full
+scanners run in `spokeshave analyze`, `ratings` and `findings`.
 
 Per repository, scanners and rules can be enabled or disabled (`security.scanners`,
 `security.disabled_rules`, `security.enabled_rules`), and security has its own include and exclude
@@ -1408,7 +1419,7 @@ report_touched = false
 session_context = false
 nudges = { guardrails = true, architecture_explorer = true, architecture_drift = false, profile = true }
 
-[tools]                          # optional explicit paths, for example gitleaks = "/opt/bin/gitleaks"
+[tools]                          # environment only: SPOKESHAVE__TOOLS__GITLEAKS=/opt/bin/gitleaks
 
 [network]
 enabled = false                  # §16
@@ -1471,7 +1482,10 @@ using model `custom` in every output.
    by `get_finding`), and rule messages of scanner rules. Rule messages are taken from the rule
    definition without metavariable substitution, so matched source code never appears in them.
 6. **Secrets.** Secret findings show the rule, file and line, never the secret. Scanner output that
-   contains secrets is redacted before it is stored or rendered.
+   contains secrets is redacted before it is stored or rendered: an imported SARIF file is stored
+   without result messages, snippets, code flows and fixes. Fingerprints of secret findings hash
+   the masked line (the name before the value), never the value, so a published fingerprint cannot
+   be used to guess a weak secret.
 7. **Authors.** Git author identities used for process metrics stay in memory and are reduced to
    counts; they appear in output only with `--show-authors`. Triage ledger entries record the git
    identity of whoever made the decision, as a commit would.

@@ -1,0 +1,122 @@
+# Security and reliability
+
+Security and reliability are findings-based models ([SPEC §9.3](SPEC.md#93-security),
+[§9.4](SPEC.md#94-reliability)): lists of findings to triage, with a rating derived from the open ones.
+This page describes where the findings come from in this version.
+
+## Sources
+
+| Source | Model | Runs when |
+|---|---|---|
+| Built-in rules | security, reliability | always, in-process |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | security (`security/secret`) | installed |
+| [Bandit](https://github.com/PyCQA/bandit) | security | installed |
+| [Opengrep](https://github.com/opengrep/opengrep) or Semgrep CE | security, reliability | installed and `security.rules` / `reliability.rules` name rule files |
+| [Ruff](https://github.com/astral-sh/ruff) (bugbear and pylint error rules, repository configuration ignored) | reliability | installed |
+| SARIF files | security, reliability | imported with `spokeshave import-sarif`, or placed in `.spokeshave/sarif/` |
+
+**How scanners run:**
+
+- Only scanners that read source text run: none of them loads code or plugins from the repository.
+- A scanner is found on `PATH`, or at a path in the environment
+  (`SPOKESHAVE__TOOLS__GITLEAKS=/opt/bin/gitleaks`). Repository configuration cannot name one, and a
+  program inside the repository runs only from a location git ignores, such as `.venv/`.
+- Scanners read a temporary tree of the files in scope, so dependencies, build output and files
+  outside the scope are skipped. Gitleaks reads every file git knows.
+- Scanners use Spokeshave's settings, not the repository's: `.gitleaks.toml`, `.gitleaksignore`,
+  `.semgrepignore`, `.bandit` and Ruff's configuration are ignored, and so are inline
+  suppressions (`# nosec`, `# noqa`, `nosemgrep`, `gitleaks:allow`). Accept a finding with
+  `spokeshave triage`, which records why.
+- Opengrep and Semgrep run with metrics off and only the local rule files you list; when Opengrep
+  is installed and enabled, it runs instead of Semgrep. Rule IDs do not depend on where the rule
+  files are.
+- Ruff reports every result as an error; Spokeshave rates them `low`, and `medium` for pylint
+  errors, a `return` in `finally` and a closure over a loop variable.
+
+Tools that would execute repository code (ESLint, Clippy, golangci-lint plugins, RuboCop plugins,
+SpotBugs) are import-only: run them in your own build and import their SARIF.
+
+`spokeshave ratings` lists the scanners that ran and the ones that are missing. Choose scanners with
+`security.scanners` and `reliability.scanners`.
+
+**Imported SARIF:**
+
+- Results that are not failures (`kind` other than `fail`, `baselineState` `absent`) are skipped.
+- Relative paths whose base is a CI checkout directory are read as relative to the repository root.
+- Results outside the repository and malformed parts of a file are skipped with a note.
+- Gitleaks results become `security/secret` findings.
+- `spokeshave import-sarif` stores only what Spokeshave reads: no messages, snippets, code flows
+  or fixes, so no source code or secret is kept.
+
+`findings --format sarif` and `check --out report.sarif` write one run per tool, with CWE tags and
+`security-severity` on security rules, for code scanning.
+
+## Built-in rules
+
+The built-in rules favour precision over recall. They match single lines of code, skipping comments
+and blank lines.
+
+| Rule | CWE | Severity | Languages |
+|---|---|---|---|
+| `security/spokeshave/hardcoded-credential` | 798 | high | all |
+| `security/spokeshave/weak-hash` | 328 | medium | Python, JavaScript, TypeScript, Java, Kotlin, Go, C# |
+| `security/spokeshave/tls-verification-disabled` | 295 | high | Python, JavaScript, TypeScript, Go, Java, Kotlin, C# |
+| `security/spokeshave/command-injection` | 78 | high | Python, JavaScript, TypeScript, Go |
+| `security/spokeshave/code-injection` | 95 | high | Python, JavaScript, TypeScript |
+| `security/spokeshave/sql-injection` | 89 | high | Python, JavaScript, TypeScript, Java, Kotlin, Go |
+| `security/spokeshave/unsafe-deserialization` | 502 | high | Python, Java, Kotlin |
+| `security/spokeshave/debug-enabled` | 489 | medium | Python |
+| `reliability/spokeshave/bare-except` | 396 | low | Python |
+| `reliability/spokeshave/mutable-default-argument` | 1188 | low | Python |
+| `reliability/spokeshave/swallowed-exception` | 390 | low | Python, JavaScript, TypeScript |
+
+`spokeshave explain <rule>` shows a rule's definition and how to fix it.
+
+The severities above are used until findings get their score from the CWE benchmark
+([SPEC §9.3.3](SPEC.md#933-severity), milestone M4, part 2).
+
+A hard-coded credential is flagged only when all of these hold:
+
+- the value is assigned to a name like `password`, `secret`, `api_key` or `token`, also with a
+  type (`password: str = …`) or a `$` or `@` sigil;
+- the name does not end in a word for where or how a credential is used (`_url`, `_path`,
+  `_file`, `_name`, `_header`, `_pattern`, `_template`, `_arn`, `_id` and similar);
+- the value is at least 8 characters, without spaces (a value with spaces is far more often a
+  sentence than a credential);
+- the value is not a placeholder, a path, a URL, a pattern or a template;
+- the value contains a digit, or a symbol other than `-` and `_`.
+
+A swallowed exception (`except KeyError: pass`) is not flagged when a comment on the line says why.
+
+## Scope
+
+Findings come from production and test code, plus the files matching `security.include` (or
+`reliability.include`), minus those matching `security.exclude`. Imported results may also point
+at other files git knows, such as Dockerfiles and infrastructure code. Secrets are reported in
+every file git knows, minus `security.exclude`.
+
+Disable rules with `security.disabled_rules`. List rules in `security.enabled_rules` to keep only
+those. Rules are filtered before findings of different tools are merged, so disabling one tool's
+rule never hides another tool's finding. Only findings of different tools merge; when one of them
+is a secret, the merged finding is `security/secret`.
+
+## In the change check
+
+`spokeshave check --models security,reliability` does three things:
+
+- It runs the built-in rules on both versions of the changed files.
+- It reports findings on changed lines as `introduced`, unless the base version has the same
+  finding on an identical line; and base findings as `fixed` only when no identical line still has
+  them.
+- It looks for secrets on the changed lines of the version it judges (the working tree, the index
+  with `--staged`, or the pushed commit in the pre-push hook) and in the change's commits.
+
+The verdict fails when an introduced finding is more severe than `objectives.security_max_severity`
+(or `reliability_max_severity`), and always fails when a secret is introduced. Secrets are never
+shown, only the rule that matched and where.
+
+## Rating
+
+The rating looks at the highest severity of open findings (`RAW`, `REFINED`, `WILL_FIX`, after
+triage) per category of the security model ([SPEC §9.3.4](SPEC.md#934-security-rating)). Until findings carry
+categories (milestone M4, part 2), they all count as one category.

@@ -13,7 +13,12 @@ from spokeshave.config import Config
 from spokeshave.model import load_model
 from spokeshave.scope import ScopeRules, classify
 
-GITIGNORE_ENTRIES = (".spokeshave/reports/", ".spokeshave/handovers/", ".spokeshave/cache/")
+GITIGNORE_ENTRIES = (
+    ".spokeshave/reports/",
+    ".spokeshave/handovers/",
+    ".spokeshave/cache/",
+    ".spokeshave/sarif/",
+)
 GITATTRIBUTES_ENTRY = ".spokeshave/triage.jsonl merge=union"
 CONFIG_TEMPLATE = """\
 # Spokeshave configuration. Every key is optional; see docs/SPEC.md §14 for all of them.

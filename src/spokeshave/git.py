@@ -92,6 +92,20 @@ def rev_exists(repo: Path, rev: str) -> bool:
     return True
 
 
+def is_ignored(repo: Path, path: str) -> bool:
+    """Whether git ignores an untracked path (tracked files are never ignored). `check-ignore`
+    takes plain paths, so it runs without the global `--literal-pathspecs`."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), "check-ignore", "-q", "--", path],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
 def head(repo: Path) -> str | None:
     """Return the commit id of ``HEAD``, or ``None`` in a repository without commits."""
     if not rev_exists(repo, "HEAD"):

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from spokeshave import __version__, architecture, architecture_rules, git, history
+from spokeshave import findings_models as findings_models_module
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
@@ -23,12 +24,14 @@ from spokeshave.analysis import (
 )
 from spokeshave.architecture import ArchitectureResult, Settings
 from spokeshave.config import Config
-from spokeshave.findings import SCHEMA_VERSION, Finding
+from spokeshave.findings import SCHEMA_VERSION, SEVERITIES, Finding
+from spokeshave.findings_models import ModelFindings
 from spokeshave.maintainability import MaintainabilityRatings
 from spokeshave.model import Model
 from spokeshave.rating import PERCENT
 from spokeshave.report import star_text
 from spokeshave.scope import Category
+from spokeshave.security import FINDINGS_MODELS, OPEN_STATUSES
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,7 @@ class SystemResult:
     findings: list[Finding]
     repo: Path | None = None
     config: Config | None = None
+    models: dict[str, ModelFindings] = field(default_factory=dict)
 
     @cached_property
     def architecture(self) -> ArchitectureResult | None:
@@ -77,9 +81,20 @@ def architecture_rules_of(config: Config) -> list[architecture_rules.Rule]:
     )
 
 
-def analyse_repository(repo: Path, config: Config, model: Model) -> SystemResult:
-    """Analyse every file of the working tree."""
+def analyse_repository(
+    repo: Path,
+    config: Config,
+    model: Model,
+    *,
+    findings_models: tuple[str, ...] = FINDINGS_MODELS,
+) -> SystemResult:
+    """Analyse every file of the working tree. `findings_models` chooses which findings-based
+    models (security, reliability) run: they can run external scanners."""
     snapshot = working_snapshot(repo, config, model)
+    models = {
+        name: findings_models_module.analyse(repo, config, snapshot, name)
+        for name in findings_models
+    }
     rules = architecture_rules_of(config)
     findings = [
         *unit_findings(snapshot),
@@ -88,11 +103,14 @@ def analyse_repository(repo: Path, config: Config, model: Model) -> SystemResult
         *independence_findings(snapshot),
         *entanglement_findings(snapshot),
         *architecture_rules.findings(snapshot.graph(), rules, snapshot.component_of),
+        *(finding for result in models.values() for finding in result.findings),
     ]
     findings.sort(
         key=lambda f: (-(f.weight or 0.0), f.location.path, f.location.start_line, f.rule)
     )
-    return SystemResult(snapshot, git.head(repo), snapshot.ratings(), findings, repo, config)
+    return SystemResult(
+        snapshot, git.head(repo), snapshot.ratings(), findings, repo, config, models
+    )
 
 
 def architecture_settings(config: Config) -> Settings:
@@ -139,6 +157,21 @@ def ratings_dict(result: SystemResult) -> dict[str, Any]:
         },
         "test_code_ratio": result.test_code_ratio,
         "architecture": architecture_dict(result.architecture),
+        **{name: findings_model_dict(found) for name, found in result.models.items()},
+    }
+
+
+def findings_model_dict(result: ModelFindings) -> dict[str, Any]:
+    """A findings-based model's rating, open findings per severity, and what ran."""
+    counts: dict[str, int] = {}
+    for finding in result.findings:
+        if finding.status in OPEN_STATUSES:
+            counts[finding.severity] = counts.get(finding.severity, 0) + 1
+    return {
+        "rating": result.rating,
+        "open_findings": counts,
+        "scanners": result.scanners,
+        "notes": result.notes,
     }
 
 
@@ -173,7 +206,25 @@ def _not_measured(result: SystemResult) -> list[str]:
 
 def render_ratings_text(result: SystemResult) -> str:
     """Ratings for humans."""
-    return _maintainability_text(result) + _architecture_text(result.architecture)
+    return (
+        _maintainability_text(result)
+        + _architecture_text(result.architecture)
+        + "".join(_findings_model_text(found) for found in result.models.values())
+    )
+
+
+def _findings_model_text(result: ModelFindings) -> str:
+    counts = findings_model_dict(result)["open_findings"]
+    levels = ", ".join(f"{counts[level]} {level}" for level in SEVERITIES[::-1] if level in counts)
+    lines = [
+        "",
+        f"{result.model.capitalize()}: {star_text(result.rating)}"
+        + (f"   open: {levels}" if levels else "   no open findings"),
+    ]
+    if result.scanners:
+        lines.append(f"  scanners: {', '.join(result.scanners)}")
+    lines += [f"  {note}" for note in result.notes]
+    return "\n".join(lines) + "\n"
 
 
 def _architecture_text(result: ArchitectureResult | None) -> str:

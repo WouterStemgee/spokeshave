@@ -183,42 +183,88 @@ def _markdown_ratings(result: CheckResult) -> list[str]:
 
 
 def render_sarif(findings: Sequence[Finding]) -> str:
-    """SARIF 2.1.0 for code scanning (SPEC §15)."""
-    used = sorted({finding.rule for finding in findings} | set(RULES))
-    run = {
-        "tool": {
-            "driver": {
-                "name": "spokeshave",
-                "version": __version__,
-                "informationUri": "https://github.com/WouterStemgee/spokeshave",
-                "rules": [_sarif_rule(rule_id) for rule_id in used],
-            }
-        },
-        "results": [_sarif_result(finding, used) for finding in ordered(findings)],
-    }
+    """SARIF 2.1.0 for code scanning (SPEC §15): one run per tool, rules with help text, CWE tags
+    and `security-severity` for security findings, Spokeshave fingerprints in
+    `partialFingerprints`."""
+    by_tool: dict[str, list[Finding]] = {"spokeshave": []}
+    for finding in ordered(findings):
+        by_tool.setdefault(_tool_of(finding), []).append(finding)
+    runs = [_sarif_run(tool, found) for tool, found in by_tool.items()]
     document = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [run],
+        "runs": runs,
     }
     return json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def _sarif_rule(rule_id: str) -> dict[str, Any]:
-    rule = RULES.get(rule_id)
-    if rule is None:
-        return {"id": rule_id}
+def _tool_of(finding: Finding) -> str:
+    """The engine that produced a finding: the second part of a findings-model rule ID."""
+    if finding.rule == "security/secret":
+        return "gitleaks"
+    if finding.model in ("security", "reliability"):
+        return finding.rule.split("/")[1]
+    return "spokeshave"
+
+
+def _sarif_run(tool: str, findings: list[Finding]) -> dict[str, Any]:
+    own = tool == "spokeshave"
+    used = sorted({finding.rule for finding in findings} | (set(RULES) if own else set()))
+    driver: dict[str, Any] = {"name": tool, "rules": [_sarif_rule(rule, findings) for rule in used]}
+    if own:
+        driver["version"] = __version__
+        driver["informationUri"] = "https://github.com/WouterStemgee/spokeshave"
     return {
-        "id": rule.rule_id,
-        "name": rule.title.replace(" ", ""),
-        "shortDescription": {"text": rule.title},
-        "fullDescription": {"text": rule.definition},
-        "help": {"text": rule.guidance},
+        "tool": {"driver": driver},
+        "results": [_sarif_result(finding, used) for finding in findings],
     }
+
+
+# The middle of each CVSS band, for code scanning's `security-severity`.
+_SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "2.0"}
+
+
+def _sarif_rule(rule_id: str, findings: list[Finding]) -> dict[str, Any]:
+    rule = RULES.get(rule_id)
+    own = [finding for finding in findings if finding.rule == rule_id]
+    entry: dict[str, Any] = {"id": rule_id}
+    if rule is not None:
+        entry |= {
+            "name": rule.title.replace(" ", ""),
+            "shortDescription": {"text": rule.title},
+            "fullDescription": {"text": rule.definition},
+            "help": {"text": rule.guidance},
+        }
+    elif own:
+        entry["shortDescription"] = {"text": own[0].message}
+        guidance = next((finding.tool_guidance for finding in own if finding.tool_guidance), None)
+        if guidance:
+            entry["help"] = {"text": guidance}
+    cwes = sorted({cwe for finding in own for cwe in finding.cwe})
+    tags = [*(["security"] if rule_id.startswith("security/") else []), *map(_cwe_tag, cwes)]
+    properties: dict[str, Any] = {"tags": tags} if tags else {}
+    if rule_id.startswith("security/") and own:
+        worst = max((finding.severity for finding in own), key=severity_rank)
+        if worst in _SECURITY_SEVERITY:
+            properties["security-severity"] = _SECURITY_SEVERITY[worst]
+    if properties:
+        entry["properties"] = properties
+    return entry
+
+
+def _cwe_tag(cwe: int) -> str:
+    return f"external/cwe/cwe-{cwe}"
 
 
 def _sarif_result(finding: Finding, rules: list[str]) -> dict[str, Any]:
     location = finding.location
+    properties: dict[str, Any] = {
+        "severity": finding.severity,
+        "change": finding.change,
+        "property": finding.prop,
+    }
+    if finding.cwe:
+        properties["tags"] = [_cwe_tag(cwe) for cwe in finding.cwe]
     return {
         "ruleId": finding.rule,
         "ruleIndex": rules.index(finding.rule),
@@ -233,11 +279,7 @@ def _sarif_result(finding: Finding, rules: list[str]) -> dict[str, Any]:
             }
         ],
         "partialFingerprints": {"spokeshave/v1": finding.fingerprint},
-        "properties": {
-            "severity": finding.severity,
-            "change": finding.change,
-            "property": finding.prop,
-        },
+        "properties": properties,
     }
 
 

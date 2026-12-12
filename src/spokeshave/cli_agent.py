@@ -95,11 +95,18 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     finding = findings.get(args.finding_id)
     if finding is None:
         raise CommandError(f"no current finding with id {args.finding_id}")
+    try:
+        actor = git.author_identity(repo)
+    except git.GitError as error:
+        raise CommandError(
+            "git has no author identity; set user.name and user.email, which the ledger "
+            "records as the decision's author"
+        ) from error
     decision = Decision(
         fingerprint=finding.fingerprint,
         rule=finding.rule,
         status=args.status,
-        actor=git.author_identity(repo),
+        actor=actor,
         timestamp=now(),
         remark=args.remark,
         evidence=args.evidence,

@@ -8,6 +8,28 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- Security and reliability (milestone M4, part 1):
+  - built-in rules for hard-coded credentials, weak hashes, disabled TLS verification, command,
+    code and SQL injection, unsafe deserialization, debug mode, and three reliability defects;
+  - scanner adapters for Gitleaks (secrets), Bandit, Opengrep or Semgrep (your rule files) and
+    Ruff;
+  - SARIF import (`spokeshave import-sarif`, `.spokeshave/sarif/`) with CWE classification and
+    suppressions;
+  - cross-tool deduplication and the security and reliability ratings;
+  - `findings --model`;
+  - security and reliability verdicts in the change check (a secret always fails it);
+  - the MCP tools `security_get_findings` and `reliability_get_findings`, and security findings
+    in `guardrails_quality_check`.
+  See `docs/security.md`.
+
+### Changed
+
+- **Breaking:** `[tools]` can no longer be set in repository configuration; give scanner paths in
+  the environment (`SPOKESHAVE__TOOLS__<NAME>`). A repository can no longer choose which program
+  Spokeshave runs.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

@@ -133,6 +133,11 @@ def quoted(text: str | None) -> str | None:
     return '"""' + capped.replace('"""', '\\"\\"\\"') + '"""'
 
 
+def register(rule: Rule) -> None:
+    """Add a rule's documentation (`spokeshave explain`, guidance in reports)."""
+    RULES.setdefault(rule.rule_id, rule)
+
+
 def severity_for_risk(risk: Risk) -> str:
     """Maintainability severity from a risk category (SPEC §10.1)."""
     return _SEVERITY_OF_RISK.get(risk, "information")
@@ -183,11 +188,17 @@ class Finding:
     status: str = "RAW"
     related: tuple[Location, ...] = field(default=())
     remark: str | None = None
+    cwe: tuple[int, ...] = ()
+    categories: tuple[str, ...] = ()
+    tool: str = "spokeshave"
+    tool_guidance: str | None = None  # an external rule's help text, quoted when shown
 
     @property
     def guidance(self) -> str:
         rule = RULES.get(self.rule)
-        return rule.guidance if rule else ""
+        if rule is not None:
+            return rule.guidance
+        return quoted(self.tool_guidance) or ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise in the JSON schema of SPEC §10.1."""
@@ -207,8 +218,14 @@ class Finding:
             "message": self.message,
             "guidance": self.guidance,
             "change": self.change,
-            "source": {"tool": "spokeshave", "version": __version__},
-            "classification": {"cwe": [], "categories": []},
+            "source": {
+                "tool": self.tool,
+                "version": __version__ if self.tool == "spokeshave" else None,
+            },
+            "classification": {
+                "cwe": [f"CWE-{number}" for number in self.cwe],
+                "categories": list(self.categories),
+            },
             "remark": quoted(self.remark),
         }
 

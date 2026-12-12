@@ -12,7 +12,7 @@ from spokeshave import git
 from spokeshave.architecture import PathNotFoundError
 from spokeshave.change import MODELS, detect_change, run_check
 from spokeshave.config import Config, load_config
-from spokeshave.findings import Finding
+from spokeshave.findings import Finding, severity_rank
 from spokeshave.languages import language_for
 from spokeshave.mcp import Tool, ToolError
 from spokeshave.mcp_architecture import architecture_tools
@@ -26,6 +26,7 @@ from spokeshave.queries import (
     triaged,
 )
 from spokeshave.report import render_json
+from spokeshave.security import FINDINGS_MODELS, OPEN_STATUSES
 from spokeshave.system import analyse_repository
 from spokeshave.triage import (
     Decision,
@@ -85,6 +86,8 @@ def tools_for(repo: Path, client: Callable[[], str] = lambda: "mcp") -> list[Too
         _findings_tool(context),
         _get_finding_tool(context),
         _update_finding_tool(context),
+        _findings_model_tool(context, "security"),
+        _findings_model_tool(context, "reliability"),
         *architecture_tools(repo),
     ]
     return [replace(tool, handler=_stamped(repo, tool.handler)) for tool in tools]
@@ -126,8 +129,7 @@ def _guardrails_tool(context: _Context) -> Tool:
             "base": result.base,
             "passed": result.passed,
             "maintainability": [_finding_summary(finding) for finding in result.findings],
-            "security": [],
-            "notes": ["security rules arrive in a later release"],
+            "security": [_finding_summary(finding) for finding in result.security],
         }
 
     schema = _schema({"filename": _STRING, "code_snippet": _STRING}, ("filename", "code_snippet"))
@@ -167,7 +169,7 @@ def _check_tool(context: _Context) -> Tool:
 def _ratings_tool(context: _Context) -> Tool:
     def handler(arguments: dict[str, Any]) -> dict[str, Any]:
         config = context.config()
-        result = analyse_repository(context.repo, config, context.model(config))
+        result = analyse_repository(context.repo, config, context.model(config), findings_models=())
         payload = {
             "model": result.snapshot.model.label,
             "revision": result.revision,
@@ -196,7 +198,8 @@ def _findings_tool(context: _Context) -> Tool:
         if prop not in PROPERTIES:
             raise ToolError(f"system_property must be one of {', '.join(PROPERTIES)}")
         statuses = tuple(arguments.get("status") or DEFAULT_STATUSES)
-        findings = [f for f in _all_findings(context) if f.prop == prop and f.status in statuses]
+        found = _all_findings(context, models=())
+        findings = [f for f in found if f.prop == prop and f.status in statuses]
         technology = arguments.get("technology")
         if technology:
             findings = [f for f in findings if _language(context, f) == technology]
@@ -283,11 +286,67 @@ def _update_finding_tool(context: _Context) -> Tool:
     return Tool("update_finding", "Update finding", description, schema, handler, read_only=False)
 
 
-def _all_findings(context: _Context, *, reconcile: bool = False) -> list[Finding]:
+SEVERITY_LEVELS = ("information", "low", "medium", "high", "critical")
+FINDINGS_LIMIT = 100
+
+
+def _findings_model_tool(context: _Context, model: str) -> Tool:
+    def handler(arguments: dict[str, Any]) -> dict[str, Any]:
+        minimum = arguments.get("severity_min") or "low"
+        if minimum not in SEVERITY_LEVELS:
+            raise ToolError(f"severity_min must be one of {', '.join(SEVERITY_LEVELS)}")
+        statuses = arguments.get("status") or list(OPEN_STATUSES)
+        prefix = (
+            _relative(context.repo, arguments["path_prefix"])
+            if arguments.get("path_prefix")
+            else None
+        )
+        limit = arguments.get("limit") or 25
+        if not isinstance(limit, int) or not 1 <= limit <= FINDINGS_LIMIT:
+            raise ToolError(f"limit must be between 1 and {FINDINGS_LIMIT}")
+        findings = [
+            finding
+            for finding in _all_findings(context, models=(model,))
+            if finding.model == model
+            and finding.status in statuses
+            and severity_rank(finding.severity) >= severity_rank(minimum)
+            and (prefix is None or finding.location.path.startswith(prefix))
+        ]
+        findings.sort(
+            key=lambda f: (-severity_rank(f.severity), f.location.path, f.location.start_line)
+        )
+        return {
+            "model": model,
+            "total": len(findings),
+            "truncated": len(findings) > limit,
+            "findings": [_finding_summary(finding) for finding in findings[:limit]],
+        }
+
+    schema = _schema(
+        {
+            "severity_min": {"type": "string", "enum": list(SEVERITY_LEVELS), "default": "low"},
+            "path_prefix": _STRING,
+            "limit": {"type": "integer", "minimum": 1, "maximum": FINDINGS_LIMIT, "default": 25},
+            "status": {"type": "array", "items": _STRING},
+        }
+    )
+    description = (
+        f"Open {model} findings ranked by severity, with CWE and location: from Spokeshave's "
+        "built-in rules, the installed scanners and imported SARIF. Each has an id for "
+        "get_finding and update_finding."
+    )
+    return Tool(
+        f"{model}_get_findings", f"{model.capitalize()} findings", description, schema, handler
+    )
+
+
+def _all_findings(
+    context: _Context, *, reconcile: bool = False, models: tuple[str, ...] = FINDINGS_MODELS
+) -> list[Finding]:
     """Current findings with triage applied; `reconcile` (write tools only) first records
     `FIXED` for triaged findings that are gone."""
     config = context.config()
-    result = analyse_repository(context.repo, config, context.model(config))
+    result = analyse_repository(context.repo, config, context.model(config), findings_models=models)
     if reconcile:
         record_fixed(context.repo, result)
     return triaged(context.repo, result)
@@ -321,6 +380,8 @@ def _finding_summary(finding: Finding) -> dict[str, Any]:
         "message",
         "guidance",
         "change",
+        "classification",
+        "source",
     )
     return {"id": finding.fingerprint, **{key: data[key] for key in keep}}
 

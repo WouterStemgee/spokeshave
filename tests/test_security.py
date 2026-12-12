@@ -1,0 +1,252 @@
+"""Security and reliability: SARIF import, ratings, scanners and the change check (SPEC §9.3)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from conftest import GitRepo, write
+from spokeshave.change import detect_change, run_check
+from spokeshave.cli import EXIT_OK, main
+from spokeshave.config import load_config
+from spokeshave.findings import Finding, Location
+from spokeshave.model import load_model
+from spokeshave.sarif import SarifError, import_findings, load
+from spokeshave.security import deduplicated, rating
+
+
+def _sarif(
+    results: list[dict[str, Any]], rules: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    return {
+        "version": "2.1.0",
+        "runs": [
+            {"tool": {"driver": {"name": "Semgrep OSS", "rules": rules or []}}, "results": results}
+        ],
+    }
+
+
+def _result(rule: str, uri: str, line: int, **extra: Any) -> dict[str, Any]:
+    location = {
+        "physicalLocation": {"artifactLocation": {"uri": uri}, "region": {"startLine": line}}
+    }
+    return {
+        "ruleId": rule,
+        "locations": [location],
+        "message": {"text": "matched: secret()"},
+        **extra,
+    }
+
+
+RULES = [
+    {
+        "id": "py.sqli",
+        "shortDescription": {"text": "Formatted SQL query"},
+        "properties": {"tags": ["CWE-89: SQL Injection"], "security-severity": "8.1"},
+    }
+]
+
+
+def test_sarif_results_become_findings_with_rule_text_cwe_and_severity(tmp_path: Path) -> None:
+    data = _sarif([_result("py.sqli", "app/db.py", 3)], RULES)
+
+    [finding] = import_findings(data, "security", tmp_path, lambda path: ["a", "b", "query(x)"])
+
+    assert finding.rule == "security/opengrep/py.sqli"
+    assert finding.cwe == (89,)
+    assert finding.severity == "high"
+    assert "Formatted SQL query" in finding.message
+    assert "secret()" not in finding.message  # result messages can quote code (SPEC §16.5)
+
+
+def test_sarif_outside_the_repository_is_dropped_and_suppressions_accepted(tmp_path: Path) -> None:
+    suppressed = _result(
+        "py.sqli", "app/a.py", 1, suppressions=[{"kind": "inSource", "justification": "ok"}]
+    )
+    data = _sarif(
+        [
+            _result("py.sqli", "../etc/passwd", 1),
+            _result("py.sqli", "https://x/y.py", 1),
+            suppressed,
+        ],
+        RULES,
+    )
+
+    found = import_findings(data, "security", tmp_path, lambda path: [""])
+
+    assert [(f.location.path, f.status) for f in found] == [("app/a.py", "ACCEPTED")]
+
+
+@pytest.mark.parametrize("text", ["not json", '{"runs": 1}', '{"version": "1.0", "runs": []}'])
+def test_invalid_sarif_is_rejected(text: str) -> None:
+    with pytest.raises(SarifError):
+        load(text)
+
+
+def _finding(severity: str, category: str | None = None, **extra: Any) -> Finding:
+    return Finding(
+        f"sha256:{severity}{category}",
+        "security/x",
+        "security",
+        None,
+        severity,
+        Location("a.py", 1, 1),
+        "m",
+        categories=(category,) if category else (),
+        **extra,
+    )
+
+
+@pytest.mark.parametrize(
+    ("severities", "expected"),
+    [
+        ([], 5.5),
+        (["information"], 5.5),
+        (["medium", "medium"], 4.5),
+        (["high"], 3.5),
+        (["critical"], 2.5),
+    ],
+)
+def test_security_rating_table(severities: list[str], expected: float) -> None:
+    assert (
+        rating([_finding(level, str(index)) for index, level in enumerate(severities)]) == expected
+    )
+
+
+def test_triaged_findings_do_not_count_for_the_rating() -> None:
+    assert rating([_finding("critical", status="ACCEPTED")]) == 5.5
+
+
+def test_tools_reporting_the_same_cwe_on_the_same_line_merge() -> None:
+    first = _finding("medium", cwe=(89,), tool="bandit")
+    second = Finding(
+        "sha256:0",
+        "security/opengrep/x",
+        "security",
+        None,
+        "high",
+        Location("a.py", 1, 1),
+        "m",
+        cwe=(89,),
+        tool="opengrep",
+    )
+    [merged] = deduplicated([first, second])
+    assert merged.fingerprint == "sha256:0"
+    assert merged.severity == "high"
+    assert merged.tool == "bandit, opengrep"
+
+
+def _check(repo: Path, models: tuple[str, ...]):  # type: ignore[no-untyped-def]
+    config = load_config(repo, environ={})
+    return run_check(
+        repo, config, load_model(), detect_change(repo, "main", staged=False), models=models
+    )
+
+
+def test_the_change_check_reports_introduced_security_findings(git_repo: GitRepo) -> None:
+    repo = git_repo({"app.py": "import hashlib\n\n\ndef digest(data):\n    return data\n"})
+    write(repo, {"app.py": "import hashlib\n\n\ndef digest(data):\n    return hashlib.md5(data)\n"})
+
+    result = _check(repo, ("security",))
+
+    assert [(f.rule, f.change) for f in result.findings] == [
+        ("security/spokeshave/weak-hash", "introduced")
+    ]
+    verdict = result.verdicts[0]
+    assert (verdict.model, verdict.status, verdict.failed) == ("security", "worsened", False)
+
+
+def test_existing_findings_are_not_introduced_and_removed_ones_are_fixed(git_repo: GitRepo) -> None:
+    repo = git_repo({"app.py": "import hashlib\n\nA = hashlib.md5(b'x')\nB = 1\n"})
+    write(repo, {"app.py": "import hashlib\n\nB = 2\n"})
+
+    result = _check(repo, ("security",))
+
+    assert result.findings == []
+    assert [(f.rule, f.change) for f in result.resolved] == [
+        ("security/spokeshave/weak-hash", "fixed")
+    ]
+
+
+def test_a_finding_above_the_objective_fails_the_verdict(git_repo: GitRepo) -> None:
+    repo = git_repo(
+        {"app.py": "x = 1\n", "spokeshave.toml": '[objectives]\nsecurity_max_severity = "medium"\n'}
+    )
+    write(repo, {"app.py": "import requests\n\nrequests.get('https://x', verify=False)\n"})
+
+    verdict = _check(repo, ("security",)).verdicts[0]
+
+    assert verdict.failed is True
+
+
+@pytest.mark.skipif(shutil.which("gitleaks") is None, reason="gitleaks is not installed")
+def test_a_secret_in_the_change_always_fails(git_repo: GitRepo) -> None:
+    repo = git_repo({"app.py": "x = 1\n"})
+    # Assembled at run time so the repository never holds anything shaped like a real key.
+    fake = "sk_" + "live_" + "51H8xYz" + "AbCdEfGhIjKlMnOpQr"
+    write(repo, {"app.py": f'STRIPE = "{fake}"\n'})
+
+    result = _check(repo, ("security",))
+
+    assert "security/secret" in [f.rule for f in result.findings]
+    assert result.verdicts[0].failed is True
+    assert fake not in json.dumps([f.to_dict() for f in result.findings])
+
+
+def test_import_sarif_and_list_security_findings(
+    git_repo: GitRepo, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = git_repo({"app/db.py": "def q(x):\n    return x\n"})
+    report = tmp_path / "scan.sarif"
+    report.write_text(
+        json.dumps(_sarif([_result("py.sqli", "app/db.py", 2)], RULES)), encoding="utf-8"
+    )
+
+    assert main(["-C", str(repo), "import-sarif", str(report)]) == EXIT_OK
+    capsys.readouterr()
+    assert main(["-C", str(repo), "findings", "--model", "security", "--format", "json"]) == EXIT_OK
+
+    found = json.loads(capsys.readouterr().out)
+    assert [f["rule"] for f in found] == ["security/opengrep/py.sqli"]
+    assert found[0]["classification"]["cwe"] == ["CWE-89"]
+
+
+def test_mcp_security_findings_and_guardrails(git_repo: GitRepo) -> None:
+    from spokeshave.mcp import repository_server  # noqa: PLC0415
+
+    repo = git_repo(
+        {"app.py": "import pickle\n\n\ndef load(blob):\n    return pickle.loads(blob)\n"}
+    )
+    server = repository_server(repo)
+
+    def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        response = server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            }
+        )
+        assert response is not None
+        result: dict[str, Any] = response["result"]["structuredContent"]
+        return result
+
+    listed = call("security_get_findings", {"severity_min": "medium"})
+    guard = call(
+        "guardrails_quality_check",
+        {"filename": "new.py", "code_snippet": "import os\nos.system('rm ' + name)\n"},
+    )
+
+    assert [f["rule"] for f in listed["findings"]] == ["security/spokeshave/unsafe-deserialization"]
+    assert guard["passed"] is False
+    assert [f["rule"] for f in guard["security"]] == ["security/spokeshave/command-injection"]
+
+
+def test_explain_knows_the_built_in_rules(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["explain", "security/spokeshave/sql-injection"]) == EXIT_OK
+    assert "parameterised" in capsys.readouterr().out
