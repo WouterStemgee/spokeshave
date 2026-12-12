@@ -18,5 +18,5 @@
       "parameters": 1
     }
   ],
-  "note": "The `<?php` open tag is not code. Lizard counts `$amount, $force = false` as one parameter; Spokeshave counts the declared `$variables` (SPEC \u00a78)."
+  "note": "The `<?php` open tag is not code. Lizard counts `$amount, $force = false` as one parameter; Spokeshave counts the declared parameters from the source, the top-level parts of the parameter list with literals and comments blanked (SPEC §8)."
 }

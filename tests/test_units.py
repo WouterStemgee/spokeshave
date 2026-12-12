@@ -103,3 +103,44 @@ def test_scala_methods_end_at_their_own_brace() -> None:
     assert (units["outer"].end_line, units["outer"].loc) == (11, 8)
     assert (units["inner"].start_line, units["inner"].end_line, units["inner"].loc) == (3, 5, 3)
     assert (units["next"].start_line, units["next"].end_line) == (13, 15)
+
+
+@pytest.mark.parametrize(
+    ("signature", "count"),
+    [
+        ("function f($a = <<<'EOT'\nhello $name\nEOT, $b = 1)", 2),  # nowdoc text is not code
+        ("function g($é, $b,)", 2),  # non-ASCII names; a trailing comma
+        ("function h(array $o = ['a' => 1, 'b' => 2], ?int ...$rest)", 2),
+        ("function k()", 0),
+    ],
+)
+def test_php_parameter_lists(signature: str, count: int) -> None:
+    code = f"<?php\n{signature} {{\n  return 1;\n}}\n"
+
+    assert [unit.parameters for unit in extract("a.php", code).units] == [count]
+
+
+def test_scala_expression_bodies_end_before_the_next_definition() -> None:
+    code = (
+        "object A {\n"
+        "  def f(c: Boolean): Int = if (c) {\n"
+        "    1\n"
+        "  } else {\n"
+        "    2\n"
+        "  }\n"
+        "\n"
+        "  def p(x: Int) {\n"
+        "    println(x)\n"
+        "  }\n"
+        "  def m(x: Int) = x match {\n"
+        '    case 1 => "a"\n'
+        '    case _ => "b"\n'
+        "  }\n"
+        "  def h(f: Int => Int): Int => Int = { y =>\n"
+        "    f(y)\n"
+        "  }\n"
+        "}\n"
+    )
+    ends = {unit.name: (unit.start_line, unit.end_line) for unit in extract("A.scala", code).units}
+
+    assert ends == {"f": (2, 6), "p": (8, 10), "m": (11, 14), "h": (15, 17)}

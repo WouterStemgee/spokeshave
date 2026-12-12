@@ -18,5 +18,5 @@
       "parameters": 1
     }
   ],
-  "note": "Lizard ends a Scala method on the line of the next token (the next definition or the closing brace of the type); Spokeshave ends it at its own closing brace, or for an expression body on the last code line before."
+  "note": "Lizard ends a Scala method on the line of the next token (the next definition or the closing brace of the type); Spokeshave ends a braced body (`= {` or procedure syntax) at its own closing brace, and an expression body on the last code line before the next definition."
 }
