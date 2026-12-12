@@ -11,6 +11,7 @@ import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 _BASE_CANDIDATES = ("origin/main", "origin/master", "main", "master")
@@ -19,6 +20,11 @@ _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 # Diffs must look the same whatever the user's git configuration says.
 _DIFF_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "-M50%")
 _GLOBAL_OPTIONS = ("--literal-pathspecs", "-c", "core.quotePath=false", "-c", "color.ui=never")
+
+
+class PartialCloneError(RuntimeError):
+    """A partial clone that git could only read by downloading objects. Not a `GitError`, so no
+    caller takes it for a missing revision."""
 
 
 class GitError(RuntimeError):
@@ -54,10 +60,16 @@ class Diff:
         return ["--cached", base] if self.staged else [base]
 
 
+# Git never fetches missing objects of a partial clone on Spokeshave's behalf: reading a revision
+# stays local (SPEC §16.2). A git without the switch refuses to run in a partial clone.
+OFFLINE = {"GIT_NO_LAZY_FETCH": "1"}
+
+
 def _git(
     repo: Path, *args: str, env: Mapping[str, str] | None = None, stdin: bytes | None = None
 ) -> bytes:
-    environment = {**os.environ, **env} if env else None
+    _refuse_lazy_fetch(str(repo))
+    environment = {**os.environ, **OFFLINE, **(env or {})}
     result = subprocess.run(
         ["git", *_GLOBAL_OPTIONS, "-C", str(repo), *args],
         capture_output=True,
@@ -99,6 +111,15 @@ def committed_at(repo: Path, rev: str = "HEAD") -> str | None:
     return _text(repo, "log", "-1", "--format=%cI", rev).strip() or None
 
 
+def root_commit(repo: Path, rev: str = "HEAD") -> str | None:
+    """The first root commit of a revision's history (the oldest commit without parents, by
+    hash order when there are several): it identifies the repository across clones."""
+    if not rev_exists(repo, rev):
+        return None
+    roots = _text(repo, "rev-list", "--max-parents=0", rev).split()
+    return min(roots) if roots else None
+
+
 def line_times(repo: Path, path: str, lines: list[int]) -> dict[int, int]:
     """The committer time (Unix seconds) of the commit that last changed each line of a working
     tree file; uncommitted lines get the current time. Lines git cannot blame are left out."""
@@ -128,6 +149,55 @@ def line_times(repo: Path, path: str, lines: list[int]) -> dict[int, int]:
 _BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ (\d+)")
 
 
+@cache
+def _refuse_lazy_fetch(repo: str) -> None:
+    """In a partial clone, a git that cannot switch lazy fetching off would download missing
+    objects to read them: refuse instead."""
+    if _is_partial(repo) and not _can_stay_offline():
+        raise PartialCloneError(
+            "this is a partial clone, and this git cannot read it without downloading missing "
+            "objects (git --no-lazy-fetch is not supported); upgrade git, or analyse a full clone"
+        )
+
+
+def _is_partial(repo: str) -> bool:
+    """A partial clone: a promisor remote, `extensions.partialClone`, or promisor packs."""
+    config = subprocess.run(
+        [
+            "git",
+            "-C",
+            repo,
+            "config",
+            "--get-regexp",
+            r"^(extensions\.partialclone|remote\..*\.promisor)$",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    for line in config.stdout.splitlines():
+        key, _, value = line.partition(" ")
+        if key.endswith(".promisor") and value.strip().lower() in ("true", "yes", "on", "1"):
+            return True
+        if key == "extensions.partialclone" and value.strip():
+            return True
+    common = subprocess.run(
+        ["git", "-C", repo, "rev-parse", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    packs = (Path(repo) / common / "objects" / "pack") if common else None
+    return packs is not None and packs.is_dir() and any(packs.glob("*.promisor"))
+
+
+@cache
+def _can_stay_offline() -> bool:
+    """Whether git supports switching lazy fetching off (`--no-lazy-fetch`, `GIT_NO_LAZY_FETCH`)."""
+    probe = subprocess.run(["git", "--no-lazy-fetch", "version"], capture_output=True, check=False)
+    return probe.returncode == 0
+
+
 def is_ignored(repo: Path, path: str) -> bool:
     """Whether git ignores an untracked path (tracked files are never ignored). `check-ignore`
     takes plain paths, so it runs without the global `--literal-pathspecs`."""
@@ -136,6 +206,7 @@ def is_ignored(repo: Path, path: str) -> bool:
             ["git", "-C", str(repo), "check-ignore", "-q", "--", path],
             capture_output=True,
             check=False,
+            env={**os.environ, **OFFLINE},
         )
     except OSError:
         return False
@@ -158,6 +229,11 @@ def default_remote_branch(repo: Path) -> str | None:
     return ref or None
 
 
+def resolve(repo: Path, rev: str) -> str:
+    """The commit a revision names; raises ``GitError`` when it names none."""
+    return _text(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").strip()
+
+
 def resolve_base_ref(repo: Path, configured: str | None) -> str | None:
     """Resolve the base branch (SPEC §7.1). An explicit base that does not exist is an error."""
     if configured:
@@ -170,8 +246,19 @@ def resolve_base_ref(repo: Path, configured: str | None) -> str | None:
 
 
 def has_uncommitted_changes(repo: Path) -> bool:
-    """Whether the working tree or the index differ from `HEAD`, untracked files included."""
-    return bool(_text(repo, "status", "--porcelain", "--untracked-files=normal").strip())
+    """Whether the working tree or the index differ from `HEAD`, untracked files included;
+    Spokeshave's own `.spokeshave/` folder (snapshots, reports) does not count."""
+    lines = _text(repo, "status", "--porcelain", "--untracked-files=normal").splitlines()
+    return any(line.strip() and not _own_output(line) for line in lines)
+
+
+def _own_output(line: str) -> bool:
+    """Spokeshave's own output: untracked files under `.spokeshave/`, and its snapshots. The
+    committed triage ledger and manual findings do count: they change what a snapshot says."""
+    path = line[3:]
+    return (line.startswith("??") and path.startswith(".spokeshave/")) or path.startswith(
+        ".spokeshave/snapshots/"
+    )
 
 
 def is_shallow(repo: Path) -> bool:

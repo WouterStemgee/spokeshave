@@ -15,6 +15,7 @@ from spokeshave import (
     cli_agent,
     cli_architecture,
     cli_findings,
+    cli_reports,
     git,
     open_source,
     report,
@@ -27,11 +28,14 @@ from spokeshave.findings import RULES, UNTRIAGED_MODEL, Finding, severity_rank
 from spokeshave.findings_models import store_sarif
 from spokeshave.grouping import fixed_before
 from spokeshave.model import Model, ModelError, load_model
+from spokeshave.objectives import evaluate
+from spokeshave.prioritise import context_of, prioritised
 from spokeshave.queries import record_fixed, triaged
 from spokeshave.sarif import SarifError
 from spokeshave.security import FINDINGS_MODELS
 from spokeshave.setup import add_agent_instructions, diagnose, initialise
 from spokeshave.system import (
+    SystemResult,
     analyse_repository,
     ratings_dict,
     render_ratings_text,
@@ -90,6 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_simple(commands, "doctor", "show configuration, languages and available capabilities")
     _COMMANDS.update(cli_agent.register(commands))
     cli_architecture.add_parsers(commands)
+    cli_reports.add_parsers(commands)
     return parser
 
 
@@ -135,6 +140,15 @@ def _add_findings(
         "--status", help="comma-separated statuses to show (default: all except FIXED)"
     )
     findings.add_argument("--history", metavar="ID", help="print the triage history of a finding")
+    findings.add_argument(
+        "--rank",
+        choices=("weight", "prioritized"),
+        default="weight",
+        help=(
+            "weight: each model's own order (default); prioritized: all models in one order of "
+            "what to do next (SPEC §9.6.4)"
+        ),
+    )
     return findings
 
 
@@ -148,7 +162,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     _use_utf8_output()
     try:
         return _COMMANDS[args.command](args)
-    except (UsageError, ConfigError, ModelError, git.BaseRefError, cli_agent.CommandError) as error:
+    except (
+        UsageError,
+        ConfigError,
+        ModelError,
+        git.BaseRefError,
+        cli_agent.CommandError,
+        git.PartialCloneError,
+    ) as error:
         print(f"spokeshave: {error}", file=sys.stderr)
         return EXIT_USAGE
     except Exception as error:  # an internal error must still exit with the documented code
@@ -312,9 +333,16 @@ def _cmd_findings(args: argparse.Namespace) -> int:
         trail = [quoted_decision(decision) for decision in history(read(repo), args.history)]
         print(json.dumps(trail, indent=2, sort_keys=True, ensure_ascii=False))
         return EXIT_OK
-    findings = _selected_findings(
-        args, triaged(repo, analyse_repository(repo, config, _model(config)))
-    )
+    result = analyse_repository(repo, config, _model(config))
+    found = triaged(repo, result)
+    if args.rank == "prioritized":
+        found = _prioritised(repo, config, (result, found))
+    _print_findings(repo, _selected_findings(args, found), args)
+    return EXIT_OK
+
+
+def _print_findings(repo: Path, findings: list[Finding], args: argparse.Namespace) -> None:
+    """Findings in the requested format, grouped when asked."""
     if args.group_by and args.format == "sarif":
         raise cli_agent.CommandError("--group-by gives text or JSON; SARIF has no groups")
     if args.group_by:
@@ -331,7 +359,17 @@ def _cmd_findings(args: argparse.Namespace) -> int:
             where = f"{finding.location.path}:{finding.location.start_line}"
             status = "-" if finding.model == UNTRIAGED_MODEL else finding.status
             print(f"{finding.severity:<8} {status:<14} {where} {finding.message}")
-    return EXIT_OK
+
+
+def _prioritised(
+    repo: Path, config: Config, analysed: tuple[SystemResult, list[Finding]]
+) -> list[Finding]:
+    """Every model's findings in one order of what to do next (SPEC §9.6.4)."""
+    result, found = analysed
+    met = [name for name, item in evaluate(config, result).items() if item["status"] == "met"]
+    months = int(config.get("architecture", "history_months"))
+    base = config.get("project", "base") or None
+    return prioritised(found, result.snapshot, context_of(repo, met, base, months))
 
 
 def _selected_findings(args: argparse.Namespace, findings: list[Finding]) -> list[Finding]:
@@ -448,4 +486,5 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "open-source": _cmd_open_source,
     "sbom": _cmd_sbom,
     **cli_architecture.COMMANDS,
+    **cli_reports.COMMANDS,
 }

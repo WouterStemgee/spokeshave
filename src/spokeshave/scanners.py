@@ -75,6 +75,7 @@ def _enabled(config: Config, model: str, name: str) -> bool:
 
 def _run(arguments: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     environment = {key: value for key, value in os.environ.items() if not _tool_setting(key)}
+    environment |= git.OFFLINE  # a scanner that reads git history never fetches either
     return subprocess.run(  # noqa: S603 - fixed arguments, no shell
         arguments,
         cwd=cwd,

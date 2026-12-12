@@ -8,6 +8,19 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- Reports and trends (milestone M6):
+  - delta quality between two revisions (`spokeshave delta`): new, changed, new and changed, and
+    removed code, with file ratings and risk changes;
+  - snapshots (`spokeshave snapshot`) with ratings, objective statuses, finding counts, open
+    findings, time to resolve and change activity;
+  - static HTML and Markdown reports (`spokeshave report`) with trends, objective progress and
+    process signals, and a multi-repository overview with a library inventory;
+  - prioritised findings across models (`findings --rank prioritized`);
+  - Spokeshave never lets git download missing objects of a partial clone.
+  See `docs/reports.md`.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added
