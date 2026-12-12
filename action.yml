@@ -1,0 +1,116 @@
+name: Spokeshave
+description: >
+  Checks what a pull request makes worse in maintainability, architecture, security, reliability
+  and open-source health; uploads the findings to code scanning and keeps one pull request comment
+  up to date.
+author: The Spokeshave Authors
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  models:
+    description: >
+      Comma-separated models to check: maintainability, architecture, security, reliability,
+      open-source.
+    default: maintainability,security
+  fail-on:
+    description: >
+      When the step fails: comma-separated conditions such as `objectives`, `architecture`,
+      `high` or `critical`. Empty never fails.
+    default: objectives
+  comment:
+    description: Post or update one pull request comment with the feedback.
+    default: "true"
+
+outputs:
+  failed:
+    description: Whether a `fail-on` condition held.
+    value: ${{ steps.check.outputs.failed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+    # The engine comes from this action's own source, so its version is pinned with the action.
+    - name: Install Spokeshave
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: uv tool install --quiet "$ACTION_PATH"
+
+    - name: Fetch the base branch
+      shell: bash
+      env:
+        BASE_REF: ${{ github.base_ref }}
+      run: |
+        if [ -z "$BASE_REF" ]; then
+          echo "::notice::Spokeshave compares against the base branch of a pull request; elsewhere it uses project.base."
+          exit 0
+        fi
+        if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+          git fetch --no-tags --prune --unshallow origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+        else
+          git fetch --no-tags --prune origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+        fi
+
+    - name: Check the change
+      id: check
+      shell: bash
+      env:
+        BASE_REF: ${{ github.base_ref }}
+        MODELS: ${{ inputs.models }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        OUT: ${{ runner.temp }}/spokeshave
+      run: |
+        base=()
+        if [ -n "$BASE_REF" ]; then base=(--base "origin/$BASE_REF"); fi
+        set +e
+        spokeshave check "${base[@]}" --models "$MODELS" --fail-on "$FAIL_ON" \
+          --format github --out "$OUT"
+        status=$?
+        set -e
+        if [ "$status" -gt 1 ]; then
+          echo "::error::Spokeshave stopped with exit status $status"
+          exit "$status"
+        fi
+        if [ "$status" -eq 1 ]; then echo "failed=true" >> "$GITHUB_OUTPUT"; else echo "failed=false" >> "$GITHUB_OUTPUT"; fi
+        cat "$OUT/feedback.md" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload to code scanning
+      if: always() && steps.check.outcome == 'success'
+      continue-on-error: true # needs `security-events: write`; forks may not have it
+      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      with:
+        sarif_file: ${{ runner.temp }}/spokeshave/report.sarif
+        category: spokeshave
+
+    - name: Comment on the pull request
+      if: always() && steps.check.outcome == 'success' && inputs.comment == 'true' && github.event.pull_request.number
+      continue-on-error: true # needs `pull-requests: write`; forks may not have it
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ github.repository }}
+        NUMBER: ${{ github.event.pull_request.number }}
+        FEEDBACK: ${{ runner.temp }}/spokeshave/feedback.md
+      run: |
+        marker='<!-- spokeshave-feedback -->'
+        # GitHub limits comments to 65,536 characters; cut on a character boundary.
+        body="$(printf '%s\n%s' "$marker" "$(head -c 60000 "$FEEDBACK" | iconv -f utf-8 -t utf-8 -c)")"
+        existing="$(gh api "repos/$REPOSITORY/issues/$NUMBER/comments" --paginate \
+          --jq "[.[] | select(.body | startswith(\"$marker\")) | .id][0] // empty")"
+        if [ -n "$existing" ]; then
+          gh api --method PATCH "repos/$REPOSITORY/issues/comments/$existing" -f body="$body" > /dev/null
+        else
+          gh api --method POST "repos/$REPOSITORY/issues/$NUMBER/comments" -f body="$body" > /dev/null
+        fi
+
+    - name: Fail on the objectives
+      if: steps.check.outputs.failed == 'true'
+      shell: bash
+      run: |
+        echo "::error::The change does not meet the conditions in fail-on."
+        exit 1

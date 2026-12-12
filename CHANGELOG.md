@@ -8,6 +8,12 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- A GitHub Action (`action.yml`) that runs the change check on pull requests, uploads SARIF to
+  code scanning and keeps one pull request comment up to date. The engine is installed from the
+  action's own source. CI recipes for GitHub, GitLab and Azure Pipelines are in `docs/ci.md`.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
