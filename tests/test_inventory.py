@@ -146,12 +146,15 @@ packages:
 
   '@hono/node-server@1.8.2':
     resolution: {integrity: sha512-x}
+    peerDependencies:
+      jest: '*'
 
 snapshots:
 
   '@hono/node-server@1.8.2(hono@4.6.1)':
     dependencies:
       hono: 4.6.1
+      jest: 29.7.0
 
   hono@4.6.1: {}
 

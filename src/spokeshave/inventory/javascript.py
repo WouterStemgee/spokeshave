@@ -153,18 +153,17 @@ def pnpm_lock(path: str, text: str) -> Iterator[Dependency]:
             lines[section].append((indent, stripped))
     yield from _pnpm_importers(path, lines["importers"])
     requires: dict[tuple[str, str], list[str]] = {}
+    peers: dict[tuple[str, str], set[str]] = {}
     for section_lines in (lines["packages"], lines["snapshots"]):
-        for key, needed in _pnpm_packages(section_lines):
+        for key, needed, peer_names in _pnpm_packages(section_lines):
             requires.setdefault(key, []).extend(needed)
-    for (name, version), needed in sorted(requires.items()):
+            peers.setdefault(key, set()).update(peer_names)
+    for key, needed in sorted(requires.items()):
+        # Peers are provided by whoever depends on the package, so they are not followed: a
+        # snapshot lists resolved peers among its dependencies, even development-only ones.
+        own = [name for name in dict.fromkeys(needed) if name not in peers[key]]
         yield Dependency(
-            "npm",
-            name,
-            version,
-            path,
-            direct=False,
-            locked=True,
-            requires=tuple(dict.fromkeys(needed)),
+            "npm", key[0], key[1], path, direct=False, locked=True, requires=tuple(own)
         )
 
 
@@ -183,22 +182,29 @@ def _pnpm_importers(path: str, lines: list[tuple[int, str]]) -> Iterator[Depende
                 yield Dependency("npm", name, version, path, locked=True)
 
 
-def _pnpm_packages(lines: list[tuple[int, str]]) -> Iterator[tuple[tuple[str, str], list[str]]]:
+_PnpmPackage = tuple[tuple[str, str], list[str], list[str]]
+
+
+def _pnpm_packages(lines: list[tuple[int, str]]) -> Iterator[_PnpmPackage]:
+    """Each package's key, dependencies and peer dependencies."""
     key: tuple[str, str] | None = None
     needed: list[str] = []
-    in_dependencies = False
+    peers: list[str] = []
+    field = ""
     for indent, stripped in lines:
         if indent == 2 and re.search(r":(?:\s*\{\})?$", stripped):  # noqa: PLR2004 - a package
             if key is not None:
-                yield key, needed
+                yield key, needed, peers
             raw = re.sub(r":(?:\s*\{\})?$", "", stripped)
-            key, needed, in_dependencies = _pnpm_key(raw), [], False
+            key, needed, peers, field = _pnpm_key(raw), [], [], ""
         elif indent == 4:  # noqa: PLR2004 - a field of the package
-            in_dependencies = stripped in ("dependencies:", "optionalDependencies:")
-        elif indent == 6 and in_dependencies:  # noqa: PLR2004 - one dependency
+            field = stripped.rstrip(":")
+        elif indent == 6 and field in ("dependencies", "optionalDependencies"):  # noqa: PLR2004
             needed.append(unquoted(stripped.split(":", 1)[0]))
+        elif indent == 6 and field == "peerDependencies":  # noqa: PLR2004
+            peers.append(unquoted(stripped.split(":", 1)[0]))
     if key is not None:
-        yield key, needed
+        yield key, needed, peers
 
 
 _PNPM_V5 = re.compile(r"^(@?[^@/]+(?:/[^@/]+)?)/(\d[^/_]*)(?:_.*)?$")
