@@ -35,6 +35,7 @@ from spokeshave.sarif import SarifError
 from spokeshave.security import FINDINGS_MODELS
 from spokeshave.setup import add_agent_instructions, diagnose, initialise
 from spokeshave.system import (
+    SystemResult,
     analyse_repository,
     ratings_dict,
     render_ratings_text,
@@ -328,11 +329,13 @@ def _cmd_findings(args: argparse.Namespace) -> int:
     result = analyse_repository(repo, config, _model(config))
     found = triaged(repo, result)
     if args.rank == "prioritized":
-        met = [name for name, item in evaluate(config, result).items() if item["status"] == "met"]
-        months = int(config.get("architecture", "history_months"))
-        base = config.get("project", "base") or None
-        found = prioritised(found, result.snapshot, context_of(repo, met, base, months))
-    findings = _selected_findings(args, found)
+        found = _prioritised(repo, config, (result, found))
+    _print_findings(repo, _selected_findings(args, found), args)
+    return EXIT_OK
+
+
+def _print_findings(repo: Path, findings: list[Finding], args: argparse.Namespace) -> None:
+    """Findings in the requested format, grouped when asked."""
     if args.group_by and args.format == "sarif":
         raise cli_agent.CommandError("--group-by gives text or JSON; SARIF has no groups")
     if args.group_by:
@@ -349,7 +352,17 @@ def _cmd_findings(args: argparse.Namespace) -> int:
             where = f"{finding.location.path}:{finding.location.start_line}"
             status = "-" if finding.model == UNTRIAGED_MODEL else finding.status
             print(f"{finding.severity:<8} {status:<14} {where} {finding.message}")
-    return EXIT_OK
+
+
+def _prioritised(
+    repo: Path, config: Config, analysed: tuple[SystemResult, list[Finding]]
+) -> list[Finding]:
+    """Every model's findings in one order of what to do next (SPEC §9.6.4)."""
+    result, found = analysed
+    met = [name for name, item in evaluate(config, result).items() if item["status"] == "met"]
+    months = int(config.get("architecture", "history_months"))
+    base = config.get("project", "base") or None
+    return prioritised(found, result.snapshot, context_of(repo, met, base, months))
 
 
 def _selected_findings(args: argparse.Namespace, findings: list[Finding]) -> list[Finding]:
