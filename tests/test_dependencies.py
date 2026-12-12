@@ -19,6 +19,7 @@ _LANGUAGES = {
     "mjs": "javascript",
     "java": "java",
     "kt": "kotlin",
+    "cs": "csharp",
     "go": "go",
     "rb": "ruby",
 }
@@ -619,3 +620,90 @@ def test_kotlin_shadowing_locals_and_external_packages() -> None:
     assert _edges(graph) == {}  # the type parameter and the parameter shadow both imports
     assert graph.external["src/b/User.kt"] == {"kotlinx.coroutines", "org.slf4j"}
     assert "src/b/User.kt" in graph.modules
+
+
+# -- C# ----------------------------------------------------------------------------------------
+
+
+def test_csharp_namespaces_usings_aliases_and_statics() -> None:
+    graph = _graph(
+        {
+            "src/Core/Service.cs": "namespace Acme.Core;\n\npublic class Service { }\n",
+            "src/Data/Repository.cs": (
+                "namespace Acme.Data\n{\n    public class Repository { }\n}\n"
+            ),
+            "src/Util/Strings.cs": (
+                "namespace Acme.Util;\n\npublic static class Strings\n{\n"
+                "    public static string Trim(string s) => s;\n}\n"
+            ),
+            "src/App/Model.cs": "namespace Acme.App;\n\npublic record Model(int Id);\n",
+            "src/Common.cs": "namespace Acme;\n\npublic class Shared { }\n",
+            "src/App/Controller.cs": (
+                "using Acme.Core;\n"
+                "using Repo = Acme.Data.Repository;\n"
+                "using static Acme.Util.Strings;\n\n"
+                "namespace Acme.App;\n\n"
+                "public class Controller\n{\n"
+                "    private readonly Service _service;\n"
+                "    public Model Run(Repo repo)\n    {\n"
+                '        Trim("a");\n'
+                "        return new Model(1);\n"
+                "    }\n"
+                "    public Shared Common { get; }\n"
+                "}\n"
+            ),
+        }
+    )
+
+    assert _edges(graph) == {
+        ("src/App/Controller.cs", "src/Core/Service.cs"): 1,
+        ("src/App/Controller.cs", "src/Data/Repository.cs"): 1,
+        ("src/App/Controller.cs", "src/Util/Strings.cs"): 1,
+        ("src/App/Controller.cs", "src/App/Model.cs"): 2,
+        ("src/App/Controller.cs", "src/Common.cs"): 1,
+    }
+    assert _lines(graph, "src/App/Controller.cs", "src/Util/Strings.cs") == {(12, 5)}
+
+
+def test_csharp_global_usings_partial_types_and_shadowing() -> None:
+    graph = _graph(
+        {
+            "src/GlobalUsings.cs": "global using Acme.Domain;\n",
+            "src/Domain/Order.cs": "namespace Acme.Domain;\n\npublic partial class Order { }\n",
+            "src/Domain/Order.Rules.cs": (
+                "namespace Acme.Domain;\n\npublic partial class Order { }\n"
+            ),
+            "src/Domain/Invoice.cs": "namespace Acme.Domain;\n\npublic class Invoice { }\n",
+            "src/Web/Handler.cs": (
+                "namespace Acme.Web;\n\n"
+                "public class Handler<Invoice>\n{\n"
+                "    public Order Get() => null;\n"
+                "    public void Use(Invoice value) { }\n"
+                "}\n"
+            ),
+        }
+    )
+
+    # Order is declared in two files (partial): ambiguous. Invoice is the type parameter.
+    assert _edges(graph) == {}
+
+
+def test_csharp_own_members_shadow_types_and_externals() -> None:
+    graph = _graph(
+        {
+            "src/Status.cs": "namespace Acme;\n\npublic enum Status { Ok }\n",
+            "src/Job.cs": (
+                "using System.Text;\n"
+                "using Microsoft.Extensions.Logging;\n"
+                "using Newtonsoft.Json;\n\n"
+                "namespace Acme;\n\n"
+                "public class Job\n{\n"
+                "    public int Status { get; set; }\n"
+                "    public bool Done() => Status.Equals(1);\n"
+                "}\n"
+            ),
+        }
+    )
+
+    assert _edges(graph) == {}  # `Status` is the class's own property here
+    assert graph.external["src/Job.cs"] == {"Microsoft.Extensions", "Newtonsoft.Json"}
