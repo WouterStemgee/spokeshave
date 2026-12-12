@@ -12,6 +12,7 @@ from spokeshave import git
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
+    corrections,
     revision_sources,
     scope_rules,
     source_lines,
@@ -19,12 +20,17 @@ from spokeshave.analysis import (
 from spokeshave.change import Change, compare
 from spokeshave.config import Config
 from spokeshave.findings import Finding
-from spokeshave.maintainability import MaintainabilityRatings, rate_volume
+from spokeshave.maintainability import MaintainabilityRatings
 from spokeshave.model import Model
 from spokeshave.system import SystemResult
 from spokeshave.triage import apply, inline_acceptance, read, reconcile
 
-ANALYSED_MODELS = ("maintainability",)  # the models whose findings this version detects
+# The rules whose findings a full analysis detects: their absence means fixed.
+ANALYSED_RULES = (
+    "maintainability/",
+    "architecture/undesirable-dependency",
+    "architecture/cyclic-dependency",
+)
 
 
 def record_fixed(repo: Path, result: SystemResult) -> None:
@@ -33,7 +39,7 @@ def record_fixed(repo: Path, result: SystemResult) -> None:
         identity = git.author_identity(repo)
     except git.GitError:
         identity = "unknown"
-    reconcile(repo, result.findings, f"spokeshave ({identity})", ANALYSED_MODELS)
+    reconcile(repo, result.findings, f"spokeshave ({identity})", ANALYSED_RULES)
 
 
 def triaged(repo: Path, result: SystemResult) -> list[Finding]:
@@ -68,8 +74,9 @@ def component_ratings(snapshot: Snapshot) -> dict[str, dict[str, Any]]:
     for item in snapshot.production():
         groups[snapshot.component_of(item.path)].append(item.path)
     return {
-        name: ratings_summary(rate_volume(snapshot.volume(paths), snapshot.model))
+        name: ratings_summary(ratings)
         for name, paths in sorted(groups.items())
+        if (ratings := snapshot.code_ratings(paths)) is not None
     }
 
 
@@ -81,8 +88,9 @@ def language_ratings(snapshot: Snapshot) -> dict[str, dict[str, Any]]:
             groups[item.file.language.name].append(item.path)
     result = {}
     for name, paths in sorted(groups.items()):
-        volume = snapshot.volume(paths)
-        result[name] = {"loc": volume.loc, **ratings_summary(rate_volume(volume, snapshot.model))}
+        ratings = snapshot.code_ratings(paths)
+        if ratings is not None:
+            result[name] = {"loc": snapshot.volume(paths).loc, **ratings_summary(ratings)}
     return result
 
 
@@ -110,8 +118,9 @@ def guardrails_check(
     base_sources = revision_sources(repo, base_commit) if base_commit else {}
     old = base_sources.get(path)
     work_sources = {**base_sources, path: content.encode("utf-8")}
-    base = analyse_sources(base_sources, rules, model, depth)
-    work = analyse_sources(work_sources, rules, model, depth)
+    fixes = corrections(config)
+    base = analyse_sources(base_sources, rules, model, depth, corrections=fixes)
+    work = analyse_sources(work_sources, rules, model, depth, corrections=fixes)
     status = "modified" if old is not None else "added"
     lines = changed_lines(old.decode("utf-8", "replace"), content) if old is not None else None
     change = Change(

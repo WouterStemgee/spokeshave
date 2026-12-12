@@ -59,6 +59,65 @@ RULES: dict[str, Rule] = {
             "Extract the shared code into one unit and call it from every place that "
             "duplicated it.",
         ),
+        Rule(
+            "maintainability/module-coupling",
+            "maintainability",
+            "Module coupling",
+            "A module (source file) referenced from more than 10 statements in other modules.",
+            "Split the module along the responsibilities its callers use, or put a narrower "
+            "interface in front of it so callers depend on less.",
+        ),
+        Rule(
+            "maintainability/component-independence",
+            "maintainability",
+            "Component independence",
+            "A module that code in another top-level component depends on (an exposed module).",
+            "Keep implementation details hidden: route other components through a small set of "
+            "entry modules, or move the module to the component that uses it.",
+        ),
+        Rule(
+            "maintainability/component-entanglement",
+            "maintainability",
+            "Component entanglement",
+            "A dependency between top-level components that closes a cycle or skips a heavier "
+            "path (a cyclic, indirect cyclic or transitive dependency).",
+            "Break the cycle by moving the shared code to a component both can use, or invert "
+            "the dependency through an interface owned by the depending component.",
+        ),
+        Rule(
+            "architecture/undesirable-dependency",
+            "architecture",
+            "Undesirable dependency",
+            "A dependency that an architecture rule or layer in spokeshave.toml forbids.",
+            "Route the call through the component the rule allows, or move the code to the side "
+            "of the boundary where it belongs. If the rule is out of date, change the rule.",
+        ),
+        Rule(
+            "architecture/cyclic-dependency",
+            "architecture",
+            "Cyclic dependency",
+            "A dependency between top-level components that is part of a cycle.",
+            "Find the lightest dependency in the cycle and remove it: move the code it needs, or "
+            "invert it through an interface owned by the depending component.",
+        ),
+        Rule(
+            "architecture/bypassed-gateway",
+            "architecture",
+            "Bypassed gateway",
+            "A change's dependency on a module of a component that other components otherwise "
+            "use through a few entry modules.",
+            "Call the component through its entry modules; if the entry modules lack what you "
+            "need, extend them rather than reaching past them.",
+        ),
+        Rule(
+            "architecture/new-dependency",
+            "architecture",
+            "New dependency",
+            "A change's dependency between two components that had no dependency in that "
+            "direction.",
+            "Make sure the new dependency is intended; if it is, say so in the change "
+            "description, otherwise move the code so the components stay independent.",
+        ),
     )
 }
 

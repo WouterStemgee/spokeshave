@@ -4,18 +4,24 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from pathlib import Path
+from functools import cached_property
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from spokeshave import __version__, git
+from spokeshave import __version__, architecture, architecture_rules, git, history
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
+    corrections,
     duplication_findings,
+    entanglement_findings,
+    independence_findings,
+    module_coupling_findings,
     scope_rules,
     unit_findings,
     working_tree_sources,
 )
+from spokeshave.architecture import ArchitectureResult, Settings
 from spokeshave.config import Config
 from spokeshave.findings import SCHEMA_VERSION, Finding
 from spokeshave.maintainability import MaintainabilityRatings
@@ -33,6 +39,15 @@ class SystemResult:
     revision: str | None
     ratings: MaintainabilityRatings
     findings: list[Finding]
+    repo: Path | None = None
+    config: Config | None = None
+
+    @cached_property
+    def architecture(self) -> ArchitectureResult | None:
+        """The architecture model, computed on first use: it reads the git history."""
+        if self.repo is None or self.config is None:
+            return None
+        return analyse_architecture(self.repo, self.config, self.snapshot)
 
     @property
     def production_loc(self) -> int:
@@ -44,15 +59,65 @@ class SystemResult:
         return PERCENT * self.snapshot.loc_of(Category.TEST) / production if production else None
 
 
+def working_snapshot(repo: Path, config: Config, model: Model) -> Snapshot:
+    """The analysis of every file of the working tree."""
+    return analyse_sources(
+        working_tree_sources(repo),
+        scope_rules(config),
+        model,
+        int(config.get("maintainability", "component_depth")),
+        corrections=corrections(config),
+    )
+
+
+def architecture_rules_of(config: Config) -> list[architecture_rules.Rule]:
+    """The configured architecture rules and layers."""
+    return architecture_rules.rules_from(
+        config.get("architecture", "rules"), config.get("architecture", "layers")
+    )
+
+
 def analyse_repository(repo: Path, config: Config, model: Model) -> SystemResult:
     """Analyse every file of the working tree."""
-    depth = int(config.get("maintainability", "component_depth"))
-    snapshot = analyse_sources(working_tree_sources(repo), scope_rules(config), model, depth)
-    findings = unit_findings(snapshot) + duplication_findings(snapshot)
+    snapshot = working_snapshot(repo, config, model)
+    rules = architecture_rules_of(config)
+    findings = [
+        *unit_findings(snapshot),
+        *duplication_findings(snapshot),
+        *module_coupling_findings(snapshot),
+        *independence_findings(snapshot),
+        *entanglement_findings(snapshot),
+        *architecture_rules.findings(snapshot.graph(), rules, snapshot.component_of),
+    ]
     findings.sort(
         key=lambda f: (-(f.weight or 0.0), f.location.path, f.location.start_line, f.rule)
     )
-    return SystemResult(snapshot, git.head(repo), snapshot.ratings(), findings)
+    return SystemResult(snapshot, git.head(repo), snapshot.ratings(), findings, repo, config)
+
+
+def architecture_settings(config: Config) -> Settings:
+    """The architecture model's settings from configuration."""
+    return Settings(
+        roots=tuple(
+            PurePosixPath(root).as_posix() for root in config.get("project", "source_roots")
+        ),
+        utility=tuple(config.get("architecture", "utility")),
+        process_metrics=bool(config.get("architecture", "process_metrics")),
+        history_months=int(config.get("architecture", "history_months")),
+    )
+
+
+def analyse_architecture(
+    repo: Path, config: Config, snapshot: Snapshot, *, process: bool = True
+) -> ArchitectureResult:
+    """The architecture model of a snapshot of the working tree (SPEC §9.2). Without `process`
+    the git history is not read: enough for views that need no ratings."""
+    settings = architecture_settings(config)
+    wanted = process and settings.process_metrics
+    commits = history.commits(repo, settings.history_months) if wanted else None
+    return architecture.analyse(
+        snapshot.graph(), snapshot.module_loc(), snapshot.model, settings, commits=commits
+    )
 
 
 def ratings_dict(result: SystemResult) -> dict[str, Any]:
@@ -67,11 +132,34 @@ def ratings_dict(result: SystemResult) -> dict[str, Any]:
             for name, value in ratings.properties.items()
         },
         "not_measured": _not_measured(result),
+        "dependencies": _dependencies_dict(result),
         "volume": {
             "production_loc": result.production_loc,
             "by_language": dict(result.snapshot.volume().loc_by_language),
         },
         "test_code_ratio": result.test_code_ratio,
+        "architecture": architecture_dict(result.architecture),
+    }
+
+
+def architecture_dict(result: ArchitectureResult | None) -> dict[str, Any] | None:
+    """The architecture rating and the top-level components' ratings."""
+    if result is None:
+        return None
+    return {
+        "rating": result.system,
+        "process_metrics": result.process_metrics,
+        "components": [architecture.ratings_of(component) for component in result.top_level()],
+    }
+
+
+def _dependencies_dict(result: SystemResult) -> dict[str, Any]:
+    graph = result.snapshot.graph()
+    return {
+        "modules": len(graph.modules),
+        "edges": sum(1 for _ in graph.graph_edges()),
+        "partial_languages": sorted(set(graph.partial.values())),
+        "communication_density": result.snapshot.entanglement().density,
     }
 
 
@@ -85,6 +173,24 @@ def _not_measured(result: SystemResult) -> list[str]:
 
 def render_ratings_text(result: SystemResult) -> str:
     """Ratings for humans."""
+    return _maintainability_text(result) + _architecture_text(result.architecture)
+
+
+def _architecture_text(result: ArchitectureResult | None) -> str:
+    if result is None:
+        return ""
+    lines = ["", f"Architecture: {star_text(result.system)}"]
+    if not result.process_metrics:
+        lines.append("  (process metrics off)")
+    lines += [
+        f"  {component.path:<40} {star_text(component.architecture)}  {component.loc} LOC"
+        + ("  utility" if component.utility else "")
+        for component in result.top_level()
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _maintainability_text(result: SystemResult) -> str:
     ratings = result.ratings
     lines = [
         f"Maintainability: {star_text(ratings.overall)}   model {result.snapshot.model.label}",
@@ -96,12 +202,19 @@ def render_ratings_text(result: SystemResult) -> str:
     ]
     lines.append("")
     for name, value in ratings.properties.items():
-        profile = "" if value.profile is None else "  " + _profile_text(value.profile)
-        lines.append(f"  {name:<24} {star_text(value.rating)}{profile}")
+        detail = "" if value.profile is None else "  " + _profile_text(value.profile)
+        if value.profile is None and value.value is not None:
+            detail = f"  {value.value:.1f}%"
+        lines.append(f"  {name:<24} {star_text(value.rating)}{detail}")
     lines += [
-        f"  {name:<24} not measured (arrives with the architecture model)"
-        for name in _not_measured(result)
+        f"  {name:<24} not measured ({_reason(result, name)})" for name in _not_measured(result)
     ]
+    partial = sorted(set(result.snapshot.graph().partial.values()))
+    if partial:
+        lines += [
+            "",
+            f"Dependencies: partial for {', '.join(partial)} (no dependency resolver yet)",
+        ]
     ratio = result.test_code_ratio
     lines += [
         "",
@@ -109,6 +222,14 @@ def render_ratings_text(result: SystemResult) -> str:
         + ("n/a" if ratio is None else f"{ratio:.0f}%"),
     ]
     return "\n".join(lines) + "\n"
+
+
+def _reason(result: SystemResult, name: str) -> str:
+    if not result.snapshot.graph().modules:
+        return "no dependency resolver for the languages of this code"
+    if name == "component_entanglement":
+        return "no dependencies between top-level components"
+    return "no production code with dependency support"
 
 
 def _profile_text(profile: dict[str, float]) -> str:

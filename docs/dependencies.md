@@ -1,0 +1,122 @@
+# Dependency resolution
+
+The dependency graph ([SPEC §9.2.1](SPEC.md#921-dependency-graph)) connects production modules
+(source files) through the references between them. Spokeshave reads each file with a
+[tree-sitter](https://tree-sitter.github.io/) grammar that ships as a wheel, so nothing is
+downloaded at run time, and resolves references with a resolver per language.
+
+The graph **under-reports and never over-reports**. A reference that cannot be resolved to exactly
+one module creates no edge, so a missing edge means "not measured", not "independent". This page
+lists, per language, what is resolved and what is left out.
+
+An edge's **weight** is the number of referencing statements: the distinct lines of the source
+module that refer to the target. A module's **fan-in** is the sum of the weights of its incoming
+edges. Test, generated and vendored code is not in the graph.
+
+## Python
+
+**Resolved:**
+
+- `import a.b`, `import a.b as m`, `from a.b import name`, `from . import name` and
+  `from ..pkg.mod import name`. Uses of the bound name count, including attribute chains such as
+  `a.b.c.function()` and `m.function()`.
+- Module names are taken relative to the package root (the first directory above the file without
+  an `__init__.py`), to each configured source root, and, for scripts outside a package, to the
+  script's own directory.
+- Re-exports through `__init__.py` and `from m import *` are followed to the defining module.
+- Names imported with `from m import *` count when exactly one star-imported module defines them.
+
+**Not resolved:**
+
+- dynamic imports (`importlib`, `__import__`);
+- names in string annotations;
+- module names that two files claim, for example `tools.py` in two source roots.
+
+**External dependencies:** top-level package names outside the repository and the standard library.
+
+## TypeScript and JavaScript
+
+**Resolved:**
+
+- ES imports (default, named, namespace and `import type`), `export ... from` re-exports (followed to
+  the defining module, also through `export *`), `export { a as b }` of imported names, CommonJS
+  `const x = require("y")` and `const { a } = require("y")`, and TypeScript
+  `import x = require("y")`.
+- Uses include JSX elements and `namespace.member` in values and types.
+- Specifiers resolve as TypeScript and bundlers do:
+  - relative paths with the usual extensions and `index` files;
+  - `.js` written for a `.ts` source;
+  - `compilerOptions.paths` and `baseUrl` from the nearest `tsconfig.json` or `jsconfig.json`
+    (comments and trailing commas allowed, relative `extends` followed);
+  - workspace packages by their `package.json` name, through `source`, `types`, `module` or `main`,
+    else `src/index` or `index`.
+- CommonJS exports (`module.exports`, `exports.name`) are definitions.
+
+**Not resolved:**
+
+- dynamic `import()`;
+- `require` whose result is not assigned to a declaration;
+- path aliases from bundler configuration other than `tsconfig.json`.
+
+**External dependencies:** package names (`name` or `@scope/name`). Built-in `node:` modules are
+left out.
+
+## Java
+
+**Resolved:**
+
+- References by simple name to types imported by single-type imports, to types of the same package,
+  and to types of packages imported on demand (`import a.b.*`), in that order of precedence.
+- Static imports of a type's methods and fields.
+- Nested types resolve to the file of their top-level type.
+- Type parameters and nested type declarations shadow imported names.
+
+**Not resolved:**
+
+- fully qualified names in code;
+- static on-demand imports (`import static a.B.*`);
+- a simple name that two on-demand imports provide;
+- member types inherited from a supertype: a nested type a class inherits can be taken for a type
+  of the same name in the class's package.
+
+**External dependencies:** the first two parts of imported package names outside the repository and
+the JDK (`java`, `javax`, `jdk`, `sun`).
+
+## Go
+
+**Resolved:**
+
+- Imports of packages in the repository's modules, through every `go.mod` (the longest module path
+  wins).
+- `package.Name` selectors and qualified types resolve to the file that declares the name.
+- Within a package, calls to functions and uses of types declared in another file of the same
+  directory count as references between those files.
+
+**Not resolved:**
+
+- dot imports;
+- package-level variables and constants used within a package (a local variable could shadow them);
+- a name declared in several files of a package (for example per build tag).
+
+**External dependencies:** module paths outside the repository and the standard library; for
+`github.com`, `gitlab.com` and `bitbucket.org` the first three path parts.
+
+## Other languages
+
+Kotlin, C#, Rust, PHP, Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
+Their production modules are listed as `partial`: they count for unit properties and duplication but
+not for module coupling, component independence or component entanglement, and `spokeshave ratings`
+names them.
+
+## Manual corrections
+
+When the graph misses a dependency that matters, for example one created by dependency injection,
+add it in `spokeshave.toml`; remove a wrong one the same way:
+
+```toml
+[architecture]
+add_dependencies = [{ source = "src/api/routes.py", target = "src/core/service.py", count = 3 }]
+remove_dependencies = [{ source = "src/a.py", target = "src/b.py" }]
+```
+
+Corrections are applied last and marked `manual` in `spokeshave architecture graph`.

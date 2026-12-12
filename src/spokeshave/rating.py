@@ -57,6 +57,22 @@ def derived_scale(
     return Scale(four * five, four, four * three, four * two, limit)
 
 
+def unbounded_scale(four: float, factors: tuple[float, float, float]) -> Scale:
+    """A "lower is better" count: rating 0.5 at twice the 2-star maximum (SPEC §9.6.1)."""
+    two = four * factors[2]
+    return Scale(four * factors[0], four, four * factors[1], two, 2 * two)
+
+
+def rate_higher(value: float, four: float) -> float:
+    """Rate a "higher is better" unbounded value from its 4-star minimum (SPEC §9.6.1)."""
+    five, three, two = 2 * four, four / 1.5, four / 2.25
+    points = [(0.0, WORST), (two, 1.5), (three, 2.5), (four, 3.5), (five, 4.5), (2 * five, BEST)]
+    for (x0, r0), (x1, r1) in pairwise(points):
+        if value <= x1:
+            return r0 + (r1 - r0) * (max(value, x0) - x0) / (x1 - x0)
+    return BEST
+
+
 def rate(value: float, scale: Scale) -> float:
     """Rate a "lower is better" value by linear interpolation between the scale's points."""
     for (x0, r0), (x1, r1) in pairwise(scale.points()):

@@ -266,7 +266,8 @@ LOC counting and duplication use the unit extractor's tokenizer, so they work fo
 with a unit extractor.
 
 Initial support targets, in this order: Python, TypeScript, JavaScript, Java, Kotlin, C#, Go, Rust,
-PHP, Ruby, C, C++, Swift, Scala. Languages that have units but no dependency resolver yet are
+PHP, Ruby, C, C++, Swift, Scala. Version 0.3 has dependency resolvers for Python, TypeScript,
+JavaScript, Java and Go ([dependencies.md](dependencies.md)). Languages that have units but no dependency resolver yet are
 measured for every unit-level and duplication property and marked `partial` for architecture
 properties in every output.
 
@@ -477,7 +478,9 @@ influence the new-and-changed rating.
 
 The dependency graph has a node per production module and an edge A → B when code in A references a
 definition in B that the dependency extractor resolved to exactly one module. Edge weight is the
-number of referencing statements, and each edge keeps its source and target line pairs.
+number of referencing statements (the distinct lines of A that refer to B), and each edge keeps its
+source and target line pairs. What each language's resolver resolves, and what it leaves out, is
+documented in [dependencies.md](dependencies.md).
 
 - References are calls (including constructor and static calls), instantiations, inheritance and
   interface implementation, and type references, resolved through the language's import system to a
@@ -538,6 +541,12 @@ Graph properties use `CODE_CALL` and `INTERFACE_CALL` edges; data coupling uses 
 | **Knowledge distribution** | component | authors with significant contributions (≥ 5% of the component's changed lines in the period) per 1,000 LOC | higher | ≥ 0.26 |
 | **Component freshness** | component | changed LOC in the period, annualised, as a percentage of the component's LOC | higher | ≥ 26% |
 
+The far end of an external edge is the component of its other module just below the lowest common
+ancestor of the two ends; when that module sits directly in the common ancestor, the far end is an
+ancestor and does not count for adjacency. Changed lines in the history period are the added plus
+deleted lines that `git log --numstat` reports. Data coupling is `not measured` until data stores
+are detected ([§9.2.3](#923-data-stores)).
+
 The 4-star limits are those of the published architecture quality guidance ([§21](#21-references));
 the other rating points are derived as in [§9.1.8](#918-ratings) and interpolated as in
 [§9.6.1](#961-rating-scale-and-interpolation): code breakdown, component coupling and component
@@ -555,6 +564,9 @@ distort authorship.
 
 Bounded evolution, knowledge distribution and component freshness read the git history of the
 period: merge commits are skipped, squashed commits count as one, and only production files count.
+Moved files count only their changed lines, authors are identified after `.mailmap`, and a
+component without commits in the period has freshness and knowledge distribution 0. A shallow
+clone has no reliable history, so its process properties are `not measured`.
 Author identities are reduced to opaque counts in memory and never written to any output unless
 `--show-authors` is passed. Co-evolution between components (pairs changing together in at least
 20% of either one's commits) is exported as `CO_EVOLUTION` edges, and clone classes spanning
@@ -574,8 +586,8 @@ For each component:
 
 A component's own ratings are measured on the component as a whole (its external edges, its
 files). When it has subcomponents, its **internal** rating is the mean of its children's ratings
-weighted by their LOC, and its rating is the mean of its own and its internal rating. Applied
-bottom-up, this gives for each component:
+weighted by their LOC, and its rating is the mean of its own and its internal rating. This is
+applied per property, bottom-up, and gives for each component:
 
 - each **sub-characteristic rating**: the arithmetic mean of its available properties, aggregated
   over children as above;
@@ -607,7 +619,7 @@ working tree and classifies every edge whose weight changed, in this order of pr
 |---|---|
 | `UNDESIRABLE` | the edge matches a rule |
 | `CYCLIC` | the edge is part of a cycle between top-level components (`maintainability.component_depth`) |
-| `BYPASSED_GATEWAY` | the target component receives at least 80% of its incoming references through at most 3 entry modules, and the edge targets a different module |
+| `BYPASSED_GATEWAY` | at the base revision, the target component receives at least 80% of its incoming references (at least 5 of them) through at most 3 entry modules, and the edge targets a different module |
 | `NEW` | no edge existed between the two components, in that direction, at the base revision |
 
 Each edge also gets an activity: `INTRODUCED`, `REMOVED`, `INCREASED` or `DECREASED`.
@@ -1079,7 +1091,7 @@ Each model gets a verdict, following the objectives ([§9.6.2](#962-objectives))
 
 | Model | Verdict |
 |---|---|
-| Maintainability | `achieved` if the new-and-changed-code rating meets the objective. Otherwise, if the change modified existing files, compare the changed code before and after: `improved`, `unchanged` or `worsened`; if it only added files, compare the new code with the system rating at the base revision. Ratings are compared truncated to two decimals. `unknown` when no production files changed. **Fails only when `worsened`.** Per-property objectives are evaluated the same way. |
+| Maintainability | `achieved` if the new-and-changed-code rating meets the objective. Otherwise, if the change modified existing files, compare the changed code before and after: `improved`, `unchanged` or `worsened`; if it only added files, compare the new code with the system rating at the base revision. Ratings of a change and the system rating it is compared with use the code-level properties only (unit properties, duplication and module coupling, with fan-in measured on the whole system); component properties need the whole system and are not rated for part of it. Ratings are compared truncated to two decimals. `unknown` when no production files changed. **Fails only when `worsened`.** Per-property objectives are evaluated the same way. |
 | Security, reliability | **Fails** when an introduced finding is more severe than the max-severity objective. |
 | Open-source health | **Fails** when an added or upgraded dependency violates an objective **and** a fixed version exists; violations without a fix are reported as `needs investigation` and do not fail. |
 | Architecture | Never fails, unless `--fail-on` names `architecture`. |
@@ -1156,7 +1168,7 @@ Nudges are short, fixed texts added on every `prompt` event. Each can be switche
 | Nudge | Default | Text |
 |---|---|---|
 | `guardrails` | on | Keep units short and focused, branching shallow, parameter lists small, and code in one place. Spokeshave checks your change when you finish; you can check earlier with `guardrails_quality_check` or `spokeshave check`. Resolve what your change introduced or worsened in production code. If you decide to keep something, say what and why. Fix security findings when the fix stays within your change; otherwise tell the user. |
-| `architecture_explorer` | on from 0.3, when the agent ships | Prefer the `spokeshave:architecture-explorer` agent over a generic explorer for questions about code structure. |
+| `architecture_explorer` | on | Prefer the `spokeshave:architecture-explorer` agent over a generic explorer for questions about code structure. |
 | `architecture_drift` | off | Before pushing or opening a pull request, run the `architecture-drift` skill; fix drift or explain why the new dependency is intended. |
 | `profile` | on when `.spokeshave/profile.md` has behaviour guidance | Adds the profile's behaviour guidance verbatim, capped at 1,000 characters. |
 
@@ -1286,7 +1298,7 @@ updates one pull request comment with `feedback.md`. Its inputs are `models`, `f
 | `spokeshave ratings` | Ratings of the last analysis (runs one if missing or stale); `--component`, `--technology`. |
 | `spokeshave findings` | List findings: `--model`, `--property`, `--status`, `--severity`, `--group-by`, `--rank weight|prioritized`, `--history <id>`, `--format`. `findings add` records a manual security or reliability finding. |
 | `spokeshave delta <from> <to>` | Delta quality between two revisions ([§9.1.11](#9111-delta-quality)). |
-| `spokeshave architecture` | `graph` (JSON, CSV, DOT), `internal [path]`, `deps <path>`, `worst`, `findings`; `--show-authors` includes author identities in process metrics. |
+| `spokeshave architecture` | `graph` (JSON, CSV, DOT; `--level module|component`), `internal [path]`, `deps <path>`, `worst`, `findings`; `--show-authors` includes author identities in process metrics. |
 | `spokeshave open-source` | Open-source health of the inventory, and the AI technology inventory. |
 | `spokeshave sbom` | Write an SBOM: `--format cyclonedx-json|spdx-json`. |
 | `spokeshave triage <id>` | Record a triage decision: `--status`, `--impact`, `--exploitability`, `--remark`, `--evidence`. |

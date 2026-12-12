@@ -8,6 +8,45 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- Dependency graph (milestone M3, part 1):
+  - tree-sitter extraction and resolvers for Python, TypeScript, JavaScript, Java and Go, which
+    under-report and never over-report (`docs/dependencies.md`);
+  - external dependencies per module, and manual corrections (`architecture.add_dependencies`,
+    `architecture.remove_dependencies`);
+  - `spokeshave architecture graph` as JSON, CSV or DOT, per module or per component.
+- Maintainability properties that need the graph:
+  - module coupling (fan-in risk profile), component independence and component entanglement,
+    with their findings and ratings;
+  - module coupling in the change check (`introduced`, `worsened`, `improved`, `fixed`).
+  Languages without a resolver are reported as `partial`.
+- Architecture model (milestone M3, part 2):
+  - every directory with production modules is a component, with utility components
+    (`architecture.utility`);
+  - the graph properties: code breakdown, component coupling, adjacency, cohesion and
+    communication centralization;
+  - the process properties from git history: bounded evolution, knowledge distribution and
+    component freshness. Authors stay opaque; `architecture.process_metrics = false` turns them off;
+  - sub-characteristic, architecture and structure ratings per component, and the system's
+    architecture rating;
+  - `architecture.rules` and `architecture.layers`, with undesirable-dependency and
+    cyclic-dependency findings;
+  - `spokeshave architecture internal|deps|worst|findings`, architecture ratings in
+    `spokeshave ratings`, and the MCP tools `architecture_get_internal`,
+    `architecture_get_external_deps`, `architecture_get_worst_dirs` and
+    `architecture_get_findings`.
+- Architecture drift in the change check (`--models architecture`): undesirable, cyclic,
+  bypassed-gateway and new dependencies between components, `introduced`, `worsened`, `improved`
+  or `fixed`. It never fails the check unless `--fail-on architecture` is given.
+- Plugin: the `architecture-explorer` agent (Claude Code), the `explore-architecture` and
+  `architecture-drift` skills, and the `architecture_explorer` nudge, now on by default.
+
+### Changed
+
+- The maintainability verdict compares a change with the system on the code-level properties
+  (unit properties, duplication and module coupling), so both sides are rated like with like.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

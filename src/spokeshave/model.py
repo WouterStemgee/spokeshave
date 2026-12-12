@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any
 
-from spokeshave.rating import Scale, derived_scale
+from spokeshave.rating import PERCENT, Scale, derived_scale, rate, rate_higher, unbounded_scale
 
 DEFAULT_MODEL = "spokeshave-2026"
 UNIT_PROPERTIES = ("unit_size", "unit_complexity", "unit_interfacing")
@@ -28,10 +28,24 @@ class Model:
     profile_scales: dict[str, tuple[Scale, Scale, Scale]]
     system_scales: dict[str, Scale]
     sub_characteristics: dict[str, tuple[str, ...]]
+    architecture_limits: dict[str, tuple[float, str]] = field(default_factory=dict)
+    architecture_sub_characteristics: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    derivation: tuple[float, float, float] = (0.5, 1.5, 2.25)
 
     @property
     def label(self) -> str:
         return self.name if self.calibrated else f"{self.name} (uncalibrated)"
+
+    def rate_architecture(self, prop: str, value: float) -> float:
+        """Rate an architecture property value (SPEC §9.2.4, §9.6.1)."""
+        four, kind = self.architecture_limits[prop]
+        if kind == "higher-unbounded":
+            return rate_higher(value, four)
+        if kind == "lower-count":
+            return rate(value, unbounded_scale(four, self.derivation))
+        if kind == "higher-percent":
+            return rate(PERCENT - value, derived_scale(PERCENT - four, self.derivation))
+        return rate(value, derived_scale(four, self.derivation))
 
 
 def load_model(name: str = DEFAULT_MODEL, overrides: dict[str, Any] | None = None) -> Model:
@@ -76,7 +90,24 @@ def _build(data: dict[str, Any]) -> Model:
         sub_characteristics={
             key: tuple(value) for key, value in data["sub_characteristics"].items()
         },
+        architecture_limits={
+            key: (float(value["limit"]), _kind(str(value["kind"])))
+            for key, value in data["architecture"]["four_star"].items()
+        },
+        architecture_sub_characteristics={
+            key: tuple(value) for key, value in data["architecture"]["sub_characteristics"].items()
+        },
+        derivation=factors,
     )
+
+
+_KINDS = ("lower-count", "lower-percent", "higher-percent", "higher-unbounded")
+
+
+def _kind(kind: str) -> str:
+    if kind not in _KINDS:
+        raise ValueError(f"unknown rating kind {kind!r}")
+    return kind
 
 
 def _edges(values: list[int]) -> tuple[int, int, int]:

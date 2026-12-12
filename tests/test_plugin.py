@@ -26,11 +26,15 @@ SKILLS = sorted(path for path in (PLUGIN / "skills").iterdir() if path.is_dir())
 _COMMAND = re.compile(r"spokeshave-run\"? hook (?P<event>[\w-]+) --runtime (?P<runtime>[\w-]+)")
 
 
-def _base_version() -> str:
+def _package_version() -> str:
     version: str = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    return re.sub(r"\.dev\d+$", "", version)
+    return version
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.sub(r"\.dev\d+$", "", version).split("."))
 
 
 @pytest.mark.parametrize(
@@ -48,13 +52,13 @@ def test_versions_agree() -> None:
     launcher = (PLUGIN / "bin" / "spokeshave-run").read_text(encoding="utf-8")
     pinned = re.search(r'SPOKESHAVE_PLUGIN_VERSION="([^"]+)"', launcher)
     assert pinned is not None
-    versions = {
-        manifest["version"],
-        marketplace["plugins"][0]["version"],
-        pinned.group(1),
-        _base_version(),
-    }
-    assert len(versions) == 1, versions
+    plugin = {manifest["version"], marketplace["plugins"][0]["version"], pinned.group(1)}
+    assert len(plugin) == 1, plugin
+    package = _package_version()
+    if ".dev" in package:  # between releases the plugin points at the latest release
+        assert _numbers(plugin.pop()) < _numbers(package)
+    else:  # a release moves the plugin to its own version (RELEASING.md)
+        assert plugin == {package}
 
 
 def test_hook_commands_use_known_events_and_runtimes() -> None:
@@ -148,13 +152,18 @@ def test_launcher_fails_open_for_hooks_with_a_wrong_engine(tmp_path: Path) -> No
     assert json.loads(completed.stdout)["systemMessage"].startswith("spokeshave: check skipped")
 
 
-def test_architecture_explorer_nudge_is_off_until_the_agent_ships() -> None:
+def test_the_architecture_explorer_agent_ships_with_the_nudge() -> None:
     from spokeshave.config import DEFAULTS  # noqa: PLC0415
 
     agent = DEFAULTS["agent"]
     assert isinstance(agent, dict)
-    assert agent["nudges"]["architecture_explorer"] is False
-    assert not (PLUGIN / "agents").exists()
+    assert agent["nudges"]["architecture_explorer"] is True
+    text = (PLUGIN / "agents" / "architecture-explorer.md").read_text(encoding="utf-8")
+    frontmatter = text.split("---\n")[1]
+    assert re.search(r"^name: architecture-explorer$", frontmatter, re.MULTILINE)
+    tools = re.search(r"^tools: (.+)$", frontmatter, re.MULTILINE)
+    assert tools is not None
+    assert "mcp__plugin_spokeshave_spokeshave__architecture_get_internal" in tools.group(1)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the launcher is a POSIX shell script")

@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from spokeshave import git
+from spokeshave.architecture import PathNotFoundError
 from spokeshave.change import MODELS, detect_change, run_check
 from spokeshave.config import Config, load_config
 from spokeshave.findings import Finding
 from spokeshave.languages import language_for
 from spokeshave.mcp import Tool, ToolError
+from spokeshave.mcp_architecture import architecture_tools
 from spokeshave.model import Model, load_model
 from spokeshave.queries import (
     component_ratings,
@@ -35,7 +38,15 @@ from spokeshave.triage import (
 )
 
 DEFAULT_STATUSES = ("RAW", "WILL_FIX", "ACCEPTED")
-PROPERTIES = ("duplication", "unit_size", "unit_complexity", "unit_interfacing")
+PROPERTIES = (
+    "duplication",
+    "unit_size",
+    "unit_complexity",
+    "unit_interfacing",
+    "module_coupling",
+    "component_independence",
+    "component_entanglement",
+)
 _STRING = {"type": "string"}
 
 
@@ -67,14 +78,36 @@ class _Context:
 def tools_for(repo: Path, client: Callable[[], str] = lambda: "mcp") -> list[Tool]:
     """All tools bound to one repository; `client` names the agent runtime for triage."""
     context = _Context(repo, client)
-    return [
+    tools = [
         _guardrails_tool(context),
         _check_tool(context),
         _ratings_tool(context),
         _findings_tool(context),
         _get_finding_tool(context),
         _update_finding_tool(context),
+        *architecture_tools(repo),
     ]
+    return [replace(tool, handler=_stamped(repo, tool.handler)) for tool in tools]
+
+
+def _stamped(
+    repo: Path, handler: Callable[[dict[str, Any]], dict[str, Any]]
+) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """Every result says which revision it describes and whether uncommitted changes were
+    included (SPEC §12.6); a path that holds no module is a tool error."""
+
+    def stamped(arguments: dict[str, Any]) -> dict[str, Any]:
+        try:
+            result = handler(arguments)
+        except PathNotFoundError as error:
+            raise ToolError(str(error)) from error
+        return {
+            **result,
+            "revision": git.head(repo),
+            "uncommitted_changes": git.has_uncommitted_changes(repo),
+        }
+
+    return stamped
 
 
 def _guardrails_tool(context: _Context) -> Tool:

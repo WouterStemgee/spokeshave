@@ -8,11 +8,13 @@ from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from spokeshave import git
+from spokeshave import architecture_rules, drift, git
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
+    corrections,
     duplication_findings,
+    module_finding,
     rated_facts,
     read_file,
     revision_sources,
@@ -21,17 +23,17 @@ from spokeshave.analysis import (
 )
 from spokeshave.config import Config
 from spokeshave.findings import Finding
-from spokeshave.maintainability import MaintainabilityRatings, metric_value, rate_volume
+from spokeshave.maintainability import MaintainabilityRatings, metric_value
 from spokeshave.model import UNIT_PROPERTIES, Model
-from spokeshave.rating import risk_category
+from spokeshave.rating import Risk, risk_category
 from spokeshave.scope import Category
 from spokeshave.units import Unit
 
 MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
-AVAILABLE_MODELS = ("maintainability",)
+AVAILABLE_MODELS = ("maintainability", "architecture")
 GROWTH = 1.25
 SIMILARITY = 0.7
-MAINTAINABILITY_PROPERTIES = (*UNIT_PROPERTIES, "duplication")
+MAINTAINABILITY_PROPERTIES = (*UNIT_PROPERTIES, "duplication", "module_coupling")
 
 
 @dataclass(frozen=True)
@@ -124,8 +126,9 @@ def snapshots(
         work_sources = revision_sources(repo, change.head)
     else:
         work_sources = _apply(change, base_sources, read)
-    base = analyse_sources(base_sources, rules, model, depth)
-    return base, analyse_sources(work_sources, rules, model, depth)
+    fixes = corrections(config)
+    base = analyse_sources(base_sources, rules, model, depth, corrections=fixes)
+    return base, analyse_sources(work_sources, rules, model, depth, corrections=fixes)
 
 
 def _disk_reader(repo: Path) -> Callable[[str], bytes | None]:
@@ -163,21 +166,47 @@ def run_check(
         for name in models
         if name not in AVAILABLE_MODELS
     ]
-    if "maintainability" not in models:
-        return CheckResult(change, model.label, [], [], [], [], {}, notes)
+    result = CheckResult(change, model.label, [], [], [], [], {}, notes)
+    if not any(name in models for name in AVAILABLE_MODELS):
+        return result
     base, work = snapshots(repo, change, config, model)
-    comparison = compare(change, base, work, include_tests=bool(config.get("scope", "check_tests")))
-    ratings = _ratings(change, base, work)
-    return CheckResult(
-        change=change,
-        model_label=model.label,
-        findings=comparison.worse,
-        unchanged=comparison.unchanged,
-        resolved=comparison.better,
-        verdicts=[_maintainability_verdict(ratings, config)],
-        ratings=_ratings_table(ratings),
-        notes=notes,
+    if "maintainability" in models:
+        include_tests = bool(config.get("scope", "check_tests"))
+        comparison = compare(change, base, work, include_tests=include_tests)
+        ratings = _ratings(change, base, work)
+        result.findings += comparison.worse
+        result.unchanged += comparison.unchanged
+        result.resolved += comparison.better
+        result.verdicts.append(_maintainability_verdict(ratings, config))
+        result.ratings = _ratings_table(ratings)
+    if "architecture" in models:
+        _check_architecture(change, (base, work), config, result)
+    return result
+
+
+def _check_architecture(
+    change: Change, sides: tuple[Snapshot, Snapshot], config: Config, result: CheckResult
+) -> None:
+    """Architecture drift (SPEC §9.2.7); it never fails the check by itself (SPEC §11.4)."""
+    renames = {item.path: item.base_path for item in change.files if item.base_path}
+    changed = {item.path for item in change.files} | {
+        item.base_path for item in change.files if item.base_path
+    }
+    rules = architecture_rules.rules_from(
+        config.get("architecture", "rules"), config.get("architecture", "layers")
     )
+    found = drift.drift(renames, changed, drift.Sides(*sides, rules))
+    worse, better = drift.findings(found)
+    result.findings += worse
+    result.resolved += better
+    status = "worsened" if worse else "achieved"
+    detail = (
+        f"{len(worse)} dependency finding(s) introduced or worsened; advisory unless "
+        "--fail-on architecture"
+        if worse
+        else "no architecture drift"
+    )
+    result.verdicts.append(Verdict("architecture", status, False, detail))
 
 
 @dataclass
@@ -219,7 +248,43 @@ def compare(
             after = _Side(work, item.path, [], ())
         _compare_file(change, before, after, result)
     _compare_duplication(change, base, work, result)
+    _compare_coupling(change, base, work, result)
     return result
+
+
+def _deleted_modules(
+    change: Change, base: Snapshot, fan_in: dict[str, int], result: _Comparison
+) -> None:
+    """A deleted module no longer carries its coupling: its finding is fixed."""
+    for item in change.files:
+        before = fan_in.get(item.path) if item.status == "deleted" else None
+        finding = module_finding(base, item.path, before) if before is not None else None
+        if finding is not None and before is not None:
+            result.better.append(_with_change(finding, "fixed", before))
+
+
+def _compare_coupling(change: Change, base: Snapshot, work: Snapshot, result: _Comparison) -> None:
+    """Modules whose fan-in crossed a risk category because of the change (SPEC §11.3)."""
+    edges = work.model.risk_edges["module_coupling"]
+    base_fan_in = base.graph().fan_in()
+    work_fan_in = work.graph().fan_in()
+    renamed = {item.path: item.base_path for item in change.files if item.base_path}
+    _deleted_modules(change, base, base_fan_in, result)
+    for path, value in sorted(work_fan_in.items()):
+        base_path = renamed.get(path, path)
+        before = base_fan_in.get(base_path)
+        risk_before = risk_category(before or 0, edges)
+        risk_after = risk_category(value, edges)
+        if risk_after > risk_before:
+            finding = module_finding(work, path, value)
+            if finding is not None:
+                kind = "introduced" if risk_before is Risk.LOW else "worsened"
+                result.worse.append(_with_change(finding, kind, before))
+        elif risk_after < risk_before and before is not None:
+            finding = module_finding(base, base_path, before)
+            if finding is not None:
+                kind = "fixed" if risk_after is Risk.LOW else "improved"
+                result.better.append(_with_change(finding, kind, before))
 
 
 def _compare_file(change: Change, before: _Side, after: _Side, result: _Comparison) -> None:
@@ -379,7 +444,7 @@ def _compare_duplication(
 
 @dataclass(frozen=True)
 class _Ratings:
-    system_at_base: MaintainabilityRatings
+    system_at_base: MaintainabilityRatings | None
     changed_before: MaintainabilityRatings | None
     changed_after: MaintainabilityRatings | None
     new_and_changed: MaintainabilityRatings | None
@@ -394,7 +459,7 @@ def _ratings(change: Change, base: Snapshot, work: Snapshot) -> _Ratings:
         _has_code(base, path) for path in before
     )
     return _Ratings(
-        system_at_base=base.ratings(),
+        system_at_base=base.code_ratings(),
         changed_before=_rate_paths(base, [item.base_path or item.path for item in modified]),
         changed_after=_rate_paths(work, [item.path for item in modified]),
         new_and_changed=_rate_paths(work, kept),
@@ -408,8 +473,7 @@ def _has_code(snapshot: Snapshot, path: str) -> bool:
 
 
 def _rate_paths(snapshot: Snapshot, paths: list[str]) -> MaintainabilityRatings | None:
-    volume = snapshot.volume(paths)
-    return rate_volume(volume, snapshot.model) if volume.loc else None
+    return snapshot.code_ratings(paths)
 
 
 def _rating(ratings: MaintainabilityRatings | None, prop: str | None = None) -> float | None:
