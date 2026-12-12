@@ -8,7 +8,15 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from spokeshave import __version__, cli_agent, cli_architecture, cli_findings, git, report
+from spokeshave import (
+    __version__,
+    cli_agent,
+    cli_architecture,
+    cli_findings,
+    git,
+    open_source,
+    report,
+)
 from spokeshave.change import MODELS, CheckResult, detect_change, run_check
 from spokeshave.cli_findings import with_activity
 from spokeshave.config import Config, ConfigError, load_config
@@ -26,6 +34,7 @@ from spokeshave.system import (
     render_ratings_text,
     render_system_text,
     system_json,
+    working_snapshot,
 )
 from spokeshave.triage import history, quoted_decision, read
 
@@ -63,6 +72,10 @@ def build_parser() -> argparse.ArgumentParser:
         commands, "init", "write spokeshave.toml and ignore local state in .gitignore"
     )
     init.add_argument("--agents-md", action="store_true", help="add instructions to AGENTS.md")
+    health = commands.add_parser(
+        "open-source", help="the dependency inventory and its open-source health"
+    )
+    health.add_argument("--format", choices=("text", "json"), default="text")
     sarif = commands.add_parser(
         "import-sarif", help="import a SARIF file as security or reliability findings"
     )
@@ -347,6 +360,29 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_open_source(args: argparse.Namespace) -> int:
+    repo, config = _repository(args)
+    snapshot = working_snapshot(repo, config, _model(config))
+    result = open_source.analyse(snapshot, open_source.settings_of(config, repo))
+    if args.format == "json":
+        print(json.dumps(result.to_dict(), indent=2, sort_keys=True, ensure_ascii=False))
+        return EXIT_OK
+    for item in result.assessments:
+        risks = ", ".join(
+            f"{dimension} {risk}"
+            for dimension, risk in item.risks.items()
+            if risk not in (None, "none")
+        )
+        print(
+            f"{item.dependency.purl}  ({item.dependency.manifest})"
+            + (f"  {risks}" if risks else "")
+        )
+    print(f"\nOpen-source health: {report.star_text(result.ratings.overall)}")
+    for note in result.notes:
+        print(f"  {note}")
+    return EXIT_OK
+
+
 def _cmd_import_sarif(args: argparse.Namespace) -> int:
     repo, _ = _repository(args)
     try:
@@ -366,5 +402,6 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "init": _cmd_init,
     "doctor": _cmd_doctor,
     "import-sarif": _cmd_import_sarif,
+    "open-source": _cmd_open_source,
     **cli_architecture.COMMANDS,
 }

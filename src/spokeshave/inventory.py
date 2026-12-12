@@ -114,6 +114,40 @@ def _yarn_lock(path: str, text: str) -> Iterator[Dependency]:
             name = None
 
 
+def _pnpm_lock(path: str, text: str) -> Iterator[Dependency]:
+    """The production dependencies of each importer in `pnpm-lock.yaml` (lockfile v6 to v9),
+    read line by line: Spokeshave has no YAML parser, and needs none for this part."""
+    name: str | None = None
+    in_production = False
+    for indent, stripped in _importer_lines(text):
+        if indent == _GROUP:  # `    dependencies:` under an importer
+            in_production = stripped.rstrip(":") in ("dependencies", "optionalDependencies")
+            name = None
+        elif in_production and indent == _PACKAGE and stripped.endswith(":"):
+            name = stripped.rstrip(":").strip("'\"")
+        elif in_production and indent == _FIELD and name and stripped.startswith("version:"):
+            version = stripped.split(":", 1)[1].strip().strip("'\"").split("(", 1)[0]
+            if not version.startswith(("link:", "file:", "workspace:")):
+                yield Dependency("npm", name, version, path, locked=True)
+
+
+def _importer_lines(text: str) -> Iterator[tuple[int, str]]:
+    """The non-blank lines of the `importers:` section, with their indentation."""
+    section = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            section = stripped.rstrip(":")
+        elif section == "importers":
+            yield indent, stripped
+
+
+_GROUP, _PACKAGE, _FIELD = 4, 6, 8  # indentation in pnpm-lock.yaml importers
+
+
 # -- Python ------------------------------------------------------------------------------------
 
 _REQUIREMENT = re.compile(
@@ -352,6 +386,7 @@ PARSERS: dict[str, Parser] = {
     "package-lock.json": _package_lock,
     "package.json": _package_json,
     "yarn.lock": _yarn_lock,
+    "pnpm-lock.yaml": _pnpm_lock,
     "pyproject.toml": _pyproject,
     "poetry.lock": _poetry_lock,
     "uv.lock": _uv_lock,
@@ -417,14 +452,15 @@ def inventory(files: Mapping[str, bytes]) -> tuple[list[Dependency], list[str]]:
             found += entries
     for manifest, entries in declared.items():
         directory = PurePosixPath(manifest).parent
-        locks = [
-            str(directory / lock).removeprefix("./")
-            for lock in LOCKFILES[PurePosixPath(manifest).name]
-        ]
-        if any(lock in files for lock in locks):
-            found = _mark_direct(found, entries, set(locks))
-        else:
-            found += entries
+        names = LOCKFILES[PurePosixPath(manifest).name]
+        # The lockfile of a workspace (npm, pnpm, Yarn, Cargo, uv) sits at the workspace root.
+        folders = [directory, *directory.parents]
+        locks = {str(folder / lock).removeprefix("./") for folder in folders for lock in names}
+        present = locks.intersection(files)
+        if any(dependency.manifest in present for dependency in found):
+            found = _mark_direct(found, entries, locks)
+        else:  # no lockfile, or one Spokeshave cannot read: keep what the manifest declares
+            found += [replace(dependency, locked=bool(present)) for dependency in entries]
     return _merged(found), notes
 
 

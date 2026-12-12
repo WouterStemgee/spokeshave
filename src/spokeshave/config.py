@@ -175,6 +175,7 @@ def load_config(repo: Path, environ: Mapping[str, str] | None = None) -> Config:
     _apply_environment(merged, os.environ if environ is None else environ)
     _check_architecture(merged["architecture"])
     _check_sla(merged["security"]["sla_days"])
+    _check_open_source(merged["open_source"])
     return Config(merged, source)
 
 
@@ -202,6 +203,41 @@ def _check_sla(sla: Mapping[str, Any]) -> None:
             raise ConfigError(f"security.sla_days.{severity}: not a severity with a deadline")
         if isinstance(days, bool) or not isinstance(days, int) or days < 1:
             raise ConfigError(f"security.sla_days.{severity}: expected a whole number of days")
+OPEN_SOURCE_DIMENSIONS = (
+    "vulnerability",
+    "license",
+    "freshness",
+    "activity",
+    "stability",
+    "management",
+)
+_EXCLUDE_SELECTORS = ("purl", "path", "advisory", "license", "dimension")
+
+
+def _check_open_source(section: Mapping[str, Any]) -> None:
+    """Blocklist patterns compile and every exclusion names what it covers and why (SPEC §9.5)."""
+    for index, pattern in enumerate(section["blocklist"]):
+        _regex(f"open_source.blocklist[{index}]", pattern)
+    if not isinstance(section["license_policy"], str) or not section["license_policy"]:
+        raise ConfigError('open_source.license_policy: expected "default" or a file path')
+    for index, entry in enumerate(section["exclude"]):
+        _check_exclusion(f"open_source.exclude[{index}]", entry)
+
+
+def _check_exclusion(where: str, entry: Any) -> None:
+    if not isinstance(entry, dict):
+        raise ConfigError(f"{where}: expected a table such as {{ purl = ..., reason = ... }}")
+    unknown = set(entry) - {*_EXCLUDE_SELECTORS, "reason"}
+    if unknown:
+        raise ConfigError(f"{where}: unknown key {sorted(unknown)[0]!r}")
+    if not isinstance(entry.get("reason"), str) or not entry["reason"].strip():
+        raise ConfigError(f"{where}.reason: every exclusion needs a reason")
+    if not any(key in entry for key in _EXCLUDE_SELECTORS):
+        raise ConfigError(f"{where}: name a purl, path, advisory, license or dimension")
+    if not all(isinstance(entry.get(key, ""), str) for key in _EXCLUDE_SELECTORS):
+        raise ConfigError(f"{where}: selectors are strings")
+    if entry.get("dimension", "vulnerability") not in OPEN_SOURCE_DIMENSIONS:
+        raise ConfigError(f"{where}.dimension: one of {', '.join(OPEN_SOURCE_DIMENSIONS)}")
 
 
 def _check_rule(where: str, rule: Mapping[str, Any]) -> None:

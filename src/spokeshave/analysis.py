@@ -30,6 +30,7 @@ from spokeshave.duplication import (
     detect,
 )
 from spokeshave.findings import Finding, Location, Measure, fingerprint, severity_for_risk
+from spokeshave.inventory import parser_for
 from spokeshave.maintainability import (
     METRIC_OF,
     CodeVolume,
@@ -266,9 +267,14 @@ _DEPENDENCY_CONFIGS = frozenset({"package.json", "tsconfig.json", "jsconfig.json
 
 
 def _is_dependency_config(path: str) -> bool:
-    """Files the resolvers read: workspace manifests, compiler path aliases and Go modules."""
+    """Files the resolvers and the dependency inventory read: manifests, lockfiles, compiler path
+    aliases and Go modules."""
     name = PurePosixPath(path).name
-    return name in _DEPENDENCY_CONFIGS or (name.startswith("tsconfig.") and name.endswith(".json"))
+    return (
+        name in _DEPENDENCY_CONFIGS
+        or (name.startswith("tsconfig.") and name.endswith(".json"))
+        or parser_for(path) is not None
+    )
 
 
 def corrections(config: Config) -> Corrections:

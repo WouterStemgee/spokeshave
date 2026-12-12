@@ -8,7 +8,7 @@ from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from spokeshave import __version__, architecture, architecture_rules, git, history
+from spokeshave import __version__, architecture, architecture_rules, git, history, open_source
 from spokeshave import findings_models as findings_models_module
 from spokeshave.analysis import (
     Snapshot,
@@ -29,6 +29,7 @@ from spokeshave.findings import SCHEMA_VERSION, SEVERITIES, Finding
 from spokeshave.findings_models import ModelFindings
 from spokeshave.maintainability import MaintainabilityRatings
 from spokeshave.model import Model
+from spokeshave.open_source import OpenSourceResult
 from spokeshave.rating import PERCENT
 from spokeshave.report import star_text
 from spokeshave.scope import Category
@@ -46,6 +47,7 @@ class SystemResult:
     repo: Path | None = None
     config: Config | None = None
     models: dict[str, ModelFindings] = field(default_factory=dict)
+    open_source: OpenSourceResult | None = None
 
     @cached_property
     def architecture(self) -> ArchitectureResult | None:
@@ -96,6 +98,7 @@ def analyse_repository(
         name: findings_models_module.analyse(repo, config, snapshot, name)
         for name in findings_models
     }
+    health = open_source.analyse(snapshot, open_source.settings_of(config, repo))
     rules = architecture_rules_of(config)
     findings = [
         *unit_findings(snapshot),
@@ -105,12 +108,13 @@ def analyse_repository(
         *entanglement_findings(snapshot),
         *architecture_rules.findings(snapshot.graph(), rules, snapshot.component_of),
         *(finding for result in models.values() for finding in result.findings),
+        *health.findings,
     ]
     findings.sort(
         key=lambda f: (-(f.weight or 0.0), f.location.path, f.location.start_line, f.rule)
     )
     return SystemResult(
-        snapshot, git.head(repo), snapshot.ratings(), findings, repo, config, models
+        snapshot, git.head(repo), snapshot.ratings(), findings, repo, config, models, health
     )
 
 
@@ -165,6 +169,18 @@ def ratings_dict(result: SystemResult) -> dict[str, Any]:
         "test_code_ratio": result.test_code_ratio,
         "architecture": architecture_dict(result.architecture),
         **{name: findings_model_dict(found) for name, found in result.models.items()},
+        "open_source": _open_source_ratings(result.open_source),
+    }
+
+
+def _open_source_ratings(result: OpenSourceResult | None) -> dict[str, Any] | None:
+    if result is None:
+        return None
+    return {
+        "rating": result.ratings.overall,
+        "dimensions": result.ratings.dimensions,
+        "dependencies": len(result.assessments),
+        "notes": result.notes,
     }
 
 
@@ -221,7 +237,25 @@ def render_ratings_text(result: SystemResult) -> str:
         _maintainability_text(result)
         + _architecture_text(result.architecture)
         + "".join(_findings_model_text(found) for found in result.models.values())
+        + _open_source_text(result.open_source)
     )
+
+
+def _open_source_text(result: OpenSourceResult | None) -> str:
+    if result is None:
+        return ""
+    lines = [
+        "",
+        f"Open-source health: {star_text(result.ratings.overall)}   "
+        f"{len(result.assessments)} dependencies",
+    ]
+    lines += [
+        f"  {dimension:<24} " + (star_text(value) if value is not None else "not measured")
+        for dimension, value in result.ratings.dimensions.items()
+        if dimension != "stability"
+    ]
+    lines += [f"  {note}" for note in result.notes]
+    return "\n".join(lines) + "\n"
 
 
 def _findings_model_text(result: ModelFindings) -> str:
