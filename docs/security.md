@@ -153,3 +153,23 @@ file. Findings show the score as their measure (`cwe_benchmark_cvss`).
 The rating looks at the highest severity of open findings (`RAW`, `REFINED`, `WILL_FIX`, after
 triage) per category of the security model ([SPEC §9.3.4](SPEC.md#934-security-rating)). Findings
 without a category count as one more category.
+
+## Triage and remediation deadlines
+
+`/spokeshave:triage-findings security` (or `reliability`) goes through the open findings with the
+agent. It decides each as a false positive, an accepted risk, a decision for a person (`REFINED`)
+or something to fix, and scores its Impact and Exploitability. False positives and accepted risks
+need file-and-line evidence and the user's confirmation. The decisions are recorded in
+`.spokeshave/triage.jsonl`. `spokeshave triage` records the same decisions from the command line.
+
+An open security finding is due `security.sla_days` days after it was first detected: by default
+14 days for critical, 30 for high, 60 for medium and 90 for low. First detection is the commit that
+introduced the flagged line (git blame), and deadlines are measured to the committer date of
+`HEAD`. `spokeshave ratings` reports the findings past their deadline per severity, and the JSON
+output lists the most overdue ones. `security_get_findings` gives each finding its due date.
+
+```toml
+[security]
+sla_days = { critical = 7, high = 30, medium = 90, low = 180 }
+```
+

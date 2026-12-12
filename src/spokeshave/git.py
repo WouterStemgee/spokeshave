@@ -92,6 +92,42 @@ def rev_exists(repo: Path, rev: str) -> bool:
     return True
 
 
+def committed_at(repo: Path, rev: str = "HEAD") -> str | None:
+    """The committer date of a revision in ISO 8601, or ``None`` without commits."""
+    if not rev_exists(repo, rev):
+        return None
+    return _text(repo, "log", "-1", "--format=%cI", rev).strip() or None
+
+
+def line_times(repo: Path, path: str, lines: list[int]) -> dict[int, int]:
+    """The committer time (Unix seconds) of the commit that last changed each line of a working
+    tree file; uncommitted lines get the current time. Lines git cannot blame are left out."""
+    wanted = sorted({line for line in lines if line > 0})
+    if not wanted:
+        return {}
+    ranges = [argument for line in wanted for argument in ("-L", f"{line},{line}")]
+    try:
+        output = _text(repo, "blame", "--porcelain", *ranges, "--", path)
+    except (GitError, OSError):
+        return {}
+    times: dict[int, int] = {}
+    commits: dict[str, int] = {}
+    current: tuple[str, int] | None = None
+    for line in output.splitlines():
+        header = _BLAME_HEADER.match(line)
+        if header:
+            current = (header.group(1), int(header.group(2)))
+            if current[0] in commits:
+                times[current[1]] = commits[current[0]]
+        elif line.startswith("committer-time ") and current is not None:
+            commits[current[0]] = int(line.split()[1])
+            times[current[1]] = commits[current[0]]
+    return times
+
+
+_BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ (\d+)")
+
+
 def is_ignored(repo: Path, path: str) -> bool:
     """Whether git ignores an untracked path (tracked files are never ignored). `check-ignore`
     takes plain paths, so it runs without the global `--literal-pathspecs`."""

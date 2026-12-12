@@ -6,8 +6,9 @@ Spokeshave reaches agents in three ways ([SPEC §12](SPEC.md#12-agent-integratio
   agent. Claude Code and Codex get them through the plugin.
 - **The MCP server** (`spokeshave mcp`) gives any MCP-capable agent tools such as
   `guardrails_quality_check` and `maintainability_get_findings`.
-- **Skills** (`setup`, `change-feedback`, `diagnose`, `autofix`) are written instructions the agent
-  follows for bigger tasks.
+- **Skills** (`setup`, `change-feedback`, `diagnose`, `autofix`, `triage-findings`,
+  `explore-architecture`, `architecture-drift`) are written instructions the agent follows for
+  bigger tasks.
 
 All of them run the same local engine. Nothing leaves your machine.
 

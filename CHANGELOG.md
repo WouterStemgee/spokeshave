@@ -31,6 +31,11 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
   - CWE references in findings;
   - reproducible build scripts in `scripts/`.
 
+- Triage and process (milestone M4):
+  - the `triage-findings` skill with a scoring guide for Impact and Exploitability;
+  - remediation deadlines for open security findings (`security.sla_days`): findings past their
+    deadline in `ratings`, and due dates in `security_get_findings`.
+
 ### Changed
 
 - **Breaking:** `[tools]` can no longer be set in repository configuration; give scanner paths in
