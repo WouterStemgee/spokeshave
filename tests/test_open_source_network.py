@@ -5,6 +5,7 @@ network: they pass their own fetch function."""
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,7 +18,7 @@ from spokeshave import open_source
 from spokeshave.cli import EXIT_OK, main
 from spokeshave.inventory import Dependency
 from spokeshave.network import Client, NetworkError
-from spokeshave.open_source_data import enrich, releases
+from spokeshave.open_source_data import Releases, enrich, releases
 from spokeshave.osv import affects
 from spokeshave.registries import Package
 
@@ -133,7 +134,7 @@ def test_responses_are_cached_for_a_day(tmp_path: Path) -> None:
 def test_blocklisted_packages_are_never_sent() -> None:
     fake = Fake()
     internal = Dependency("npm", "@acme/internal-ui", "1.2.3", "package-lock.json", locked=True)
-    settings = _settings(fake, blocklist=(open_source.re.compile(r"^@acme/"),))
+    settings = _settings(fake, blocklist=(re.compile(r"^@acme/"),))
 
     [item, _] = _assess([internal, LODASH], settings)
 
@@ -296,7 +297,7 @@ def test_packagist_minified_metadata() -> None:
 
 def test_freshness_and_activity_ratings_use_age_shares() -> None:
     def item(years: float) -> open_source.Assessment:
-        history = open_source.Releases("low", years, "none", 0.5, None, None)
+        history = Releases("low", years, "none", 0.5, None, None)
         risks = dict.fromkeys(open_source.DIMENSIONS) | {"freshness": "low", "activity": "none"}
         return open_source.Assessment(LODASH, risks, releases=history)
 
