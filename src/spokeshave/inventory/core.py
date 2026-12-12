@@ -27,6 +27,21 @@ class Dependency:
     lockable: bool = True  # whether this declaration's package manager writes a lockfile
     # Names of the packages this one depends on, when its lockfile records them.
     requires: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # A production root by the lockfile's own record (a root package's runtime dependency).
+    root: bool = field(default=False, compare=False, repr=False)
+    # Other manifests that declare the same package and version.
+    also_in: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+    @property
+    def exact_version(self) -> str | None:
+        """The one release in use: from a lockfile, or a declaration that pins a single version
+        in its ecosystem's syntax (a bare Cargo `1`, npm `4.17` or NuGet `1.2.3` is a range)."""
+        if not self.version:
+            return None
+        version = self.version.strip()
+        if self.locked:
+            return version
+        return pinned(self.ecosystem, version)
 
     @property
     def purl(self) -> str:
@@ -38,13 +53,33 @@ class Dependency:
             namespace, _, name = self.name.rpartition("/")
         parts = [quote(part, safe="") for part in namespace.split("/") if part]
         path = "/".join([*parts, quote(name, safe="")])
-        version = f"@{quote(self.version, safe='')}" if self.version and exact(self.version) else ""
+        exact_version = self.exact_version
+        version = f"@{quote(exact_version, safe='')}" if exact_version else ""
         return f"pkg:{self.ecosystem}/{path}{version}"
 
 
 def exact(version: str) -> bool:
-    """Whether a version is one release, not a range."""
+    """Whether a version looks like one release rather than a range expression."""
     return bool(re.fullmatch(r"v?\d[\w.+-]*", version))
+
+
+_RELEASE = re.compile(r"v?\d+(?:\.\d+)*(?:[-+.][0-9A-Za-z.+-]+)?")
+_SEMVER_FULL = re.compile(r"v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+
+
+def pinned(ecosystem: str, version: str) -> str | None:
+    """The single release a declared version pins, or ``None`` for a range."""
+    if ecosystem == "npm":
+        return version if _SEMVER_FULL.fullmatch(version) else None
+    if ecosystem == "cargo":  # `1.2.3` is a caret range; only `=1.2.3` pins
+        match = re.fullmatch(r"=\s*(\d+\.\d+\.\d+\S*)", version)
+        return match.group(1) if match else None
+    if ecosystem == "nuget":  # `1.2.3` is a minimum; `[1.2.3]` pins
+        match = re.fullmatch(r"\[\s*([^,\]\s]+)\s*\]", version)
+        return match.group(1) if match else None
+    if ecosystem == "maven":  # soft requirements are exact; `[1,2)` and `1.x` are ranges
+        return version if re.fullmatch(r"\d[\w.\-]*", version) and "x" not in version else None
+    return version if _RELEASE.fullmatch(version) and "x" not in version.lower() else None
 
 
 Parser = Callable[[str, str], Iterator[Dependency]]

@@ -42,13 +42,32 @@ _RELEASE = (0, 0)  # the neutral qualifier: the release itself
 Key = tuple[tuple[int, ...], tuple[tuple[int, int], ...]]
 
 
+# Ecosystems that follow SemVer precedence: anything after `-` is a pre-release, also a number
+# (`1.2.4-0`) or a Go pseudo-version (`v1.2.4-0.20240101120000-abcdef`).
+SEMVER = frozenset({"npm", "cargo", "golang", "composer", "pub", "hex", "nuget", "swift"})
+
+
+def scheme_of(ecosystem: str) -> str:
+    """The version scheme of an ecosystem (package URL type or OSV name)."""
+    lowered = ecosystem.lower()
+    if lowered in SEMVER or lowered in ("go", "crates.io", "packagist", "swifturl"):
+        return "semver"
+    return "gem" if lowered in ("gem", "rubygems") else "generic"
+
+
 @total_ordering
 class Version:
-    """A version of a package, ordered within its ecosystem."""
+    """A version of a package, ordered within its ecosystem's scheme: `semver`, `gem` (any word is
+    a pre-release) or `generic` (PEP 440, Maven: words that are not pre-release markers, such as
+    `jre`, are variants of the release)."""
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, scheme: str = "generic") -> None:
         self.text = text
-        self.numbers, self.qualifiers = _key(text)
+        self.scheme = scheme
+        if scheme == "semver":
+            self.numbers, self.qualifiers = _semver_key(text)
+        else:
+            self.numbers, self.qualifiers = _key(text, unknown=-1 if scheme == "gem" else 0)
 
     def _padded(self, length: int) -> Key:
         numbers = self.numbers + (0,) * (length - len(self.numbers))
@@ -60,9 +79,14 @@ class Version:
         if mine != theirs:
             return -1 if mine < theirs else 1
         size = max(len(self.qualifiers), len(other.qualifiers))
-        left = self.qualifiers + (_RELEASE,) * (size - len(self.qualifiers))
-        right = other.qualifiers + (_RELEASE,) * (size - len(other.qualifiers))
+        left = self.qualifiers + (self._padding(),) * (size - len(self.qualifiers))
+        right = other.qualifiers + (other._padding(),) * (size - len(other.qualifiers))
         return 0 if left == right else (-1 if left < right else 1)
+
+    def _padding(self) -> tuple[int, int]:
+        """What a shorter qualifier list is extended with: the release itself, except that a
+        SemVer pre-release with fewer identifiers sorts first (`alpha` < `alpha.1`)."""
+        return (-2, 0) if self.scheme == "semver" and self.qualifiers else _RELEASE
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, Version) and self._compare(other) == 0
@@ -88,7 +112,27 @@ class Version:
         return all(rank >= 0 for rank, _ in self.qualifiers)
 
 
-def _key(text: str) -> Key:
+def _semver_key(text: str) -> Key:
+    """SemVer precedence as (numbers, qualifiers): a pre-release sorts before its release, and its
+    identifiers compare numbers before words."""
+    lowered = text.strip().lower().removeprefix("v").split("+", 1)[0]
+    core, separator, pre = lowered.partition("-")
+    numbers = tuple(int(part) if part.isdigit() else 0 for part in core.split("."))
+    if not separator:
+        return numbers, ()
+    identifiers = [
+        (-1, int(part)) if part.isdigit() else (-1, 10**9 + _word_rank(part))
+        for part in pre.split(".")
+    ]
+    return numbers, ((-1, 0), *identifiers)
+
+
+def _word_rank(word: str) -> int:
+    """Pre-release words in ASCII order, after every number (SemVer §11)."""
+    return int.from_bytes(word[:8].ljust(8, "\0").encode("ascii", "replace"), "big")
+
+
+def _key(text: str, unknown: int = 0) -> Key:
     """Release numbers and qualifiers: `1.2.0-rc.1` → ((1, 2, 0), ((-1, 1),))."""
     lowered = text.strip().lower().removeprefix("v").split("+", 1)[0]
     match = re.match(r"^(\d+(?:\.\d+)*)(.*)$", lowered)
@@ -102,12 +146,14 @@ def _key(text: str) -> Key:
             else:
                 qualifiers.append((1, int(token)))  # `1.0-1`: a build after the release
         else:
-            qualifiers.append((_QUALIFIERS.get(token, 0), 0))
+            qualifiers.append((_QUALIFIERS.get(token, unknown), 0))
     return numbers, tuple(qualifiers)
 
 
-def newer(versions: list[str], current: str, *, stable: bool = True) -> list[str]:
+def newer(
+    versions: list[str], current: str, *, stable: bool = True, scheme: str = "generic"
+) -> list[str]:
     """The versions after `current`, oldest first; with `stable`, releases only."""
-    base = Version(current)
-    later = [Version(text) for text in versions if Version(text) > base]
+    base = Version(current, scheme)
+    later = [Version(text, scheme) for text in versions if Version(text, scheme) > base]
     return [version.text for version in sorted(later) if version.stable or not stable]

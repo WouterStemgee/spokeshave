@@ -10,24 +10,40 @@ from collections.abc import Iterator, Mapping
 
 from spokeshave.inventory.core import Dependency, indented, license_of, unquoted
 
-_GO_REQUIRE = re.compile(
-    r"^\s*(?:require\s+)?([\w.\-~]+(?:/[\w.\-~]+)+)\s+(v[\w.\-+]+)(\s*//\s*indirect)?", re.MULTILINE
-)
+_GO_MODULE = re.compile(r"([\w.\-~]+(?:/[\w.\-~]+)+)[ \t]+(v[\w.\-+]+)")
 
 
 def go_mod(path: str, text: str) -> Iterator[Dependency]:
-    """`go.mod` requirements; `go.sum` pins them, so they count as locked."""
-    replaced = set(re.findall(r"^\s*(?:replace\s+)?([\w.\-~/]+)(?:\s+v\S+)?\s+=>\s+\.", text, re.M))
-    for match in _GO_REQUIRE.finditer(text):
-        if match.group(1) not in replaced:  # replaced by a local directory
-            yield Dependency(
-                "golang",
-                match.group(1),
-                match.group(2),
-                path,
-                direct=not match.group(3),
-                locked=True,
-            )
+    """`go.mod` requirements (`require` lines and blocks only; `replace` and `exclude` are not
+    dependencies); `go.sum` pins them, so they count as locked. Read line by line."""
+    block = ""
+    local: set[str] = set()
+    required: list[tuple[str, str, bool]] = []
+    for raw in text.splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if block and line == ")":
+            block = ""
+            continue
+        keyword, rest = (block, line) if block else _go_directive(line)
+        if not block and rest == "(":
+            block = keyword
+        elif keyword == "require" and (match := _GO_MODULE.match(rest)):
+            required.append((match.group(1), match.group(2), "// indirect" in raw))
+        elif keyword == "replace" and "=>" in rest:
+            local |= _local_replacement(rest)
+    for module, version, indirect in required:
+        if module not in local:  # replaced by a folder of this repository
+            yield Dependency("golang", module, version, path, direct=not indirect, locked=True)
+
+
+def _go_directive(line: str) -> tuple[str, str]:
+    keyword, _, rest = line.partition(" ")
+    return keyword, rest.strip()
+
+
+def _local_replacement(line: str) -> set[str]:
+    old, _, new = line.partition("=>")
+    return {old.split()[0]} if new.strip().startswith((".", "/")) and old.split() else set()
 
 
 def cargo_toml(path: str, text: str) -> Iterator[Dependency]:
@@ -40,8 +56,9 @@ def cargo_toml(path: str, text: str) -> Iterator[Dependency]:
     ]
     for table in tables:
         for name, spec in table.items():
-            if isinstance(spec, dict) and ("path" in spec or spec.get("workspace") is True):
-                continue
+            if isinstance(spec, dict) and "path" in spec:
+                continue  # a member of this repository
+            # `{ workspace = true }` inherits from the workspace root: the lockfile has the version.
             package = spec.get("package", name) if isinstance(spec, dict) else name
             version = (
                 spec
@@ -90,30 +107,35 @@ def composer_lock(path: str, text: str) -> Iterator[Dependency]:
 
 
 _GEM = re.compile(r"""^\s*gem\s+['"]([^'"]+)['"](.*)$""")
+_BLOCK = re.compile(r"\bdo\s*(?:\|[^|]*\|)?\s*$")
 _GROUP_BLOCK = re.compile(r"^\s*group\s+(.+?)\s+do\b")
 _DEVELOPMENT = frozenset({"development", "test"})
 
 
 def gemfile(path: str, text: str) -> Iterator[Dependency]:
-    """Gems of a `Gemfile` outside `development` and `test` groups (blocks or `group:` options).
-    Gems from a local `path:` are left out."""
-    groups: list[set[str]] = []
+    """Gems of a `Gemfile` outside `development` and `test` groups (`group` blocks, `group:` or
+    `:group =>` options). Gems from a local `path:` are left out."""
+    blocks: list[set[str] | None] = []  # a set of groups for `group ... do`, None for other blocks
     for line in text.splitlines():
-        code = line.split("#", 1)[0]
-        block = _GROUP_BLOCK.match(code)
-        if block:
-            groups.append(set(re.findall(r":(\w+)", block.group(1))))
+        code = line.split("#", 1)[0].rstrip()
+        group = _GROUP_BLOCK.match(code)
+        if group:
+            blocks.append(set(re.findall(r":(\w+)", group.group(1))))
             continue
-        if re.match(r"^\s*end\b", code) and groups:
-            groups.pop()
+        if _BLOCK.search(code):
+            blocks.append(None)  # platforms, source, git, install_if, ...
+            continue
+        if re.match(r"^\s*end\b", code):
+            if blocks:
+                blocks.pop()
             continue
         gem = _GEM.match(code)
-        if gem is None or re.search(r"\bpath:", gem.group(2)):
+        if gem is None or re.search(r"\bpath\s*(?::|=>)", gem.group(2)):
             continue
-        options = set(re.findall(r"groups?:\s*\[?([^\]]+)", gem.group(2)))
-        named = {group for option in options for group in re.findall(r":(\w+)", option)}
-        active = [*groups, named] if named else groups
-        if active and all(group <= _DEVELOPMENT for group in active if group):
+        options = re.search(r"\bgroups?\s*(?::|=>)\s*(\[[^\]]*\]|:\w+)", gem.group(2))
+        named = set(re.findall(r":(\w+)", options.group(1))) if options else set()
+        active = [found for found in blocks if found] + ([named] if named else [])
+        if active and all(groups <= _DEVELOPMENT for groups in active):
             continue
         version = re.search(r"""['"]([~><=! \d.]+[\w.]*)['"]""", gem.group(2))
         yield Dependency("gem", gem.group(1), version.group(1) if version else None, path)
@@ -126,11 +148,14 @@ def gemfile_lock(path: str, text: str) -> Iterator[Dependency]:
     gems: dict[tuple[str, str], list[str]] = {}
     current: tuple[str, str] | None = None
     direct: set[str] = set()
+    gemspec_roots: set[str] = set()  # what this repository's own gem needs to run
     for line in text.splitlines():
         if line and not line.startswith(" "):
             section, current = line.strip(), None
             continue
         spec = re.match(r"^    ([^\s(]+) \(([^)]+)\)$", line)
+        if section == "PATH" and re.match(r"^      ([^\s(]+)", line):
+            gemspec_roots.add(line.split()[0])
         if section == "GEM" and spec:
             current = (spec.group(1), spec.group(2))
             gems[current] = []
@@ -148,9 +173,10 @@ def gemfile_lock(path: str, text: str) -> Iterator[Dependency]:
             if re.search(r"-(?:x86|arm|aarch|java|universal)", version)
             else version,
             path,
-            direct=name in direct,
+            direct=name in direct or name in gemspec_roots,
             locked=True,
             requires=tuple(needed_names),
+            root=name in gemspec_roots,
         )
 
 
@@ -191,10 +217,9 @@ _SWIFT_PACKAGE = re.compile(
 def package_swift(path: str, text: str) -> Iterator[Dependency]:
     """Remote packages of `Package.swift` (local `path:` packages are left out)."""
     for match in _SWIFT_PACKAGE.finditer(text):
-        version = re.search(r'(?:from|exact):\s*"([^"]+)"', match.group(2))
-        yield Dependency(
-            "swift", _swift_name(match.group(1)), version.group(1) if version else None, path
-        )
+        pin = re.search(r'exact:\s*"([^"]+)"', match.group(2))  # `from:` is a lower bound
+        version = pin.group(1) if pin else None
+        yield Dependency("swift", _swift_name(match.group(1)), version, path, locked=bool(pin))
 
 
 def _swift_name(location: str) -> str:

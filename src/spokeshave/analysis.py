@@ -252,8 +252,7 @@ def analyse_sources(
         path: sources[path]
         for path, item in files.items()
         if _is_dependency_config(path)
-        and item.file.category
-        not in (Category.EXCLUDED, Category.VENDORED, Category.TEST, Category.GENERATED)
+        and item.file.category not in (Category.EXCLUDED, Category.VENDORED, Category.TEST)
     }
     script_heads = {
         path: sources[path][:SCRIPT_HEAD_BYTES]

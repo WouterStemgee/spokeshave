@@ -81,7 +81,15 @@ LOCKFILES: dict[str, tuple[str, ...]] = {
     "project": ("packages.lock.json",),  # .NET project files
 }
 _LOCK_NAMES = frozenset(name for names in LOCKFILES.values() for name in names)
-_ERRORS = (ValueError, KeyError, TypeError, AttributeError, ET.ParseError, tomllib.TOMLDecodeError)
+_ERRORS = (
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+    RecursionError,  # nesting too deep for the JSON or TOML reader: a note, never a crash
+    ET.ParseError,
+    tomllib.TOMLDecodeError,
+)
 
 
 def is_inventory_file(path: str) -> bool:
