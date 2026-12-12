@@ -60,10 +60,13 @@ def test_generated_lockfiles_reach_the_inventory(
 
 
 def test_deep_nesting_is_a_note_not_a_crash() -> None:
+    """Python up to 3.13 runs out of recursion reading it; 3.14 reads it and finds no object.
+    Either way the file is a note."""
     found, notes = _found({"package.json": "[" * 100_000 + "]" * 100_000})
 
     assert found == []
-    assert notes == ["skipped package.json: RecursionError"]
+    assert len(notes) == 1
+    assert notes[0].startswith("skipped package.json: ")
 
 
 def test_go_mod_reads_require_only_in_linear_time() -> None:
