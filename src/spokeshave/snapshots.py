@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,7 @@ def build(repo: Path, config: Config, result: SystemResult) -> dict[str, Any]:
         "revision": result.revision,
         "committed_at": git.committed_at(repo),
         "uncommitted_changes": git.has_uncommitted_changes(repo),
+        "activity": {"commits_90_days": _recent_commits(repo)},
         "metadata": dict(config.get("project", "metadata") or {}),
         "ratings": ratings_dict(result),
         "objectives": evaluate(config, result),
@@ -81,3 +83,15 @@ def read(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
         raise SnapshotError(f"{path}: not a Spokeshave snapshot (schema version {SCHEMA_VERSION})")
     return data
+
+
+ACTIVITY_DAYS = 90
+
+
+def _recent_commits(repo: Path) -> int:
+    """Commits in the 90 days up to HEAD's committer date: the change activity for hotspots."""
+    committed = git.committed_at(repo)
+    if committed is None:
+        return 0
+    since = datetime.fromisoformat(committed) - timedelta(days=ACTIVITY_DAYS)
+    return int(git.log(repo, "--since", since.isoformat(), "--format=%H", "HEAD").count("\n"))

@@ -143,3 +143,106 @@ def test_objective_trends() -> None:
     )
     assert (trend(met, missed), trend(missed, met)) == ("worsened", "improved")
     assert trend(severe, milder) == "improved"
+
+
+# -- reports (SPEC §9.6.3) ----------------------------------------------------------------------
+
+
+def _snapshot(repo: object, capsys: pytest.CaptureFixture[str]) -> str:
+    assert main(["-C", str(repo), "snapshot"]) == EXIT_OK
+    return capsys.readouterr().out.strip().removeprefix("wrote ")
+
+
+def test_a_report_shows_trends_from_the_snapshots(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = git_repo({"src/app.py": SIMPLE})
+    _snapshot(repo, capsys)
+    write(repo, {"src/app.py": SIMPLE + "\n\n" + _branchy("grown", 30)})
+    commit(repo, "grow")
+
+    assert main(["-C", str(repo), "report", "--format", "markdown"]) == EXIT_OK
+    text = capsys.readouterr().out
+    assert "**Maintainability trend:**" in text
+    assert "2 snapshot(s)" in text
+
+    assert main(["-C", str(repo), "report"]) == EXIT_OK
+    page = capsys.readouterr().out
+    assert page.startswith("<!DOCTYPE html>")
+    assert "<script" not in page
+    assert '<svg width="220"' in page
+
+
+def test_report_values_are_escaped(tmp_path: object, capsys: pytest.CaptureFixture[str]) -> None:
+    from pathlib import Path  # noqa: PLC0415
+
+    folder = Path(str(tmp_path))
+    hostile = {
+        "schema_version": 1,
+        "repository": "<script>alert(1)</script>",
+        "revision": "a" * 40,
+        "ratings": {"maintainability": 4.0},
+        "objectives": {},
+        "findings": {},
+    }
+    other = {**hostile, "repository": "other", "revision": "b" * 40}
+    (folder / "a.json").write_text(json.dumps(hostile), encoding="utf-8")
+    (folder / "b.json").write_text(json.dumps(other), encoding="utf-8")
+
+    assert main(["report", str(folder / "a.json"), str(folder / "b.json")]) == EXIT_OK
+    page = capsys.readouterr().out
+    assert "<script>alert" not in page
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+    assert "Library inventory" in page
+
+
+def test_an_overview_lists_repositories_and_the_libraries_they_share(
+    tmp_path: object, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from pathlib import Path  # noqa: PLC0415
+
+    folder = Path(str(tmp_path))
+    base = {"schema_version": 1, "objectives": {}, "activity": {"commits_90_days": 3}}
+    shared = [{"purl": "pkg:npm/lodash@4.17.20"}]
+    snapshots = [
+        {
+            **base,
+            "repository": "shop",
+            "revision": "1" * 40,
+            "committed_at": "2026-01-01T00:00:00Z",
+            "ratings": {"maintainability": 3.0},
+            "findings": {},
+            "dependencies": shared,
+        },
+        {
+            **base,
+            "repository": "shop",
+            "revision": "2" * 40,
+            "committed_at": "2026-02-01T00:00:00Z",
+            "ratings": {"maintainability": 3.6},
+            "findings": {"security": {"RAW": {"critical": 1}}},
+            "dependencies": shared,
+        },
+        {
+            **base,
+            "repository": "billing",
+            "revision": "3" * 40,
+            "committed_at": "2026-02-01T00:00:00Z",
+            "ratings": {"maintainability": 4.2},
+            "findings": {},
+            "dependencies": [{"purl": "pkg:npm/lodash@4.17.21"}],
+        },
+    ]
+    paths = []
+    for index, data in enumerate(snapshots):
+        path = folder / f"{index}.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        paths.append(str(path))
+
+    assert main(["report", "--format", "markdown", *paths]) == EXIT_OK
+    text = capsys.readouterr().out
+
+    assert "| shop | improving | +0.6 |" in text
+    assert "| pkg:npm/lodash | billing 4.17.21, shop 4.17.20 |" in text
+    assert "## Systems with critical or high findings" in text
+    assert "| shop | 1 |" in text
