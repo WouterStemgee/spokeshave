@@ -35,7 +35,15 @@ from spokeshave.triage import (
 )
 
 DEFAULT_STATUSES = ("RAW", "WILL_FIX", "ACCEPTED")
-PROPERTIES = ("duplication", "unit_size", "unit_complexity", "unit_interfacing")
+PROPERTIES = (
+    "duplication",
+    "unit_size",
+    "unit_complexity",
+    "unit_interfacing",
+    "module_coupling",
+    "component_independence",
+    "component_entanglement",
+)
 _STRING = {"type": "string"}
 
 

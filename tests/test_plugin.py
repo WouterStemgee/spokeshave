@@ -26,11 +26,15 @@ SKILLS = sorted(path for path in (PLUGIN / "skills").iterdir() if path.is_dir())
 _COMMAND = re.compile(r"spokeshave-run\"? hook (?P<event>[\w-]+) --runtime (?P<runtime>[\w-]+)")
 
 
-def _base_version() -> str:
+def _package_version() -> str:
     version: str = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    return re.sub(r"\.dev\d+$", "", version)
+    return version
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.sub(r"\.dev\d+$", "", version).split("."))
 
 
 @pytest.mark.parametrize(
@@ -48,13 +52,13 @@ def test_versions_agree() -> None:
     launcher = (PLUGIN / "bin" / "spokeshave-run").read_text(encoding="utf-8")
     pinned = re.search(r'SPOKESHAVE_PLUGIN_VERSION="([^"]+)"', launcher)
     assert pinned is not None
-    versions = {
-        manifest["version"],
-        marketplace["plugins"][0]["version"],
-        pinned.group(1),
-        _base_version(),
-    }
-    assert len(versions) == 1, versions
+    plugin = {manifest["version"], marketplace["plugins"][0]["version"], pinned.group(1)}
+    assert len(plugin) == 1, plugin
+    package = _package_version()
+    if ".dev" in package:  # between releases the plugin points at the latest release
+        assert _numbers(plugin.pop()) < _numbers(package)
+    else:  # a release moves the plugin to its own version (RELEASING.md)
+        assert plugin == {package}
 
 
 def test_hook_commands_use_known_events_and_runtimes() -> None:

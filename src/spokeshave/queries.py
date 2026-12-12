@@ -19,7 +19,7 @@ from spokeshave.analysis import (
 from spokeshave.change import Change, compare
 from spokeshave.config import Config
 from spokeshave.findings import Finding
-from spokeshave.maintainability import MaintainabilityRatings, rate_volume
+from spokeshave.maintainability import MaintainabilityRatings
 from spokeshave.model import Model
 from spokeshave.system import SystemResult
 from spokeshave.triage import apply, inline_acceptance, read, reconcile
@@ -68,8 +68,9 @@ def component_ratings(snapshot: Snapshot) -> dict[str, dict[str, Any]]:
     for item in snapshot.production():
         groups[snapshot.component_of(item.path)].append(item.path)
     return {
-        name: ratings_summary(rate_volume(snapshot.volume(paths), snapshot.model))
+        name: ratings_summary(ratings)
         for name, paths in sorted(groups.items())
+        if (ratings := snapshot.code_ratings(paths)) is not None
     }
 
 
@@ -81,8 +82,9 @@ def language_ratings(snapshot: Snapshot) -> dict[str, dict[str, Any]]:
             groups[item.file.language.name].append(item.path)
     result = {}
     for name, paths in sorted(groups.items()):
-        volume = snapshot.volume(paths)
-        result[name] = {"loc": volume.loc, **ratings_summary(rate_volume(volume, snapshot.model))}
+        ratings = snapshot.code_ratings(paths)
+        if ratings is not None:
+            result[name] = {"loc": snapshot.volume(paths).loc, **ratings_summary(ratings)}
     return result
 
 
