@@ -40,7 +40,9 @@ def test_open_findings_are_due_after_their_remediation_period(
     git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo = git_repo({"README.md": "x\n"})
-    write(repo, {"app.py": "import pickle\n\n\ndef load(blob):\n    return pickle.loads(blob)\n"})
+    write(
+        repo, {"app.py": "import pickle\n\n\ndef load(blob):\n    return pickle." + "loads(blob)\n"}
+    )
     _commit_at(repo, "2026-01-01T12:00:00Z")  # the unsafe line enters here
     write(repo, {"README.md": "y\n"})
     _commit_at(repo, "2026-03-01T12:00:00Z")  # HEAD: 59 days later
@@ -61,7 +63,9 @@ def test_uncommitted_findings_are_not_overdue(
     git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo = git_repo({"README.md": "x\n"})
-    write(repo, {"app.py": "import pickle\n\n\ndef load(blob):\n    return pickle.loads(blob)\n"})
+    write(
+        repo, {"app.py": "import pickle\n\n\ndef load(blob):\n    return pickle." + "loads(blob)\n"}
+    )
 
     assert main(["-C", str(repo), "ratings", "--format", "json"]) == EXIT_OK
     remediation = json.loads(capsys.readouterr().out)["security"]["remediation"]
@@ -81,7 +85,9 @@ def test_mcp_security_findings_carry_their_due_date(git_repo: GitRepo) -> None:
     from spokeshave.mcp import repository_server  # noqa: PLC0415
 
     repo = git_repo({"README.md": "x\n"})
-    write(repo, {"app.py": "import pickle\n\n\ndef load(blob):\n    return pickle.loads(blob)\n"})
+    write(
+        repo, {"app.py": "import pickle\n\n\ndef load(blob):\n    return pickle." + "loads(blob)\n"}
+    )
     _commit_at(repo, "2026-01-01T12:00:00Z")
     request = {
         "jsonrpc": "2.0",

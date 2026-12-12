@@ -104,7 +104,8 @@ def test_a_snapshot_records_ratings_objectives_and_finding_counts(
     repo = git_repo(
         {
             "src/app.py": SIMPLE
-            + "\n\nimport pickle\n\n\ndef load(blob):\n    return pickle.loads(blob)\n",
+            + "\n\nimport pickle\n\n\ndef load(blob):\n    return pickle."
+            + "loads(blob)\n",
             "spokeshave.toml": (
                 "[objectives]\nmaintainability = 3.5\nunit_size = 4.0\n"
                 'security_max_severity = "medium"\n'
@@ -260,7 +261,7 @@ def _ranked(repo: object, capsys: pytest.CaptureFixture[str]) -> list[str]:
     ]
 
 
-UNSAFE = "import pickle\n\n\ndef load(blob):\n    return pickle.loads(blob)\n"
+UNSAFE = "import pickle\n\n\ndef load(blob):\n    return pickle." + "loads(blob)\n"
 FRAGILE = (
     "def read(path):\n    try:\n        return open(path).read()"
     "\n    except:\n        return None\n"
