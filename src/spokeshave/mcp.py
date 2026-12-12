@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from spokeshave import __version__
+from spokeshave.config import ConfigError
 
 MODERN_VERSIONS = ("2026-07-28",)
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -153,7 +154,7 @@ class Server:
             raise _InvalidParamsError("arguments must be an object")
         try:
             return _tool_result(tool.handler(arguments), is_error=False)
-        except ToolError as error:
+        except (ToolError, ConfigError) as error:
             return _tool_result({"error": str(error)}, is_error=True)
         except Exception as error:
             traceback.print_exc(file=sys.stderr)

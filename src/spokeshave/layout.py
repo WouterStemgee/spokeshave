@@ -155,5 +155,5 @@ def layout_of(config: Config) -> Layout:
     )
 
 
-def _defined(entry: Mapping[str, Any]) -> Defined:
+def _defined(entry: Mapping[str, Any]) -> Defined:  # Any: a table read from TOML, validated
     return Defined(str(entry["name"]), tuple(entry["include"]), tuple(entry.get("exclude", ())))

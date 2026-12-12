@@ -31,7 +31,7 @@ from spokeshave.duplication import (
 )
 from spokeshave.findings import Finding, Location, Measure, fingerprint, severity_for_risk
 from spokeshave.inventory import is_inventory_file, requirement_includes
-from spokeshave.layout import Layout
+from spokeshave.layout import Layout, tree
 from spokeshave.maintainability import (
     METRIC_OF,
     CodeVolume,
@@ -165,6 +165,7 @@ class Snapshot:
                 add=self.corrections.add,
                 remove=self.corrections.remove,
             )
+            tree(self.layout, self._graph.modules)  # an invalid group fails every command alike
         return self._graph
 
     def module_loc(self) -> dict[str, int]:

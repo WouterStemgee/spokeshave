@@ -19,7 +19,7 @@ from typing import Any
 
 from spokeshave.dependencies.graph import DependencyGraph
 from spokeshave.history import Commit
-from spokeshave.layout import DIRECTORY, GROUP, ROOT, Layout, tree
+from spokeshave.layout import DEFINED, DIRECTORY, GROUP, ROOT, Layout, tree
 from spokeshave.model import Model
 from spokeshave.rating import PERCENT, geometric_mean, mean
 
@@ -341,9 +341,11 @@ def analyse(
         component.values |= history.get(component.path, {})
     for component in _bottom_up(components):
         _rate(component, model, components)
-    roots = tuple(root for root in settings.layout.tree_roots if root in components) or (
-        (ROOT,) if ROOT in components else ()
-    )
+    roots = tuple(
+        root
+        for root in settings.layout.tree_roots
+        if root in components and components[root].level == 0
+    ) or ((ROOT,) if ROOT in components else ())
     system = _weighted(
         [
             (rating, components[root].loc)
@@ -398,8 +400,14 @@ def _children_at(result: ArchitectureResult, path: str) -> list[Component]:
         if any(name == prefix or name.startswith(f"{prefix}/") for name in result.chains[module])
     }
     if not found:
-        raise PathNotFoundError(f"{path}: no production module with dependency support here")
+        raise PathNotFoundError(_not_found(result, path))
     return [result.components[name] for name in sorted(found)]
+
+
+def _not_found(result: ArchitectureResult, path: str) -> str:
+    if any(component.kind == DEFINED for component in result.components.values()):
+        return f"{path}: not a component; architecture.components defines them, so name one"
+    return f"{path}: no production module with dependency support here"
 
 
 def internal_view(
@@ -507,13 +515,13 @@ WORST_LIMIT = 20
 
 
 def _within(result: ArchitectureResult, path: str) -> set[str] | None:
-    """The components at or below a path: a component and its descendants, or the components
-    whose directory is below a directory that is no component. None for the whole system."""
+    """The components at or below a path: those whose directory is the path or below it (other
+    source roots included), and a group or defined component with its descendants. None for
+    the whole system."""
     if path == ROOT:
         return None
-    if path not in result.components:
-        return {name for name in result.components if name.startswith(f"{path}/")}
-    found, todo = set(), [path]
+    found = {name for name in result.components if name == path or name.startswith(f"{path}/")}
+    todo = [path] if path in result.components else []
     while todo:
         name = todo.pop()
         found.add(name)

@@ -47,14 +47,21 @@ def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
         help="modules, or top-level components with their communication lines",
     )
     internal = views.add_parser(
-        "internal", help="the subcomponents of a directory and the dependencies among them"
+        "internal",
+        help="the subcomponents of a directory, defined component or group, and the "
+        "dependencies among them",
     )
-    internal.add_argument("path", nargs="?", help="directory (default: the top-level components)")
-    deps = views.add_parser("deps", help="dependencies across the boundary of a file or directory")
+    internal.add_argument(
+        "path", nargs="?", help="component path or name (default: the top-level components)"
+    )
+    deps = views.add_parser(
+        "deps",
+        help="dependencies across the boundary of a file, directory, defined component or group",
+    )
     deps.add_argument("path")
     deps.add_argument("--direction", choices=("incoming", "outgoing", "all"), default="all")
     worst = views.add_parser("worst", help="components ranked by structure rating, worst first")
-    worst.add_argument("--path", help="only components in this directory")
+    worst.add_argument("--path", help="only components at or below this directory or component")
     worst.add_argument("--min-volume", type=float, default=1.0, help="minimum share of LOC, in %%")
     worst.add_argument("--count", type=int, default=10)
     worst.add_argument("--format", choices=("text", "json"), default="text")

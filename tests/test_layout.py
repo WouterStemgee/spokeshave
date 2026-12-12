@@ -10,6 +10,7 @@ import pytest
 from conftest import GitRepo
 from spokeshave.analysis import analyse_sources
 from spokeshave.architecture import (
+    PathNotFoundError,
     Settings,
     analyse,
     external_view,
@@ -335,3 +336,76 @@ def test_cli_uses_the_defined_components(
     ]
     assert {row["path"] for row in servers["components"]} == {"web", "backend"}
     assert ratings["maintainability"] is not None
+
+
+# -- review regressions ------------------------------------------------------------------------
+
+
+def test_a_group_named_like_an_empty_source_root_is_no_second_root() -> None:
+    layout = Layout(roots=("src", "frontend"), groups=(Defined("frontend", ("api/", "db/")),))
+    _, result = _analyse(layout)
+    assert result.roots == ("src",)
+    assert result.system == pytest.approx(result.components["src"].architecture)
+
+
+def test_worst_below_a_path_includes_nested_source_roots() -> None:
+    files = {f"src/main/{path.removeprefix('src/')}": text for path, text in FILES.items()}
+    files["src/tool.py"] = "x = 1\n"
+    _, result = _analyse(Layout(roots=(".", "src/main")), files)
+    paths = {row["path"] for row in worst_view(result, "src", 0.0, 20)["components"]}
+    assert {"src/main", "src/main/api", "src/main/service"} <= paths
+
+
+@pytest.mark.parametrize(
+    ("setting", "key"),
+    [
+        ('[architecture]\nflatten = ["[z-a]"]', r"architecture\.flatten\[0\]"),
+        (
+            '[architecture]\ncomponents = [{ name = "a", include = ["src/[]x"] }]',
+            r"components\[0\]\.include\[0\]",
+        ),
+        ('[scope]\nexclude = ["[z-a]"]', r"scope\.exclude\[0\]"),
+        ('[architecture]\ncomponents = [{ name = "api/", include = ["x/"] }]', r"\.name"),
+        ('[architecture]\ncomponents = [{ name = "./core", include = ["x/"] }]', r"\.name"),
+        ('[architecture]\ngroups = [{ name = "web//ui", include = ["x/"] }]', r"\.name"),
+        ('[architecture]\ngroups = [{ name = "..", include = ["x/"] }]', r"\.name"),
+    ],
+)
+def test_invalid_globs_and_names_are_configuration_errors(
+    git_repo: GitRepo, setting: str, key: str
+) -> None:
+    repo = git_repo({"spokeshave.toml": setting + "\n"})
+    with pytest.raises(ConfigError, match=key):
+        load_config(repo, environ={})
+
+
+def test_with_defined_components_a_directory_is_no_component() -> None:
+    graph, result = _analyse(Layout(roots=("src",), components=DEFINED_COMPONENTS))
+    with pytest.raises(PathNotFoundError, match=r"architecture\.components"):
+        internal_view(result, graph, "src/api")
+
+
+def test_group_errors_surface_when_the_graph_is_built(git_repo: GitRepo) -> None:
+    from spokeshave.mcp import repository_server  # noqa: PLC0415
+
+    sources = {path: text.encode() for path, text in FILES.items()}
+    layout = Layout(roots=("src",), groups=(Defined("src/db", ("api/",)),))
+    snapshot = analyse_sources(sources, ScopeRules(source_roots=("src",)), load_model(), layout)
+    with pytest.raises(ConfigError, match="also the name"):
+        snapshot.graph()
+
+    config = '[project]\nsource_roots = ["src"]\n\n[architecture]\n'
+    config += 'groups = [{ name = "src/db", include = ["api/"] }]\n'
+    repo = git_repo({**FILES, "spokeshave.toml": config})
+    response = repository_server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "architecture_get_internal", "arguments": {}},
+        }
+    )
+    assert response is not None
+    result = response["result"]
+    assert result["isError"] is True
+    assert result["structuredContent"]["error"].startswith("architecture.groups")
