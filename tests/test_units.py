@@ -70,3 +70,36 @@ def test_go_methods_are_qualified_with_their_receiver() -> None:
 def test_reader_follows_the_language_not_the_extension() -> None:
     text = "export const f = (a: number) => a > 1 ? 1 : 2;\n"
     assert [unit.name for unit in extract("a.mts", text, "source.ts").units] == ["f"]
+
+
+def test_php_parameters_are_the_declared_variables() -> None:
+    """A default value neither swallows the next parameter nor adds the `$` text it quotes."""
+    code = "<?php\nfunction f($text = '$name', $b = \"{$x}\", int ...$rest) {\n  return 1;\n}\n"
+    assert [unit.parameters for unit in extract("a.php", code).units] == [3]
+
+
+def test_scala_methods_end_at_their_own_brace() -> None:
+    """Braces in strings, character literals and (nested) block comments do not count, and a
+    nested method's lines are not the enclosing method's, except the line it starts on."""
+    code = (
+        "object A {\n"
+        "  def outer(x: Int): Int = {\n"
+        "    def inner(y: Int): Int = {\n"
+        "      y * 2\n"
+        "    }\n"
+        '    val s = """\n'
+        "      }\n"
+        '    """\n'
+        "    val c = '}'\n"
+        "    inner(x) + 1\n"
+        "  }\n"
+        "\n"
+        "  def next(z: Int): Int = {\n"
+        "    z\n"
+        "  }\n"
+        "}\n"
+    )
+    units = {unit.name: unit for unit in extract("A.scala", code).units}
+    assert (units["outer"].end_line, units["outer"].loc) == (11, 8)
+    assert (units["inner"].start_line, units["inner"].end_line, units["inner"].loc) == (3, 5, 3)
+    assert (units["next"].start_line, units["next"].end_line) == (13, 15)
