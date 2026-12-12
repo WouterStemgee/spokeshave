@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -111,11 +113,11 @@ def test_a_snapshot_records_ratings_objectives_and_finding_counts(
     )
 
     assert main(["-C", str(repo), "snapshot"]) == EXIT_OK
-    path = capsys.readouterr().out.strip().removeprefix("wrote ")
-    data = read(__import__("pathlib").Path(path))
+    path = Path(capsys.readouterr().out.strip().removeprefix("wrote "))
+    data = read(path)
 
     head = git(repo, "rev-parse", "HEAD").strip()
-    assert path.endswith(f".spokeshave/snapshots/{head}.json")
+    assert path.parts[-3:] == (".spokeshave", "snapshots", f"{head}.json")
     assert (data["revision"], data["uncommitted_changes"]) == (head, False)
     assert data["objectives"]["maintainability"]["status"] == "met"
     assert data["objectives"]["security_max_severity"] == {
@@ -174,7 +176,6 @@ def test_a_report_shows_trends_from_the_snapshots(
 
 
 def test_report_values_are_escaped(tmp_path: object, capsys: pytest.CaptureFixture[str]) -> None:
-    from pathlib import Path  # noqa: PLC0415
 
     folder = Path(str(tmp_path))
     hostile = {
@@ -199,7 +200,6 @@ def test_report_values_are_escaped(tmp_path: object, capsys: pytest.CaptureFixtu
 def test_an_overview_lists_repositories_and_the_libraries_they_share(
     tmp_path: object, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from pathlib import Path  # noqa: PLC0415
 
     folder = Path(str(tmp_path))
     base = {"schema_version": 1, "objectives": {}, "activity": {"commits_90_days": 3}}
@@ -346,3 +346,71 @@ def test_time_to_resolve_from_the_ledger() -> None:
     ]
 
     assert time_to_resolve(events) == {"security": 20.0}
+
+
+def _stored(revision: str, committed_at: str, maintainability: float | None) -> dict[str, Any]:
+    return {
+        "repository": "repo",
+        "revision": revision,
+        "committed_at": committed_at,
+        "ratings": {"maintainability": maintainability},
+    }
+
+
+def test_snapshots_are_ordered_by_instant_across_time_zones() -> None:
+    from spokeshave.reports import ordered  # noqa: PLC0415
+
+    later = _stored("b", "2026-06-01T09:30:00+02:00", 3.0)  # 07:30 UTC
+    earlier = _stored("a", "2026-06-01T08:00:00+00:00", 3.0)  # 08:00 UTC is later still
+
+    assert [item["revision"] for item in ordered([earlier, later])] == ["b", "a"]
+
+
+def test_a_missing_latest_rating_is_not_a_decline() -> None:
+    from spokeshave.reports import markdown, overview  # noqa: PLC0415
+
+    history = [
+        _stored("a", "2026-06-01T08:00:00+00:00", 3.5),
+        _stored("b", "2026-06-02T08:00:00+00:00", None),
+    ]
+
+    text = markdown(overview({"repo": history}))
+
+    assert "| repo | declining" not in text
+    assert "-3.5" not in text
+
+
+def test_time_to_resolve_shows_without_open_findings() -> None:
+    from spokeshave.reports import repository_report  # noqa: PLC0415
+
+    snapshot = {
+        **_stored("a", "2026-06-01T08:00:00+00:00", 3.5),
+        "time_to_resolve_days": {"security": 4.0},
+    }
+
+    titles = [table.title for table in repository_report([snapshot]).tables]
+
+    assert "Time to resolve (median days, from the triage ledger)" in titles
+
+
+def test_markdown_values_cannot_become_links_or_images() -> None:
+    from spokeshave.reports import markdown, repository_report  # noqa: PLC0415
+
+    snapshot = _stored("a", "2026-06-01T08:00:00+00:00", 3.5)
+    snapshot["repository"] = "![x](https://host/pixel) www.host.example <img src=x>"
+
+    text = markdown(repository_report([snapshot]))
+
+    assert "](https://" not in text
+    assert "<img" not in text
+    assert "www.host" not in text
+
+
+def test_repositories_that_share_a_name_stay_apart() -> None:
+    from spokeshave.reports import by_repository  # noqa: PLC0415
+
+    first = {**_stored("a", "2026-06-01T08:00:00+00:00", 3.0), "repository_id": "1" * 40}
+    second = {**_stored("b", "2026-06-01T08:00:00+00:00", 4.0), "repository_id": "2" * 40}
+
+    assert sorted(by_repository([first, second])) == ["repo (11111111)", "repo (22222222)"]
+    assert list(by_repository([first])) == ["repo"]

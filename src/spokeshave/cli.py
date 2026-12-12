@@ -141,9 +141,12 @@ def _add_findings(
     findings.add_argument("--history", metavar="ID", help="print the triage history of a finding")
     findings.add_argument(
         "--rank",
-        choices=("default", "prioritized"),
-        default="default",
-        help="prioritized: all models in one order of what to do next (SPEC §9.6.4)",
+        choices=("weight", "prioritized"),
+        default="weight",
+        help=(
+            "weight: each model's own order (default); prioritized: all models in one order of "
+            "what to do next (SPEC §9.6.4)"
+        ),
     )
     return findings
 

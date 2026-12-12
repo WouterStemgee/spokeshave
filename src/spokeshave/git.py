@@ -99,6 +99,15 @@ def committed_at(repo: Path, rev: str = "HEAD") -> str | None:
     return _text(repo, "log", "-1", "--format=%cI", rev).strip() or None
 
 
+def root_commit(repo: Path, rev: str = "HEAD") -> str | None:
+    """The first root commit of a revision's history (the oldest commit without parents, by
+    hash order when there are several): it identifies the repository across clones."""
+    if not rev_exists(repo, rev):
+        return None
+    roots = _text(repo, "rev-list", "--max-parents=0", rev).split()
+    return min(roots) if roots else None
+
+
 def line_times(repo: Path, path: str, lines: list[int]) -> dict[int, int]:
     """The committer time (Unix seconds) of the commit that last changed each line of a working
     tree file; uncommitted lines get the current time. Lines git cannot blame are left out."""

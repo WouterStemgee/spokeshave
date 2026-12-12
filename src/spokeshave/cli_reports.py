@@ -139,11 +139,8 @@ def _cmd_report(args: argparse.Namespace) -> int:
     try:
         given = [item for path in args.snapshots for item in _snapshot_files(path)]
         loaded = [snapshots.read(path) for path in given]
-        repositories = {str(item.get("repository")) for item in loaded}
-        if args.overview or len(repositories) > 1:
-            by_repository: dict[str, list[dict[str, Any]]] = {}
-            for item in loaded:
-                by_repository.setdefault(str(item.get("repository")), []).append(item)
+        by_repository = reports.by_repository(loaded)
+        if args.overview or len(by_repository) > 1:
             document = reports.overview(by_repository)
         else:
             document = reports.repository_report([*loaded, *_current(args, given)])

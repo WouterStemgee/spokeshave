@@ -5,9 +5,11 @@ scripts) or Markdown. Every value from a snapshot is escaped: snapshots may come
 from __future__ import annotations
 
 import html
-from collections import defaultdict
+import re
+from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
 
@@ -49,11 +51,40 @@ def _open(snapshot: dict[str, Any], model: str, severities: Sequence[str]) -> in
     )
 
 
+def by_repository(snapshots: Sequence[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Snapshots per repository, keyed by its name. Repositories are told apart by their root
+    commit (`repository_id`), so two that share a folder name are labelled with it."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in snapshots:
+        name = str(item.get("repository") or "repository")
+        identity = str(item.get("repository_id") or "")
+        groups.setdefault((name, identity), []).append(item)
+    names = Counter(name for name, _ in groups)
+    return {
+        (f"{name} ({identity[:8]})" if names[name] > 1 and identity else name): items
+        for (name, identity), items in sorted(groups.items())
+    }
+
+
 def ordered(snapshots: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Snapshots by commit date, oldest first."""
-    return sorted(
-        snapshots, key=lambda item: (str(item.get("committed_at") or ""), item["revision"])
-    )
+    """Snapshots by commit time, oldest first: as instants, so commits made in different time
+    zones sort correctly; snapshots without a readable date first."""
+    return sorted(snapshots, key=_moment)
+
+
+def _moment(snapshot: dict[str, Any]) -> tuple[datetime, str]:
+    return (_instant(snapshot.get("committed_at")), str(snapshot["revision"]))
+
+
+_NO_DATE = datetime.min.replace(tzinfo=UTC)
+
+
+def _instant(value: Any) -> datetime:
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return _NO_DATE
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -144,9 +175,15 @@ def repository_report(history: Sequence[dict[str, Any]]) -> Document:
 def _process(snapshots: Sequence[dict[str, Any]]) -> list[Table]:
     """Process signals (SPEC §9.3.5): open findings per snapshot, findings that are new,
     recurring or resolved since the previous snapshot, and the time to resolve."""
+    resolve = snapshots[-1].get("time_to_resolve_days") or {}
+    resolution = Table(
+        "Time to resolve (median days, from the triage ledger)",
+        ("Model", "Days"),
+        [(model, f"{days}") for model, days in sorted(resolve.items())],
+    )
     models = sorted({model for item in snapshots for model in item.get("open_findings") or {}})
     if not models:
-        return []
+        return [resolution] if resolve else []
     over_time = Table(
         "Open findings over time",
         ("Snapshot", *models),
@@ -172,16 +209,18 @@ def _process(snapshots: Sequence[dict[str, Any]]) -> list[Table]:
                     str(len(before - after)),
                 )
             )
-    resolve = snapshots[-1].get("time_to_resolve_days") or {}
     return [
         over_time,
         Table("Finding activity", ("Snapshot", "Model", "New", "Recurring", "Resolved"), activity),
-        Table(
-            "Time to resolve (median days, from the triage ledger)",
-            ("Model", "Days"),
-            [(model, f"{days}") for model, days in sorted(resolve.items())],
-        ),
+        resolution,
     ]
+
+
+def _difference(previous: dict[str, Any] | None, latest: dict[str, Any]) -> float | None:
+    """The maintainability rating change; ``None`` unless both snapshots have a rating."""
+    before = rating_of(previous, "maintainability") if previous else None
+    after = rating_of(latest, "maintainability")
+    return None if before is None or after is None else after - before
 
 
 def _change(previous: dict[str, Any] | None, latest: dict[str, Any], model: str) -> str:
@@ -218,12 +257,7 @@ def overview(latest_by_repository: dict[str, list[dict[str, Any]]]) -> Document:
         severe = _open(latest, "security", ("critical", "high")) + _open(
             latest, "open-source", ("critical", "high")
         )
-        change = (
-            (rating_of(latest, "maintainability") or 0)
-            - (rating_of(previous, "maintainability") or 0)
-            if previous and rating_of(previous, "maintainability") is not None
-            else None
-        )
+        change = _difference(previous, latest)
         rows.append(
             (
                 name,
@@ -290,15 +324,17 @@ def library_inventory(latest_by_repository: dict[str, list[dict[str, Any]]]) -> 
 
 
 def markdown(document: Document) -> str:
-    lines = [f"# {document.title}", "", document.subtitle, ""]
+    """The document as Markdown. Every value is escaped, so text from a snapshot can never become
+    a link, an image or markup."""
+    lines = [f"# {_cell(document.title)}", "", _cell(document.subtitle), ""]
     for title, values, labels in document.charts:
         points = ", ".join(
-            f"{label}: {'n/a' if value is None else f'{display(value)}'}"
+            f"{_cell(label)}: {'n/a' if value is None else f'{display(value)}'}"
             for value, label in zip(values, labels, strict=True)
         )
-        lines += [f"**{title} trend:** {points}", ""]
+        lines += [f"**{_cell(title)} trend:** {points}", ""]
     for table in document.tables:
-        lines += [f"## {table.title}", ""]
+        lines += [f"## {_cell(table.title)}", ""]
         if not table.rows:
             lines += ["None.", ""]
             continue
@@ -310,8 +346,17 @@ def markdown(document: Document) -> str:
     return "\n".join(lines) + "\n"
 
 
+_MARKDOWN = re.compile(r"([\\`*_\[\]|~])")
+_AUTOLINK = re.compile(r"(?i)(://|www\.)")
+
+
 def _cell(text: str) -> str:
-    return html.escape(text).replace("|", "\\|").replace("\n", " ")
+    """Plain text in Markdown: HTML is escaped, and so is every character that could start a
+    link, an image, code or emphasis; `://` and `www.` are broken so no autolink forms."""
+    escaped = _MARKDOWN.sub(r"\\\1", html.escape(text, quote=False))
+    return _AUTOLINK.sub(
+        lambda match: match.group(1).replace(":", "&#58;").replace(".", "&#46;"), escaped
+    ).replace("\n", " ")
 
 
 _STYLE = (

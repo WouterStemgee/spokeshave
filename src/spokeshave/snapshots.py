@@ -43,6 +43,8 @@ def build(repo: Path, config: Config, result: SystemResult) -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "spokeshave": __version__,
         "repository": repo.name,
+        # The root commit tells two repositories that share a folder name apart.
+        "repository_id": git.root_commit(repo),
         "revision": result.revision,
         "committed_at": git.committed_at(repo),
         "uncommitted_changes": git.has_uncommitted_changes(repo),

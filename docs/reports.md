@@ -43,8 +43,9 @@ LOC times the change in its rating. Negative is worse.
 - the commits in the 90 days up to `HEAD`, for hotspots;
 - `project.metadata`, for overviews.
 
-It also records whether there were uncommitted changes. Commit snapshots, or keep them as CI
-artifacts: run `spokeshave snapshot` on every merge to the main branch, for example.
+It also records whether there were uncommitted changes, and the repository's root commit, which
+tells two repositories with the same folder name apart in an overview. Commit snapshots, or keep
+them as CI artifacts: run `spokeshave snapshot` on every merge to the main branch, for example.
 
 ## Reports
 
