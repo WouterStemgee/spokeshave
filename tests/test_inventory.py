@@ -45,9 +45,11 @@ def test_package_lock_leaves_out_development_and_workspace_packages() -> None:
     }
     files = {"package.json": PACKAGE_JSON, "package-lock.json": json.dumps(lock)}
 
+    # `devOptional`: optional for a production package as well as a development one, so kept.
     assert _purls(files) == {
         "pkg:npm/express@4.18.2",
         "pkg:npm/accepts@1.3.8",
+        "pkg:npm/fsevents@2.3.3",
         "pkg:npm/zod@3.22.4",
     }
     assert _direct(files) == {"pkg:npm/express@4.18.2"}
@@ -381,12 +383,19 @@ def test_gradle_with_a_version_catalog_and_a_lockfile() -> None:
     lockfile = (
         "# This is a Gradle generated file\n"
         "org.slf4j:slf4j-api:2.0.12=compileClasspath,runtimeClasspath\n"
+        "commons-io:commons-io:2.15.1=compileClasspath,runtimeClasspath\n"
+        "org.apache.commons:commons-lang3:3.14.0=compileClasspath,runtimeClasspath\n"
+        "org.projectlombok:lombok:1.18.30=compileClasspath\n"
         "org.mockito:mockito-core:5.11.0=testCompileClasspath,testRuntimeClasspath\n"
+        "org.testcontainers:postgresql:1.19.7=integrationTestRuntimeClasspath\n"
         "empty=annotationProcessor\n"
     )
     locked, _ = inventory({"build.gradle": groovy.encode(), "gradle.lockfile": lockfile.encode()})
+    # `compileOnly` (compileClasspath alone) and test classpaths are not production.
     assert {(item.purl, item.locked) for item in locked} == {
-        ("pkg:maven/org.slf4j/slf4j-api@2.0.12", True)
+        ("pkg:maven/org.slf4j/slf4j-api@2.0.12", True),
+        ("pkg:maven/commons-io/commons-io@2.15.1", True),
+        ("pkg:maven/org.apache.commons/commons-lang3@3.14.0", True),
     }
 
 

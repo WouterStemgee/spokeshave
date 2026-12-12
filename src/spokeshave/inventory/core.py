@@ -31,6 +31,18 @@ class Dependency:
     root: bool = field(default=False, compare=False, repr=False)
     # Other manifests that declare the same package and version.
     also_in: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # The name it is installed under, when an alias differs from the package (`npm:lodash@4`).
+    installed_as: str | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def key(self) -> str:
+        """The name a lockfile's dependency lists use for it."""
+        return self.installed_as or self.name
+
+    @property
+    def paths(self) -> tuple[str, ...]:
+        """Every manifest or lockfile that declares it."""
+        return (self.manifest, *self.also_in)
 
     @property
     def exact_version(self) -> str | None:

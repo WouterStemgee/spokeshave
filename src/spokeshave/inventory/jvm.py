@@ -155,9 +155,13 @@ def gradle_lockfile(path: str, text: str) -> Iterator[Dependency]:
 
 
 def _production_classpath(configuration: str) -> bool:
+    """A runtime classpath of a production variant. `compileClasspath` also holds `compileOnly`
+    dependencies, which production does not ship."""
     lowered = configuration.strip().lower()
-    return lowered.endswith(("compileclasspath", "runtimeclasspath")) and not lowered.startswith(
-        ("test", "androidtest", "unittest", "debug")
+    return (
+        lowered.endswith("runtimeclasspath")
+        and "test" not in lowered
+        and not lowered.startswith(("debug", "benchmark"))
     )
 
 

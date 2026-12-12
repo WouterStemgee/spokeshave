@@ -35,11 +35,22 @@ def requirement(path: str, line: str, *, locked: bool = False) -> Dependency | N
 
 
 def requirements(path: str, text: str) -> Iterator[Dependency]:
-    """A requirements file. pip has no lockfile: a fully pinned file is the lock."""
-    for line in text.splitlines():
-        dependency = requirement(path, line.split(" #", 1)[0], locked=True)
+    """A requirements file. pip has no lockfile: a fully pinned file is the lock. Continuation
+    lines are joined and options such as `--hash` dropped (`pip-compile --generate-hashes`)."""
+    for line in re.sub(r"\\\r?\n", " ", text).splitlines():
+        code = re.sub(r"\s--?[a-z][\w-]*(?:[= ]\S+)?", " ", line.split(" #", 1)[0])
+        dependency = requirement(path, code, locked=True)
         if dependency is not None:
             yield dependency
+
+
+_INCLUDE = re.compile(r"^\s*(?:-r|--requirement)[\s=]\s*(\S+)", re.MULTILINE)
+
+
+def includes(text: str) -> list[str]:
+    """The files a requirements file includes with `-r` (constraints, `-c`, are not
+    requirements), relative to its folder."""
+    return _INCLUDE.findall(text)
 
 
 def pyproject(path: str, text: str) -> Iterator[Dependency]:
@@ -52,7 +63,8 @@ def pyproject(path: str, text: str) -> Iterator[Dependency]:
             yield dependency
     poetry = data.get("tool", {}).get("poetry", {}).get("dependencies", {}) or {}
     for name, spec in poetry.items():
-        if name.lower() != "python" and not _local(spec):
+        optional = isinstance(spec, dict) and spec.get("optional") is True  # only for an extra
+        if name.lower() != "python" and not _local(spec) and not optional:
             yield Dependency("pypi", pep503(name), _version(spec), path)
 
 
@@ -75,7 +87,7 @@ def _local(spec: Any) -> bool:
 def poetry_lock(path: str, text: str) -> Iterator[Dependency]:
     for package in tomllib.loads(text).get("package", []):
         groups = package.get("groups") or [package.get("category", "main")]
-        if "main" in groups and not _is_local_source(package):
+        if "main" in groups and not package.get("optional") and not _is_local_source(package):
             yield _locked(path, package, package.get("dependencies") or {})
 
 

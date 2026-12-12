@@ -15,7 +15,7 @@ from urllib.parse import quote
 from spokeshave import cvss
 from spokeshave.inventory import Dependency
 from spokeshave.network import Client
-from spokeshave.versions import Version
+from spokeshave.versions import Version, scheme_of
 
 API = "https://api.osv.dev/v1"
 BATCH = 1000
@@ -54,6 +54,7 @@ class Advisory:
     vector: str | None
     fixed: tuple[str, ...]  # versions that fix it, for this package
     cwe: tuple[int, ...]
+    scheme: str = "generic"  # how the package's versions are ordered (versions.scheme_of)
 
     @property
     def url(self) -> str:
@@ -61,8 +62,11 @@ class Advisory:
 
     def fix_after(self, version: str) -> str | None:
         """The smallest fixed version after `version`."""
+        current = Version(version, self.scheme)
         later = sorted(
-            (Version(fix) for fix in self.fixed if Version(fix) > Version(version)), key=lambda v: v
+            version
+            for version in (Version(fix, self.scheme) for fix in self.fixed)
+            if version > current
         )
         return later[0].text if later else None
 
@@ -107,6 +111,7 @@ def advisory(record: Mapping[str, Any], ecosystem: str, name: str) -> Advisory:
         vector=vector,
         fixed=tuple(dict.fromkeys(fixed)),
         cwe=tuple(cwe),
+        scheme=scheme_of(ecosystem),
     )
 
 
@@ -200,7 +205,8 @@ class OfflineDatabase:
     def query(self, dependencies: Iterable[Dependency]) -> dict[str, list[Advisory]]:
         found: dict[str, list[Advisory]] = {}
         for dependency in dependencies:
-            if not dependency.version or dependency.ecosystem not in ECOSYSTEMS:
+            version = dependency.exact_version
+            if not version or dependency.ecosystem not in ECOSYSTEMS:
                 continue
             ecosystem = ECOSYSTEMS[dependency.ecosystem]
             name = osv_name(dependency)
@@ -208,10 +214,7 @@ class OfflineDatabase:
                 str(record.get("id")): record
                 for record in self._records(ecosystem).get(_key(ecosystem, name), [])
                 if not record.get("withdrawn")
-                and any(
-                    affects(entry, dependency.version)
-                    for entry in _affecting(record, ecosystem, name)
-                )
+                and any(affects(entry, version) for entry in _affecting(record, ecosystem, name))
             }
             found[dependency.purl] = [
                 advisory(record, ecosystem, name) for record in records.values()
@@ -246,26 +249,34 @@ def affects(affected: Mapping[str, Any], version: str) -> bool:
     SEMVER or ECOSYSTEM ranges."""
     if version in (affected.get("versions") or []):
         return True
+    ecosystem = str((affected.get("package") or {}).get("ecosystem", ""))
     return any(
-        _in_range(range_.get("events") or [], Version(version))
+        _in_range(
+            range_.get("events") or [],
+            Version(version, "semver" if range_["type"] == "SEMVER" else scheme_of(ecosystem)),
+        )
         for range_ in affected.get("ranges") or []
         if range_.get("type") in ("SEMVER", "ECOSYSTEM")
     )
 
 
 def _in_range(events: list[Mapping[str, Any]], target: Version) -> bool:
-    """OSV's evaluation: events in version order, the last one that applies decides."""
+    """OSV's evaluation: events in version order, the last one that applies decides. Event
+    versions are ordered by the target's scheme."""
+
+    def version(value: object) -> Version:
+        return Version(str(value), target.scheme)
+
     hit = False
-    for event in sorted(events, key=_event_version):
+    for event in sorted(events, key=lambda event: version(_event_value(event))):
         if "introduced" in event:
-            hit = hit or event["introduced"] == "0" or target >= Version(str(event["introduced"]))
-        elif ("fixed" in event and target >= Version(str(event["fixed"]))) or (
-            "last_affected" in event and target > Version(str(event["last_affected"]))
+            hit = hit or event["introduced"] == "0" or target >= version(event["introduced"])
+        elif ("fixed" in event and target >= version(event["fixed"])) or (
+            "last_affected" in event and target > version(event["last_affected"])
         ):
             hit = False
     return hit
 
 
-def _event_version(event: Mapping[str, Any]) -> Version:
-    value = next((str(value) for key, value in event.items() if key != "limit"), "0")
-    return Version("0" if value == "0" else value)
+def _event_value(event: Mapping[str, Any]) -> str:
+    return next((str(value) for key, value in event.items() if key != "limit"), "0")

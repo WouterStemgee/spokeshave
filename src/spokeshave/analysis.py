@@ -30,7 +30,7 @@ from spokeshave.duplication import (
     detect,
 )
 from spokeshave.findings import Finding, Location, Measure, fingerprint, severity_for_risk
-from spokeshave.inventory import is_inventory_file
+from spokeshave.inventory import is_inventory_file, requirement_includes
 from spokeshave.maintainability import (
     METRIC_OF,
     CodeVolume,
@@ -44,6 +44,8 @@ from spokeshave.model import UNIT_PROPERTIES, Model
 from spokeshave.rating import Risk, risk_category
 from spokeshave.scope import (
     MAX_FILE_BYTES,
+    MAX_INVENTORY_BYTES,
+    TOO_LARGE,
     Category,
     ClassifiedFile,
     ScopeRules,
@@ -251,9 +253,9 @@ def analyse_sources(
     config_files = {
         path: sources[path]
         for path, item in files.items()
-        if _is_dependency_config(path)
-        and item.file.category not in (Category.EXCLUDED, Category.VENDORED, Category.TEST)
+        if _is_dependency_config(path) and _config_category(path, sources[path], rules)
     }
+    config_files |= {path: sources[path] for path in requirement_includes(sources)}
     script_heads = {
         path: sources[path][:SCRIPT_HEAD_BYTES]
         for path, item in files.items()
@@ -277,6 +279,16 @@ LIBRARY_CATEGORIES = (Category.PRODUCTION, Category.VENDORED, Category.NON_CODE)
 
 
 _DEPENDENCY_CONFIGS = frozenset({"package.json", "tsconfig.json", "jsconfig.json", "go.mod"})
+
+
+def _config_category(path: str, content: bytes, rules: ScopeRules) -> bool:
+    """Whether a configuration file belongs to the system: not vendored, a test or excluded by
+    scope. A lockfile's "generated" header and its size do not exclude it; an unread one is
+    passed on so the inventory can say it was skipped."""
+    if content == TOO_LARGE:
+        return is_inventory_file(path)
+    category = classify(path, content[:4096], rules).category
+    return category not in (Category.EXCLUDED, Category.VENDORED, Category.TEST)
 
 
 def _is_dependency_config(path: str) -> bool:
@@ -349,9 +361,10 @@ def _volume(items: list[AnalysedFile], duplication: DuplicationResult) -> CodeVo
     return CodeVolume(tuple(units), dict(loc), dict(redundant))
 
 
-# Stands in for a file larger than MAX_FILE_BYTES, which is never read. The NUL byte makes it
-# binary, so it is classified as excluded (SPEC §6.2).
-TOO_LARGE = b"\0"
+def size_limit(path: str) -> int:
+    """The largest file that is read: dependency inventory files, which are data, may be
+    larger than source files."""
+    return MAX_INVENTORY_BYTES if is_inventory_file(path) else MAX_FILE_BYTES
 
 
 def read_file(file: Path) -> bytes | None:
@@ -360,7 +373,7 @@ def read_file(file: Path) -> bytes | None:
         return os.readlink(file).encode()  # git stores the link target
     if not file.is_file():
         return None
-    return TOO_LARGE if file.stat().st_size > MAX_FILE_BYTES else file.read_bytes()
+    return TOO_LARGE if file.stat().st_size > size_limit(str(file)) else file.read_bytes()
 
 
 def working_tree_sources(repo: Path) -> dict[str, bytes]:
@@ -376,9 +389,9 @@ def working_tree_sources(repo: Path) -> dict[str, bytes]:
 def revision_sources(repo: Path, rev: str) -> dict[str, bytes]:
     """Read every file of a commit without checking it out; oversized files are not read."""
     sizes = git.list_tree(repo, rev)
-    small = [path for path, size in sizes.items() if size <= MAX_FILE_BYTES]
+    small = [path for path, size in sizes.items() if size <= size_limit(path)]
     blobs = git.read_blobs(repo, rev, small)
-    oversized = {path: TOO_LARGE for path, size in sizes.items() if size > MAX_FILE_BYTES}
+    oversized = {path: TOO_LARGE for path, size in sizes.items() if size > size_limit(path)}
     return {**oversized, **blobs}
 
 

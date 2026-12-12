@@ -29,6 +29,7 @@ from spokeshave.open_source_data import Enrichment, Releases, enrich, releases
 from spokeshave.osv import Advisory
 from spokeshave.rating import PERCENT, Scale, geometric_mean, rate
 from spokeshave.registries import Package
+from spokeshave.versions import Version, scheme_of
 
 RISKS = ("none", "low", "medium", "high", "critical")
 
@@ -190,20 +191,13 @@ def license_risk(expression: str | None, policy: LicensePolicy = DEFAULT_POLICY)
     return min(risks, key=RISKS.index)
 
 
-# Pre-release markers of SemVer, PEP 440 and Maven (`-rc.1`, `2.0b3`, `1.0.dev0`, `5.0-M1`).
-_PRERELEASE = re.compile(
-    r"(?i)(alpha|beta|preview|snapshot|nightly|canary|insiders"
-    r"|\brc\b|rc\.?\d|\bpre\b|\bdev\b|\.dev|\d[ab]\d|[-.]m\d+$)"
-)
-
-
-def stability_risk(version: str | None) -> str | None:
+def stability_risk(version: str | None, scheme: str = "generic") -> str | None:
     """`medium` for a pre-release or a `0.x` version; `none` for a stable release; ``None`` when
-    the version is not exact."""
+    the version is not exact. `scheme` orders the ecosystem's versions (versions.scheme_of)."""
     if not version or not re.fullmatch(r"v?\d[\w.+-]*", version):
         return None
-    bare = version.removeprefix("v")
-    if bare.startswith("0.") or _PRERELEASE.search(bare.split("+", 1)[0]):
+    parsed = Version(version, scheme)
+    if parsed.numbers[:1] == (0,) or not parsed.stable:
         return "medium"
     return "none"
 
@@ -330,7 +324,11 @@ def assess(
             "license": _license(dependency, package, settings.policy),
             "freshness": history.freshness if history else None,
             "activity": history.activity if history else None,
-            "stability": stability_risk(dependency.version) if dependency.direct else None,
+            "stability": (
+                stability_risk(dependency.exact_version, scheme_of(dependency.ecosystem))
+                if dependency.direct
+                else None
+            ),
             "management": management_risk(dependency) if dependency.direct else None,
         }
         excluded = frozenset(

@@ -15,7 +15,7 @@ from spokeshave.inventory import Dependency
 from spokeshave.network import Client, NetworkError
 from spokeshave.osv import Advisory
 from spokeshave.registries import Package
-from spokeshave.versions import Version
+from spokeshave.versions import Version, scheme_of
 
 
 @dataclass(frozen=True)
@@ -32,8 +32,7 @@ def eligible(dependency: Dependency, blocklist: Sequence[re.Pattern[str]]) -> bo
     """Whether a dependency may be looked up: managed, exact and not an internal package."""
     return (
         dependency.managed
-        and bool(dependency.version)
-        and "@" in dependency.purl
+        and dependency.exact_version is not None
         and not any(pattern.search(dependency.name) for pattern in blocklist)
     )
 
@@ -117,14 +116,18 @@ def releases(dependency: Dependency, package: Package | None, reference: datetim
     if package is None:
         return Releases(None, None, None, None, None, None)
     released = {version: when for version, when in package.released.items() if when <= reference}
-    stable = sorted(Version(text) for text in released if Version(text).stable)
+    scheme = scheme_of(dependency.ecosystem)
+    stable = sorted(
+        version for version in (Version(text, scheme) for text in released) if version.stable
+    )
     latest = (stable[-1].text, released[stable[-1].text].date().isoformat()) if stable else None
     activity, activity_years = _activity(package, released, reference)
-    in_use = released.get(dependency.version or "")
+    exact = dependency.exact_version
+    in_use = released.get(exact or "")
     date = in_use.date().isoformat() if in_use else None
-    if not dependency.version or not stable:
+    if not exact or not stable:
         return Releases(None, None, activity, activity_years, None, latest, date)
-    current = Version(dependency.version)
+    current = Version(exact, scheme)
     later = [version for version in stable if version > current]
     if not later:
         return Releases("none", 0.0, activity, activity_years, None, latest, date)

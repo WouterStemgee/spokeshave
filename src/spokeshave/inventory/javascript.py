@@ -32,20 +32,22 @@ def _packages(path: str, packages: Mapping[str, Any]) -> Iterator[Dependency]:
     for key, entry in packages.items():
         if "node_modules/" not in key or not isinstance(entry, dict):
             continue
-        if entry.get("dev") or entry.get("devOptional") or entry.get("extraneous"):
-            continue
+        if entry.get("dev") or entry.get("extraneous"):
+            continue  # `devOptional` is an optional dependency of a production package: kept
         if entry.get("link"):
             continue  # a workspace package of this repository
-        name = key.rsplit("node_modules/", 1)[1]
+        installed = key.rsplit("node_modules/", 1)[1]
+        name = str(entry.get("name") or installed)  # an alias records the real package name
         yield Dependency(
             "npm",
             name,
             str(entry.get("version") or "") or None,
             path,
-            direct=name in roots and key.count("node_modules/") == 1,
+            direct=installed in roots and key.count("node_modules/") == 1,
             locked=True,
             license=license_of(entry.get("license")),
             requires=_names(entry, "dependencies", "optionalDependencies"),
+            installed_as=installed if name != installed else None,
         )
 
 
@@ -79,7 +81,11 @@ def package_json(path: str, text: str) -> Iterator[Dependency]:
     for section in ("dependencies", "optionalDependencies"):
         for name, spec in (data.get(section) or {}).items():
             if isinstance(spec, str) and not spec.startswith(_INTERNAL):
-                yield Dependency("npm", name, _range(spec), path)
+                alias = re.fullmatch(r"npm:(@?[^@]+)(?:@(.+))?", spec)
+                if alias:  # `"my-lodash": "npm:lodash@^4"` installs lodash as my-lodash
+                    yield Dependency("npm", alias.group(1), alias.group(2), path, installed_as=name)
+                else:
+                    yield Dependency("npm", name, _range(spec), path)
 
 
 def _range(spec: str) -> str | None:
