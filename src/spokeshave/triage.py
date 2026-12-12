@@ -110,14 +110,20 @@ def _append(repo: Path, decisions: list[Decision]) -> None:
 
 def _ledger(repo: Path) -> Path | None:
     """The ledger path, or ``None`` when a symbolic link could lead outside the repository."""
-    ledger = repo / LEDGER
-    if ledger.parent.is_symlink() or ledger.is_symlink():
+    return safe_path(repo, LEDGER)
+
+
+def safe_path(repo: Path, relative: Path) -> Path | None:
+    """A file of `.spokeshave/` in the repository, or ``None`` when it or its directory is a
+    symbolic link, or it resolves outside the repository."""
+    target = repo / relative
+    if target.parent.is_symlink() or target.is_symlink():
         return None
     try:
-        ledger.resolve().relative_to(repo.resolve())
+        target.resolve().relative_to(repo.resolve())
     except ValueError:
         return None
-    return ledger
+    return target
 
 
 def reconcile(

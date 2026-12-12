@@ -127,13 +127,19 @@ def architecture_settings(config: Config) -> Settings:
 
 
 def analyse_architecture(
-    repo: Path, config: Config, snapshot: Snapshot, *, process: bool = True
+    repo: Path,
+    config: Config,
+    snapshot: Snapshot,
+    *,
+    process: bool = True,
+    identities: dict[str, str] | None = None,
 ) -> ArchitectureResult:
     """The architecture model of a snapshot of the working tree (SPEC §9.2). Without `process`
-    the git history is not read: enough for views that need no ratings."""
+    the git history is not read: enough for views that need no ratings. `identities` is filled
+    with the authors behind the opaque keys, for `--show-authors` only."""
     settings = architecture_settings(config)
     wanted = process and settings.process_metrics
-    commits = history.commits(repo, settings.history_months) if wanted else None
+    commits = history.commits(repo, settings.history_months, identities) if wanted else None
     return architecture.analyse(
         snapshot.graph(), snapshot.module_loc(), snapshot.model, settings, commits=commits
     )

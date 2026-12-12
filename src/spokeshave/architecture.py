@@ -52,6 +52,8 @@ class Component:
     sub_characteristics: dict[str, float] = field(default_factory=dict)
     architecture: float | None = None
     structure: float | None = None
+    # Changed lines per opaque author key in the history period, kept in memory only.
+    authors: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -246,6 +248,8 @@ def _process_values(
         for component, count in inside.items():
             own[component] += 1
             crossing[component] += count < len(touched)
+    for path, measured in components.items():
+        measured.authors = dict(lines[path])
     return {
         path: _process_of(component.loc, own[path], crossing[path], lines[path], months=months)
         for path, component in components.items()
@@ -463,9 +467,11 @@ def _directory(module: str) -> str:
     return posixpath.dirname(module) or ROOT
 
 
-def ratings_of(component: Component) -> dict[str, Any]:
-    """A component's ratings for reports and tools."""
-    return {
+def ratings_of(component: Component, identities: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """A component's ratings for reports and tools; with `identities` (`--show-authors`), the
+    authors of its changes in the history period, most changed lines first."""
+    shown = {} if identities is None else {"authors": _authors(component, identities)}
+    return shown | {
         "path": component.path,
         "loc": component.loc,
         "utility": component.utility,
@@ -479,6 +485,21 @@ def ratings_of(component: Component) -> dict[str, Any]:
     }
 
 
+def _authors(component: Component, identities: Mapping[str, str]) -> list[dict[str, Any]]:
+    changed = sum(component.authors.values())
+    ranked = sorted(
+        component.authors.items(), key=lambda item: (-item[1], identities.get(item[0], ""))
+    )
+    return [
+        {
+            "author": identities.get(key, "unknown"),
+            "changed_lines": lines,
+            "share": round(PERCENT * lines / changed, 1) if changed else 0.0,
+        }
+        for key, lines in ranked
+    ]
+
+
 def iter_components(result: ArchitectureResult) -> Iterable[Component]:
     return (result.components[path] for path in sorted(result.components))
 
@@ -487,7 +508,12 @@ WORST_LIMIT = 20
 
 
 def worst_view(
-    result: ArchitectureResult, path: str | None, min_volume: float, count: int
+    result: ArchitectureResult,
+    path: str | None,
+    min_volume: float,
+    count: int,
+    *,
+    identities: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Components ranked by structure rating, worst first (SPEC §9.2.6, §12.6)."""
     prefix = posixpath.normpath(path) if path else None
@@ -502,5 +528,5 @@ def worst_view(
     return {
         "total": len(ranked),
         "truncated": len(ranked) > limit,
-        "components": [ratings_of(component) for component in ranked[:limit]],
+        "components": [ratings_of(component, identities) for component in ranked[:limit]],
     }

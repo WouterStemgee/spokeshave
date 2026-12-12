@@ -58,6 +58,11 @@ def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
     worst.add_argument("--min-volume", type=float, default=1.0, help="minimum share of LOC, in %%")
     worst.add_argument("--count", type=int, default=10)
     worst.add_argument("--format", choices=("text", "json"), default="text")
+    worst.add_argument(
+        "--show-authors",
+        action="store_true",
+        help="list who changed each component, with git author identities (SPEC §16.7)",
+    )
     findings = views.add_parser("findings", help="undesirable and cyclic dependencies")
     findings.add_argument("--path", help="only dependencies with an end in this path")
     findings.add_argument("--limit", type=int, default=25)
@@ -84,12 +89,15 @@ def _run(args: argparse.Namespace) -> int:
             snapshot.graph(), rules, snapshot.component_of, path=args.path, limit=args.limit
         )
         return _print_json(view)
-    result = analyse_architecture(repo, config, snapshot, process=args.view == "worst")
+    identities: dict[str, str] | None = {} if getattr(args, "show_authors", False) else None
+    result = analyse_architecture(
+        repo, config, snapshot, process=args.view == "worst", identities=identities
+    )
     if args.view == "internal":
         return _print_json(internal_view(result, snapshot.graph(), args.path))
     if args.view == "deps":
         return _print_json(external_view(result, snapshot.graph(), args.path, args.direction))
-    view = worst_view(result, args.path, args.min_volume, args.count)
+    view = worst_view(result, args.path, args.min_volume, args.count, identities=identities)
     if args.format == "json":
         return _print_json(view)
     sys.stdout.write(_worst_text(view))
@@ -109,6 +117,10 @@ def _worst_text(view: dict[str, Any]) -> str:
             f"{star_text(row['structure']):<10} {star_text(row['architecture']):<13} "
             f"{row['loc']:<8} {row['path']}"
         )
+        lines += [
+            f"{'':<33}{author['share']:>5.1f}%  {author['author']}"
+            for author in row.get("authors", [])
+        ]
     return "\n".join(lines) + "\n"
 
 
