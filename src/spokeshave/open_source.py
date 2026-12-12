@@ -14,13 +14,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from spokeshave.analysis import Snapshot
+from spokeshave.analysis import LIBRARY_CATEGORIES, Snapshot
 from spokeshave.config import OPEN_SOURCE_DIMENSIONS, Config, ConfigError
 from spokeshave.findings import Finding, Location, fingerprint
 from spokeshave.globs import matches_any
 from spokeshave.inventory import Dependency, inventory
 from spokeshave.rating import PERCENT, Scale, geometric_mean, rate
-from spokeshave.scope import Category
 
 RISKS = ("none", "low", "medium", "high", "critical")
 DIMENSIONS = OPEN_SOURCE_DIMENSIONS
@@ -414,7 +413,7 @@ def unmanaged_candidates(snapshot: Snapshot) -> list[str]:
         path
         for path, item in snapshot.files.items()
         if path.endswith((".jar", ".dll", ".js"))
-        and item.file.category in (Category.PRODUCTION, Category.VENDORED)
+        and item.file.category in LIBRARY_CATEGORIES
         and not _BUILD_FOLDERS.intersection(PurePosixPath(path).parts[:-1])
     ]
 
@@ -454,10 +453,19 @@ def analyse(snapshot: Snapshot, settings: Settings = Settings()) -> OpenSourceRe
     if not settings.transitive:
         declared = [dependency for dependency in declared if dependency.direct]
     copies = unmanaged(
-        {path: (snapshot.files[path].lines or None) for path in unmanaged_candidates(snapshot)}
+        {path: _head_lines(snapshot, path) for path in unmanaged_candidates(snapshot)}
     )
     assessments = assess([*declared, *copies], settings)
     notes.append(
         "vulnerability, freshness and activity need data from OSV and deps.dev: not measured"
     )
     return OpenSourceResult(assessments, findings(assessments), ratings(assessments), notes)
+
+
+def _head_lines(snapshot: Snapshot, path: str) -> list[str] | None:
+    """The first lines of a file, from the analysed text or the stored head of a script."""
+    item = snapshot.files.get(path)
+    if item is not None and item.lines:
+        return list(item.lines[:5])
+    head = snapshot.script_heads.get(path)
+    return head.decode("utf-8", "replace").splitlines()[:5] if head else None

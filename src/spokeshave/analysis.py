@@ -97,6 +97,9 @@ class Snapshot:
     source_roots: tuple[str, ...] = (".",)
     config_files: dict[str, bytes] = field(default_factory=dict, repr=False)
     corrections: Corrections = field(default_factory=Corrections)
+    # The first bytes of JavaScript files outside the code scope, where copied libraries are
+    # recognised by their header comment (SPEC §9.5.1).
+    script_heads: dict[str, bytes] = field(default_factory=dict, repr=False)
     _ratings: MaintainabilityRatings | None = field(default=None, repr=False)
     _system_volume: CodeVolume | None = field(default=None, repr=False)
     _graph: DependencyGraph | None = field(default=None, repr=False)
@@ -252,6 +255,11 @@ def analyse_sources(
         and item.file.category
         not in (Category.EXCLUDED, Category.VENDORED, Category.TEST, Category.GENERATED)
     }
+    script_heads = {
+        path: sources[path][:SCRIPT_HEAD_BYTES]
+        for path, item in files.items()
+        if path.endswith(".js") and item.file.category in LIBRARY_CATEGORIES
+    }
     return Snapshot(
         files,
         duplication,
@@ -260,7 +268,13 @@ def analyse_sources(
         rules.source_roots,
         config_files,
         corrections or Corrections(),
+        script_heads=script_heads,
     )
+
+
+SCRIPT_HEAD_BYTES = 1024
+# Where a copied third-party file can be: not excluded, generated or test code.
+LIBRARY_CATEGORIES = (Category.PRODUCTION, Category.VENDORED, Category.NON_CODE)
 
 
 _DEPENDENCY_CONFIGS = frozenset({"package.json", "tsconfig.json", "jsconfig.json", "go.mod"})

@@ -187,3 +187,31 @@ def test_open_source_command(git_repo: GitRepo, capsys: pytest.CaptureFixture[st
     data = json.loads(capsys.readouterr().out)
     assert [item["purl"] for item in data["dependencies"]] == ["pkg:npm/left-pad"]
     assert data["dependencies"][0]["risks"]["management"] == "low"
+
+
+def test_mcp_lists_open_source_risks(git_repo: GitRepo) -> None:
+    from spokeshave.mcp import repository_server  # noqa: PLC0415
+
+    repo = git_repo(
+        {
+            "package.json": '{"dependencies": {"left-pad": "^1.3.0", "next": "15.0.0-rc.0"}}',
+            "static/jquery.min.js": "/*! jQuery v3.6.0 | (c) OpenJS Foundation */\n",
+        }
+    )
+    server = repository_server(repo)
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "opensource_get_risks", "arguments": {}},
+    }
+    response = server.handle(request)
+    assert response is not None
+    result = response["result"]["structuredContent"]
+
+    assert [item["purl"] for item in result["dependencies"]] == [
+        "pkg:generic/jquery@3.6.0",
+        "pkg:npm/next@15.0.0-rc.0",
+    ]
+    assert result["dependencies"][0]["risks"]["management"] == "high"
+    assert result["dependencies"][0]["risks"]["vulnerability"] is None
