@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from spokeshave.findings import SEVERITIES, Finding, fingerprint, severity_rank
@@ -46,7 +46,7 @@ class Located:
     line: int
 
 
-def fingerprints(results: Iterable[Located], lines_of: dict[str, Sequence[str]]) -> list[str]:
+def fingerprints(results: Iterable[Located], lines_of: Mapping[str, Sequence[str]]) -> list[str]:
     """Fingerprints for results in order; identical contexts in a file get ordinals."""
     seen: Counter[tuple[str, str, str]] = Counter()
     prints = []
@@ -89,7 +89,7 @@ def deduplicated(findings: Iterable[Finding]) -> list[Finding]:
     return kept
 
 
-RATING_TABLE = (
+RATING_TABLE: tuple[tuple[float, str, dict[str, int]], ...] = (
     # (rating, maximum severity allowed, at most N categories at a severity or worse)
     (5.5, "information", {}),
     (4.5, "medium", {"medium": 2}),

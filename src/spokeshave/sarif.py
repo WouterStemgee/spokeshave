@@ -64,7 +64,9 @@ def import_findings(
     lines_of: Callable[[str], Sequence[str] | None],
 ) -> list[Finding]:
     """Findings of one SARIF log for a model (`security` or `reliability`)."""
-    results = [result for run in data["runs"] if isinstance(run, dict) for result in _run(run, model, repo)]
+    results = [
+        result for run in data["runs"] if isinstance(run, dict) for result in _run(run, model, repo)
+    ]
     texts = {result.path: list(lines_of(result.path) or ()) for result in results}
     prints = fingerprints((Located(r.rule, r.path, r.start) for r in results), texts)
     return [_finding(result, model, digest) for result, digest in zip(results, prints, strict=True)]
@@ -79,7 +81,7 @@ def _run(run: Mapping[str, Any], model: str, repo: Path) -> Iterable[_Result]:
     for raw in run.get("results") or []:
         if not isinstance(raw, dict):
             continue
-        result = _result(raw, rules, engine, model, (repo, base))
+        result = _result(raw, rules, engine=engine, model=model, where=(repo, base))
         if result is not None:
             yield result
 
@@ -107,6 +109,7 @@ def _base_uris(run: Mapping[str, Any], repo: Path) -> dict[str, str]:
 def _result(
     raw: Mapping[str, Any],
     rules: Mapping[str, Mapping[str, Any]],
+    *,
     engine: str,
     model: str,
     where: tuple[Path, dict[str, str]],
@@ -157,6 +160,8 @@ def _repository_path(uri: str, base: str | None, repo: Path) -> str | None:
     parsed = urlparse(uri)
     if parsed.scheme == "file":
         absolute = Path(unquote(parsed.path))
+    elif len(parsed.scheme) == 1 or uri.startswith("/"):  # a plain path, or a Windows drive
+        absolute = Path(unquote(uri))
     elif parsed.scheme:
         return None
     elif base and urlparse(base).scheme == "file":
@@ -176,7 +181,7 @@ def _severity(raw: Mapping[str, Any], rule: Mapping[str, Any]) -> str:
     for properties in (_get(raw, "properties"), _get(rule, "properties")):
         score = properties.get("security-severity")
         try:
-            return severity_from_score(float(score))
+            return severity_from_score(float(str(score)))
         except (TypeError, ValueError):
             continue
     level = raw.get("level") or _get(rule, "defaultConfiguration").get("level")
@@ -203,7 +208,10 @@ def _cwe(rule: Mapping[str, Any], raw: Mapping[str, Any]) -> tuple[int, ...]:
 
 def _suppression(raw: Mapping[str, Any]) -> str | None:
     for suppression in _list(raw.get("suppressions")):
-        if isinstance(suppression, dict) and suppression.get("status") not in ("rejected", "underReview"):
+        if isinstance(suppression, dict) and suppression.get("status") not in (
+            "rejected",
+            "underReview",
+        ):
             return str(suppression.get("justification") or "suppressed by the tool")
     return None
 
@@ -246,4 +254,6 @@ def _list(value: Any) -> list[Any]:
 
 
 def _int(value: Any, default: int) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else default
+    return (
+        value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else default
+    )
