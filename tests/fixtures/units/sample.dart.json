@@ -1,0 +1,22 @@
+{
+  "loc": 22,
+  "units": [
+    {
+      "name": "Account::withdraw",
+      "start_line": 7,
+      "end_line": 13,
+      "loc": 7,
+      "mccabe": 4,
+      "parameters": 2
+    },
+    {
+      "name": "classify",
+      "start_line": 16,
+      "end_line": 26,
+      "loc": 11,
+      "mccabe": 5,
+      "parameters": 1
+    }
+  ],
+  "note": "A constructor without a body (`Account(this.balance);`) is not a unit."
+}

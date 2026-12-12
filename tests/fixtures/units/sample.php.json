@@ -1,0 +1,22 @@
+{
+  "loc": 25,
+  "units": [
+    {
+      "name": "Account::withdraw",
+      "start_line": 9,
+      "end_line": 16,
+      "loc": 8,
+      "mccabe": 4,
+      "parameters": 2
+    },
+    {
+      "name": "classify",
+      "start_line": 19,
+      "end_line": 30,
+      "loc": 12,
+      "mccabe": 5,
+      "parameters": 1
+    }
+  ],
+  "note": "The `<?php` open tag is not code. Lizard counts `$amount, $force = false` as one parameter; Spokeshave counts the declared `$variables` (SPEC \u00a78)."
+}

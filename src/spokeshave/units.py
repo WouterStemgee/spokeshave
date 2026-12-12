@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -89,7 +90,9 @@ def extract(path: str, text: str, reader_path: str | None = None) -> SourceFacts
     source = text.split("\n")
     style = Path(reader_path or path).suffix.lower()
     units = [
-        _unit(function, _qualified(function, source, style))
+        _corrected(
+            _unit(function, _qualified(function, source, style)), function, (source, style, lines)
+        )
         for function in builder.fileinfo.function_list
     ]
     return SourceFacts(
@@ -155,6 +158,68 @@ def _python_owners(source: list[str], start_line: int) -> list[str]:
 
 def _indent(line: str) -> int:
     return len(line) - len(line.lstrip(" \t"))
+
+
+def _corrected(unit: Unit, function: Any, context: tuple[list[str], str, frozenset[int]]) -> Unit:
+    """Where Lizard deviates from SPEC §8, documented next to the fixtures:
+
+    - PHP: a parameter with a default value swallows the next one (`$a, $b = 1` counts 1); the
+      declared parameters are the `$variables` in the parameter list.
+    - Scala: a method ends on the line of the next token, which belongs to the next definition
+      or the enclosing type; it ends at its own closing brace (or, for an expression body, on the
+      last code line before)."""
+    source, style, code_lines = context
+    if style == ".php":
+        declared = len(re.findall(r"\$[A-Za-z_]\w*", " ".join(map(str, function.full_parameters))))
+        return dataclasses.replace(unit, parameters=declared)
+    if style == ".scala" and unit.end_line > unit.start_line:
+        end = _scala_end(source, unit.start_line, unit.end_line, code_lines)
+        loc = sum(1 for line in code_lines if unit.start_line <= line <= end)
+        return dataclasses.replace(unit, end_line=end, loc=loc)
+    return unit
+
+
+def _scala_end(source: list[str], start: int, end: int, code_lines: frozenset[int]) -> int:
+    """The line of the brace that closes a method's body, or the last code line before Lizard's
+    end for a body without braces."""
+    depth_round = 0
+    for number in range(start, end):  # Lizard's end line holds the next definition's tokens
+        line = _without_strings_and_comments(source[number - 1]) if number <= len(source) else ""
+        for column, char in enumerate(line):
+            if char in "([":
+                depth_round += 1
+            elif char in ")]":
+                depth_round -= 1
+            elif char == "{" and depth_round == 0:
+                return _closing_brace(source, number, column) or end
+    before = [line for line in code_lines if start <= line < end]
+    return max(before, default=start)
+
+
+def _closing_brace(source: list[str], line_number: int, column: int) -> int | None:
+    depth = 0
+    for number in range(line_number, len(source) + 1):
+        line = _without_strings_and_comments(source[number - 1])
+        for index, char in enumerate(line):
+            if number == line_number and index < column:
+                continue
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    return number
+    return None
+
+
+_STRING_OR_COMMENT = re.compile(
+    r'"""(?:.|\n)*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|//.*$|/\*.*?\*/'
+)
+
+
+def _without_strings_and_comments(line: str) -> str:
+    """A line with string literals and comments blanked out, so their braces do not count."""
+    return _STRING_OR_COMMENT.sub(lambda match: " " * len(match.group(0)), line)
 
 
 def _parameter_count(names: list[str], count: int) -> int:

@@ -1,0 +1,30 @@
+{
+  "loc": 25,
+  "units": [
+    {
+      "name": "Account::Account",
+      "start_line": 6,
+      "end_line": 6,
+      "loc": 1,
+      "mccabe": 1,
+      "parameters": 1
+    },
+    {
+      "name": "Account::withdraw",
+      "start_line": 8,
+      "end_line": 14,
+      "loc": 7,
+      "mccabe": 4,
+      "parameters": 2
+    },
+    {
+      "name": "classify",
+      "start_line": 20,
+      "end_line": 30,
+      "loc": 11,
+      "mccabe": 5,
+      "parameters": 1
+    }
+  ],
+  "note": "`case` arms count; `default` does not."
+}

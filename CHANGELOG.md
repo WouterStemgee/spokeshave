@@ -16,6 +16,15 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 - A GitHub Action (`action.yml`) that runs the change check on pull requests, uploads SARIF to
   code scanning and keeps one pull request comment up to date. The engine is installed from the
   action's own source. CI recipes for GitHub, GitLab and Azure Pipelines are in `docs/ci.md`.
+- Normative unit fixtures for Kotlin, PHP, Ruby, C, C++, Swift, Scala and Dart, so every supported
+  language is covered; deviations from Lizard are documented in the fixtures.
+
+### Fixed
+
+- PHP units: a parameter with a default value no longer swallows the next one; the declared
+  parameters are counted (Lizard counted `$a, $b = 1` as one).
+- Scala units end at their own closing brace. Lizard ended them on the next definition's line,
+  adding a line to every method and making neighbouring methods overlap.
   Only security, reliability and open-source findings become code scanning alerts by default
   (`code-scanning-models`, and `check --sarif-models`).
 

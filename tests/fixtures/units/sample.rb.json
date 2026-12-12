@@ -1,0 +1,30 @@
+{
+  "loc": 23,
+  "units": [
+    {
+      "name": "initialize",
+      "start_line": 3,
+      "end_line": 6,
+      "loc": 4,
+      "mccabe": 1,
+      "parameters": 2
+    },
+    {
+      "name": "withdraw",
+      "start_line": 8,
+      "end_line": 13,
+      "loc": 6,
+      "mccabe": 4,
+      "parameters": 2
+    },
+    {
+      "name": "classify",
+      "start_line": 16,
+      "end_line": 26,
+      "loc": 11,
+      "mccabe": 4,
+      "parameters": 1
+    }
+  ],
+  "note": "A block passed to `each` is not a loop: only branches, `?:`, `&&` and `||` count."
+}
