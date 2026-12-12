@@ -174,6 +174,7 @@ def load_config(repo: Path, environ: Mapping[str, str] | None = None) -> Config:
     merged = _merge(copy.deepcopy(DEFAULTS), repository)
     _apply_environment(merged, os.environ if environ is None else environ)
     _check_architecture(merged["architecture"])
+    _check_sla(merged["security"]["sla_days"])
     return Config(merged, source)
 
 
@@ -192,6 +193,15 @@ def _check_architecture(section: Mapping[str, Any]) -> None:
     months = section["history_months"]
     if isinstance(months, bool) or not isinstance(months, int) or months < 1:
         raise ConfigError("architecture.history_months: expected a whole number of at least 1")
+
+
+def _check_sla(sla: Mapping[str, Any]) -> None:
+    """Remediation periods are whole days per severity (SPEC §9.3.5)."""
+    for severity, days in sla.items():
+        if severity not in ("critical", "high", "medium", "low"):
+            raise ConfigError(f"security.sla_days.{severity}: not a severity with a deadline")
+        if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+            raise ConfigError(f"security.sla_days.{severity}: expected a whole number of days")
 
 
 def _check_rule(where: str, rule: Mapping[str, Any]) -> None:

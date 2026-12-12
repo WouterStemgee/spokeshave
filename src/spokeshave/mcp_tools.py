@@ -12,6 +12,7 @@ from spokeshave import git
 from spokeshave.architecture import PathNotFoundError
 from spokeshave.change import MODELS, detect_change, run_check
 from spokeshave.config import RELIABILITY_MODELS, SECURITY_MODELS, Config, load_config
+from spokeshave.deadlines import deadlines
 from spokeshave.findings import Finding, severity_rank
 from spokeshave.languages import language_for
 from spokeshave.mcp import Tool, ToolError
@@ -322,12 +323,22 @@ def _findings_model_tool(context: _Context, model: str) -> Tool:
         findings.sort(
             key=lambda f: (-severity_rank(f.severity), f.location.path, f.location.start_line)
         )
+        listed = [_finding_summary(finding) for finding in findings[:limit]]
+        if model == "security":
+            sla = context.config().get("security", "sla_days")
+            due = {
+                item.finding.fingerprint: item for item in deadlines(context.repo, findings, sla)
+            }
+            for summary, finding in zip(listed, findings, strict=False):
+                if finding.fingerprint in due:
+                    summary["due"] = due[finding.fingerprint].due.date().isoformat()
+                    summary["overdue_days"] = due[finding.fingerprint].overdue_days
         return {
             "model": model,
             "categories_from": chosen,
             "total": len(findings),
             "truncated": len(findings) > limit,
-            "findings": [_finding_summary(finding) for finding in findings[:limit]],
+            "findings": listed,
         }
 
     schema = _schema(

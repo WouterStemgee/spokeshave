@@ -9,8 +9,8 @@ This plugin connects your coding agent to [Spokeshave](../../README.md), which r
   `maintainability_get_findings`, `get_finding`, `update_finding`, and the architecture tools
   `architecture_get_internal`, `architecture_get_external_deps`, `architecture_get_worst_dirs` and
   `architecture_get_findings`.
-- **Skills.** `setup`, `change-feedback`, `diagnose`, `autofix`, `explore-architecture` and
-  `architecture-drift`.
+- **Skills.** `setup`, `change-feedback`, `diagnose`, `autofix`, `triage-findings`,
+  `explore-architecture` and `architecture-drift`.
 - **Agent** (Claude Code). `architecture-explorer` answers questions about code structure from the
   dependency graph. Codex has no plugin agents; its prompt nudge points at the
   `explore-architecture` skill instead.
