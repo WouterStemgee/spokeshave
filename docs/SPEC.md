@@ -795,10 +795,10 @@ libraries with a recognisable header, `.jar` and `.dll` files) that no manifest 
 
 Every dependency is identified by its [package URL](https://github.com/package-url/purl-spec).
 
-Version 0.5 ships the offline part: the inventory, the license, stability and management
-dimensions, exclusions, license policies, SBOM import and export, and the AI technology inventory
-([open-source.md](open-source.md)). Vulnerability, freshness and activity follow with network
-access.
+Version 0.5 ships all of §9.5 ([open-source.md](open-source.md)). The vulnerability, freshness and
+activity dimensions run only with network access or an offline OSV database. Vulnerability
+severities come from CVSS vectors, scored by Spokeshave's own CVSS 3.x and 4.0 calculator.
+Open-source vulnerabilities in the security list have no remediation deadline yet.
 
 #### 9.5.2 Risk dimensions
 

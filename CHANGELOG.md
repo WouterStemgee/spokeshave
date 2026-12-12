@@ -25,6 +25,19 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
     properties) and import (`.spokeshave/sbom/`, `open_source.sbom`, `open_source.source`);
   - the AI technology inventory.
   See `docs/open-source.md`.
+- Open-source health, network part (milestone M5, part 2):
+  - vulnerabilities from OSV, online or from an offline OSV database (`open_source.osv_database`),
+    with fixed, next and latest versions; they also appear among the security findings
+    (`security/spokeshave-open-source/<advisory>`);
+  - freshness and activity from deps.dev and the Packagist, pub and Hex registries, measured to
+    the committer date of `HEAD`, with their ratings; licenses from the registries;
+  - network access only with consent (`--network`, `network.enabled`), to a fixed list of hosts,
+    with a 24-hour cache, never for packages matching `open_source.blocklist`;
+  - a CVSS 3.x and 4.0 base-score calculator, matching every score in NVD's 2020 to 2025 feeds;
+  - open-source health in the change check: fails on fixable violations of the objectives;
+  - the MCP tool `opensource_get_vulnerabilities`, the `dependency-researcher` agent, and the
+    open-source part of `triage-findings`;
+  - SBOM export with vulnerabilities, release dates and next and latest versions.
 - Manual security and reliability findings (`spokeshave findings add`), kept in
   `.spokeshave/findings.jsonl` with the reviewer's Impact and Exploitability labels.
 - Finding activity (`new`, `recurring`, `resolved`) in the JSON output of `spokeshave findings`,

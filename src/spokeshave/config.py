@@ -203,6 +203,8 @@ def _check_sla(sla: Mapping[str, Any]) -> None:
             raise ConfigError(f"security.sla_days.{severity}: not a severity with a deadline")
         if isinstance(days, bool) or not isinstance(days, int) or days < 1:
             raise ConfigError(f"security.sla_days.{severity}: expected a whole number of days")
+
+
 OPEN_SOURCE_DIMENSIONS = (
     "vulnerability",
     "license",
