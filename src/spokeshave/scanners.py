@@ -122,6 +122,17 @@ def _sarif_output(arguments: list[str], repo: Path) -> dict[str, Any]:
     return load(completed.stdout)
 
 
+def secrets_in(target: Target, config: Config) -> list[Finding]:
+    """Secrets in the given files, when gitleaks is installed and enabled."""
+    executable = _tool(config, "gitleaks")
+    if executable is None or not _enabled(config, "security", "gitleaks") or not target.paths:
+        return []
+    try:
+        return _gitleaks(executable, target, config)
+    except (OSError, subprocess.SubprocessError, SarifError, ValueError):
+        return []
+
+
 def _gitleaks(executable: str, target: Target, config: Config) -> list[Finding]:
     del config
     with _farm(target) as root:

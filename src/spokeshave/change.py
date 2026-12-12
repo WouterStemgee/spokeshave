@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from spokeshave import architecture_rules, drift, git
+from spokeshave import architecture_rules, drift, findings_models, git
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
@@ -26,11 +26,13 @@ from spokeshave.findings import Finding
 from spokeshave.maintainability import MaintainabilityRatings, metric_value
 from spokeshave.model import UNIT_PROPERTIES, Model
 from spokeshave.rating import Risk, risk_category
+from spokeshave.scanners import SECRET_RULE
 from spokeshave.scope import Category
+from spokeshave.security import FINDINGS_MODELS, above
 from spokeshave.units import Unit
 
 MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
-AVAILABLE_MODELS = ("maintainability", "architecture")
+AVAILABLE_MODELS = ("maintainability", "architecture", "security", "reliability")
 GROWTH = 1.25
 SIMILARITY = 0.7
 MAINTAINABILITY_PROPERTIES = (*UNIT_PROPERTIES, "duplication", "module_coupling")
@@ -181,7 +183,36 @@ def run_check(
         result.ratings = _ratings_table(ratings)
     if "architecture" in models:
         _check_architecture(change, (base, work), config, result)
+    for name in FINDINGS_MODELS:
+        if name in models:
+            _check_findings_model((repo, config, change), (base, work), name, result)
     return result
+
+
+def _check_findings_model(
+    context: tuple[Path, Config, Change],
+    sides: tuple[Snapshot, Snapshot],
+    model: str,
+    result: CheckResult,
+) -> None:
+    """Security or reliability findings the change introduced (SPEC §11.3, §11.4): the verdict
+    fails on an introduced finding above the model's maximum severity, and always on a secret."""
+    repo, config, change = context
+    introduced, fixed = findings_models.change_findings(repo, config, change, sides, model=model)
+    result.findings += introduced
+    result.resolved += fixed
+    objective = str(config.get("objectives", f"{model}_max_severity"))
+    too_severe = [finding for finding in introduced if above(finding.severity, objective)]
+    secrets = [finding for finding in introduced if finding.rule == SECRET_RULE]
+    failed = bool(too_severe or secrets)
+    if secrets:
+        detail = f"{len(secrets)} secret(s) introduced"
+    elif too_severe:
+        detail = f"{len(too_severe)} introduced finding(s) above {objective}"
+    else:
+        detail = f"{len(introduced)} introduced finding(s), none above {objective}"
+    status = "worsened" if introduced else "achieved"
+    result.verdicts.append(Verdict(model, status, failed, detail))
 
 
 def _check_architecture(

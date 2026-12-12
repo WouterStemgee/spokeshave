@@ -1,0 +1,8 @@
+# Gitleaks configuration for this repository: the default rules, minus the deliberately fake
+# credentials that test the built-in security rules.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake credentials in rule fixtures"
+paths = ['''tests/test_builtin_rules\.py''', '''tests/test_security\.py''']

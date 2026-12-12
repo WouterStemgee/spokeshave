@@ -75,7 +75,10 @@ def import_findings(
 def _run(run: Mapping[str, Any], model: str, repo: Path) -> Iterable[_Result]:
     driver = _get(run, "tool", "driver")
     name = str(driver.get("name") or "sarif").lower()
-    engine = _ENGINES.get(name, _ENGINE.sub("-", name).strip("-") or "sarif")
+    engine = next(
+        (engine for key, engine in _ENGINES.items() if key in name),
+        _ENGINE.sub("-", name).strip("-") or "sarif",
+    )
     rules = _rules(driver, run)
     base = _base_uris(run, repo)
     for raw in run.get("results") or []:
@@ -172,9 +175,13 @@ def _repository_path(uri: str, base: str | None, repo: Path) -> str | None:
             return None
         return relative.as_posix().removeprefix("./")
     try:
-        return absolute.resolve().relative_to(repo.resolve()).as_posix()
+        # Resolve the directories, not the file: a scanner reading a tree of links reports the
+        # link, and its path, not the link's target, names the file in the repository.
+        located = absolute.parent.resolve() / absolute.name
+        inside = located.relative_to(repo.resolve())
     except (ValueError, OSError):
         return None
+    return None if ".." in inside.parts else inside.as_posix()
 
 
 def _severity(raw: Mapping[str, Any], rule: Mapping[str, Any]) -> str:

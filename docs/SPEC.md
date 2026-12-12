@@ -657,6 +657,11 @@ triage. Open-source vulnerabilities ([§9.5](#95-open-source-health)) also appea
 findings list, with tool `spokeshave-open-source`. Imported SARIF results marked as suppressed
 (`suppressions`) are imported as `ACCEPTED` with the tool's justification as remark.
 
+Version 0.4 ships the built-in rules, the Gitleaks, Bandit, Opengrep/Semgrep and Ruff adapters, and
+SARIF import ([security.md](security.md)). The change check runs the built-in rules on both versions
+of the changed files and looks for secrets in the changed files and the change's commits; the full
+scanners run in `spokeshave analyze`, `ratings` and `findings`.
+
 Per repository, scanners and rules can be enabled or disabled (`security.scanners`,
 `security.disabled_rules`, `security.enabled_rules`), and security has its own include and exclude
 globs (`security.include`, `security.exclude`), independent of the maintainability scope

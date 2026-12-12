@@ -12,7 +12,8 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from spokeshave.findings import Finding, Location
+from spokeshave.findings import Finding, Location, register
+from spokeshave.findings import Rule as RuleDocumentation
 from spokeshave.security import Located, fingerprints
 
 PYTHON = ("python",)
@@ -243,6 +244,46 @@ RULES: tuple[Rule, ...] = (
     ),
 )
 RULES_BY_ID = {rule.rule_id: rule for rule in RULES}
+
+_GUIDANCE = {
+    "hardcoded-credential": "Read the value from the environment or a secret store, rotate the "
+    "credential if it was ever committed, and keep it out of the repository.",
+    "weak-hash": "Use SHA-256 or better; for passwords use a password hash (Argon2, scrypt, "
+    "bcrypt). For non-security checksums, say so explicitly (Python: usedforsecurity=False).",
+    "tls-verification-disabled": "Keep certificate verification on; trust a private CA by "
+    "adding it to the trust store instead of switching verification off.",
+    "command-injection": "Pass arguments as a list without a shell, or validate the input "
+    "against an allow-list before it reaches the command.",
+    "code-injection": "Do not evaluate strings as code; parse the data you need (for example "
+    "with a JSON parser or ast.literal_eval) or dispatch through a fixed table.",
+    "sql-injection": "Use parameterised queries or the query builder's placeholders; never "
+    "format values into SQL text.",
+    "unsafe-deserialization": "Deserialize untrusted data with a data-only format (JSON, "
+    "yaml.safe_load) or verify its integrity before loading.",
+    "debug-enabled": "Turn debug mode off in code that can be deployed; enable it through "
+    "configuration in development only.",
+    "bare-except": "Catch the specific exceptions you expect, or `Exception` at most.",
+    "mutable-default-argument": "Default to None and create the list or dictionary inside "
+    "the function.",
+    "swallowed-exception": "Handle the exception, log it, or let it propagate; if ignoring it "
+    "is right, say why in a comment.",
+}
+for _rule in RULES:
+    register(
+        RuleDocumentation(
+            _rule.rule_id, _rule.model, _rule.name, _rule.title, _GUIDANCE[_rule.name]
+        )
+    )
+register(
+    RuleDocumentation(
+        "security/secret",
+        "security",
+        "Secret",
+        "A secret (a key, token or password that a secret scanner recognises) in the code.",
+        "Remove it from the code and from git history, rotate it, and load it from the "
+        "environment or a secret store.",
+    )
+)
 
 
 @dataclass(frozen=True)

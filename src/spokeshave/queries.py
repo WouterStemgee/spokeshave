@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import difflib
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from spokeshave.analysis import (
 from spokeshave.change import Change, compare
 from spokeshave.config import Config
 from spokeshave.findings import Finding
+from spokeshave.findings_models import change_findings
 from spokeshave.maintainability import MaintainabilityRatings
 from spokeshave.model import Model
 from spokeshave.system import SystemResult
@@ -101,10 +102,11 @@ class GuardrailResult:
     path: str
     base: str | None
     findings: list[Finding]
+    security: list[Finding] = field(default_factory=list)
 
     @property
     def passed(self) -> bool:
-        return not self.findings
+        return not self.findings and not self.security
 
 
 def guardrails_check(
@@ -130,7 +132,10 @@ def guardrails_check(
         {path: lines},
     )
     worse = compare(change, base, work).worse
-    return GuardrailResult(path, base_commit, [f for f in worse if _involves(f, path)])
+    security, _ = change_findings(
+        repo, config, change, (base, work), model="security", secrets=False
+    )
+    return GuardrailResult(path, base_commit, [f for f in worse if _involves(f, path)], security)
 
 
 def _involves(finding: Finding, path: str) -> bool:

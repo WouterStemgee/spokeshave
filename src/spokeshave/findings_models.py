@@ -9,9 +9,10 @@ deduplicated across tools.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from spokeshave import builtin_rules, scanners
 from spokeshave.analysis import Snapshot
@@ -22,6 +23,9 @@ from spokeshave.globs import matches_any
 from spokeshave.sarif import SarifError, import_findings, load
 from spokeshave.scope import Category
 from spokeshave.security import FINDINGS_MODELS, deduplicated, rating
+
+if TYPE_CHECKING:
+    from spokeshave.change import Change
 
 SARIF_DIRECTORY = Path(".spokeshave") / "sarif"
 
@@ -163,3 +167,72 @@ def store_sarif(repo: Path, source: Path, model: str) -> Path:
     target = target_directory / (source.stem + ".sarif")
     target.write_text(text, encoding="utf-8")
     return target
+
+
+def change_findings(  # noqa: PLR0913 - the change, both versions and the model
+    repo: Path,
+    config: Config,
+    change: Change,
+    sides: tuple[Snapshot, Snapshot],
+    *,
+    model: str,
+    secrets: bool = True,
+) -> tuple[list[Finding], list[Finding]]:
+    """Findings of a model that a change introduced on its changed lines, and those it removed
+    (SPEC §11.3). The built-in rules run on both versions of the changed files; renamed files are
+    compared under their new path. Secrets are looked for in the changed files and in the
+    change's commits."""
+    base, work = sides
+    disabled = frozenset(config.get(model, "disabled_rules"))
+    kept = {
+        item.path: item.base_path or item.path for item in change.files if item.status != "deleted"
+    }
+    work_found = builtin_rules.scan(
+        _changed_files(work, config, model, kept, use_base=False), model, disabled
+    )
+    base_found = builtin_rules.scan(
+        _changed_files(base, config, model, kept, use_base=True), model, disabled
+    )
+    if model == "security" and secrets:
+        lines_of = lines_reader(work, repo)
+        target = scanners.Target(repo, tuple(kept), lines_of)
+        work_found += scanners.secrets_in(target, config)
+        if change.base and change.head is None:
+            work_found += scanners.change_secrets(repo, config, change.base, lines_of)
+    base_prints = {finding.fingerprint for finding in base_found}
+    work_prints = {finding.fingerprint for finding in work_found}
+    introduced = [
+        replace(finding, change="introduced")
+        for finding in deduplicated(work_found)
+        if finding.fingerprint not in base_prints
+        and (
+            finding.rule == scanners.SECRET_RULE
+            or change.touches(
+                finding.location.path, finding.location.start_line, finding.location.end_line
+            )
+        )
+    ]
+    fixed = [
+        replace(finding, change="fixed")
+        for finding in deduplicated(base_found)
+        if finding.fingerprint not in work_prints
+    ]
+    return introduced, fixed
+
+
+def _changed_files(
+    snapshot: Snapshot, config: Config, model: str, kept: Mapping[str, str], *, use_base: bool
+) -> list[SourceFile]:
+    """The changed files of one version, named by their working path."""
+    files = []
+    for work_path, base_path in kept.items():
+        path = base_path if use_base else work_path
+        item = snapshot.files.get(path)
+        if item is None or item.facts is None or item.file.language is None:
+            continue
+        if not in_scope(snapshot, config, model, path):
+            continue
+        files.append(
+            SourceFile(work_path, item.file.language.name, item.lines, item.facts.code_lines)
+        )
+    return files

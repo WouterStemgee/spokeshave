@@ -133,6 +133,11 @@ def quoted(text: str | None) -> str | None:
     return '"""' + capped.replace('"""', '\\"\\"\\"') + '"""'
 
 
+def register(rule: Rule) -> None:
+    """Add a rule's documentation (`spokeshave explain`, guidance in reports)."""
+    RULES.setdefault(rule.rule_id, rule)
+
+
 def severity_for_risk(risk: Risk) -> str:
     """Maintainability severity from a risk category (SPEC §10.1)."""
     return _SEVERITY_OF_RISK.get(risk, "information")

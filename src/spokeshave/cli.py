@@ -12,8 +12,11 @@ from spokeshave import __version__, cli_agent, cli_architecture, git, report
 from spokeshave.change import MODELS, CheckResult, detect_change, run_check
 from spokeshave.config import Config, ConfigError, load_config
 from spokeshave.findings import RULES, Finding, severity_rank
+from spokeshave.findings_models import store_sarif
 from spokeshave.model import Model, ModelError, load_model
 from spokeshave.queries import record_fixed, triaged
+from spokeshave.sarif import SarifError
+from spokeshave.security import FINDINGS_MODELS
 from spokeshave.setup import add_agent_instructions, diagnose, initialise
 from spokeshave.system import (
     analyse_repository,
@@ -58,6 +61,11 @@ def build_parser() -> argparse.ArgumentParser:
         commands, "init", "write spokeshave.toml and ignore local state in .gitignore"
     )
     init.add_argument("--agents-md", action="store_true", help="add instructions to AGENTS.md")
+    sarif = commands.add_parser(
+        "import-sarif", help="import a SARIF file as security or reliability findings"
+    )
+    sarif.add_argument("file", type=Path)
+    sarif.add_argument("--model", choices=FINDINGS_MODELS, default="security")
     _add_simple(commands, "doctor", "show configuration, languages and available capabilities")
     _COMMANDS.update(cli_agent.register(commands))
     cli_architecture.add_parsers(commands)
@@ -91,6 +99,7 @@ def _add_check(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
 def _add_findings(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     findings = commands.add_parser("findings", help="list findings of the whole system")
+    findings.add_argument("--model", choices=MODELS)
     findings.add_argument("--property")
     findings.add_argument("--severity", choices=("low", "medium", "high", "critical"))
     findings.add_argument("--format", choices=("text", "json", "sarif"), default="text")
@@ -269,7 +278,8 @@ def _selected_findings(args: argparse.Namespace, findings: list[Finding]) -> lis
     selected = [
         finding
         for finding in findings
-        if (args.property is None or finding.prop == args.property)
+        if (args.model is None or finding.model == args.model)
+        and (args.property is None or finding.prop == args.property)
         and severity_rank(finding.severity) >= minimum
         and (finding.status in statuses if statuses else finding.status != "FIXED")
     ]
@@ -298,6 +308,16 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_import_sarif(args: argparse.Namespace) -> int:
+    repo, _ = _repository(args)
+    try:
+        target = store_sarif(repo, args.file, args.model)
+    except (OSError, SarifError) as error:
+        raise UsageError(f"{args.file}: {error}") from error
+    print(f"imported {args.file} as {args.model} findings: {target.relative_to(repo).as_posix()}")
+    return EXIT_OK
+
+
 _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "check": _cmd_check,
     "analyze": _cmd_analyze,
@@ -306,5 +326,6 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "explain": _cmd_explain,
     "init": _cmd_init,
     "doctor": _cmd_doctor,
+    "import-sarif": _cmd_import_sarif,
     **cli_architecture.COMMANDS,
 }
