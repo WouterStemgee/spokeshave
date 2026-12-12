@@ -1,6 +1,7 @@
 """Dependency extraction: from source files to the dependency graph (SPEC §8, §9.2.1).
 
-Languages with a resolver are Python, TypeScript, JavaScript, Java, Kotlin, C#, Go, Rust and PHP.
+Languages with a resolver are Python, TypeScript, JavaScript, Java, Kotlin, C#, Go, Rust, PHP
+and Ruby.
 Production modules in other languages are listed as `partial`: they are measured for units and
 duplication but not for the properties that need the graph.
 """
@@ -12,7 +13,17 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from spokeshave.config import ConfigError
-from spokeshave.dependencies import csharp, golang, java, javascript, kotlin, php, python, rust
+from spokeshave.dependencies import (
+    csharp,
+    golang,
+    java,
+    javascript,
+    kotlin,
+    php,
+    python,
+    ruby,
+    rust,
+)
 from spokeshave.dependencies.graph import (
     CODE_CALL,
     DependencyGraph,
@@ -31,6 +42,7 @@ RESOLVED_LANGUAGES = frozenset(
         *golang.LANGUAGES,
         *rust.LANGUAGES,
         *php.LANGUAGES,
+        *ruby.LANGUAGES,
     }
 )
 
@@ -75,6 +87,7 @@ _READERS = (
     ("rust", rust),
     ("go", golang),
     ("php", php),
+    ("ruby", ruby),
 )
 
 
@@ -96,6 +109,7 @@ def build_graph(
         "go": {},
         "rust": {},
         "php": {},
+        "ruby": {},
     }
     for module in modules:
         if module.language not in RESOLVED_LANGUAGES:
@@ -115,6 +129,7 @@ def build_graph(
         (groups["go"], lambda: golang.GoResolver(groups["go"], config_files)),
         (groups["rust"], lambda: rust.RustResolver(groups["rust"], config_files)),
         (groups["php"], lambda: php.PhpResolver(groups["php"])),
+        (groups["ruby"], lambda: ruby.RubyResolver(groups["ruby"])),
     ]
     for syntaxes, make in resolvers:
         if not syntaxes:

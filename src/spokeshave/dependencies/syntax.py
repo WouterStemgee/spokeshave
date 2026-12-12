@@ -115,6 +115,7 @@ def language(grammar: str) -> Language:
         "c_sharp": lambda: import_module("tree_sitter_c_sharp").language(),
         "rust": lambda: import_module("tree_sitter_rust").language(),
         "php": lambda: import_module("tree_sitter_php").language_php(),
+        "ruby": lambda: import_module("tree_sitter_ruby").language(),
     }
     if grammar not in loaders:
         raise ValueError(f"no grammar for {grammar}")
@@ -188,6 +189,7 @@ def _extractor() -> str:
             "tree-sitter-c-sharp",
             "tree-sitter-rust",
             "tree-sitter-php",
+            "tree-sitter-ruby",
         )
     )
     return f"spokeshave-{__version__}/syntax-{SYNTAX_SCHEMA}/{grammars}"

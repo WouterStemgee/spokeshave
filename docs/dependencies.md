@@ -193,9 +193,31 @@ not part of the standard library (`std`, `core`, `alloc`, `proc_macro`, `test`).
 **External dependencies:** the first two parts of imported namespaces that are not in the
 repository (`Illuminate\Support`).
 
+## Ruby
+
+**Resolved:**
+
+- Classes, modules and constant assignments, indexed by their full name (`Shop::Orders`), so
+  autoloading conventions (Rails, Zeitwerk) need no configuration.
+- A constant resolves as Ruby looks it up lexically: in each scope of the nesting, innermost first
+  (`module Shop; class Orders` looks in `Shop::Orders`, then `Shop`, then the top level;
+  `class Shop::Orders` in `Shop::Orders`, then the top level); `::User` only at the top level.
+  `A::B` paths, superclasses and `include` arguments count.
+- `require_relative` of a file, and `require` of a file at the repository root or under a `lib/`
+  folder.
+
+**Not resolved:**
+
+- a constant defined in several files (a class reopened elsewhere): it is ambiguous;
+- constants reached through inheritance or an included module, `const_get` and other dynamic
+  lookups, and methods called on values.
+
+**External dependencies:** the first part of a `require` that is not a file of the repository nor
+a standard library (`require "faraday"`).
+
 ## Other languages
 
-Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
+C, C++, Swift and Scala have unit extractors but no resolver yet.
 Their production modules are listed as `partial`: they count for unit properties and duplication but
 not for module coupling, component independence or component entanglement, and `spokeshave ratings`
 names them.
