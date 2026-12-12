@@ -250,9 +250,13 @@ def _local(tag: str) -> str:
 
 
 def _for_tests(element: ET.Element) -> bool:
-    """A condition that holds only in test projects: `'$(IsTestProject)' == 'true'`."""
+    """A condition that holds only in test projects: `'$(IsTestProject)' == 'true'`, or one on
+    the project name that asks for a `Test` or `Tests` word (`EndsWith('.Tests')`)."""
     condition = element.get("Condition") or ""
-    return bool(re.search(r"\$\(IsTestProject\)'?\s*==\s*'?true\b", condition, re.IGNORECASE))
+    if re.search(r"\$\(IsTestProject\)'?\s*==\s*'?true\b", condition, re.IGNORECASE):
+        return True
+    named = re.search(r"MSBuildProjectName", condition, re.IGNORECASE)
+    return bool(named and re.search(r"(?<![A-Za-z])Tests?(?![A-Za-z])", condition))
 
 
 def nuget_lock(path: str, text: str) -> Iterator[Dependency]:
@@ -345,13 +349,13 @@ def pubspec_lock(path: str, text: str) -> Iterator[Dependency]:
 
 def _pub_locked(path: str, entry: Mapping[str, str]) -> Iterator[Dependency]:
     kind = entry.get("dependency", "")
-    if entry.get("name") and (entry.get("source") != "hosted" or kind == "direct overridden"):
-        # a path, git or SDK package, or an override: not a hosted dependency, but not missing
+    if entry.get("name") and entry.get("source") != "hosted":
+        # a path, git or SDK package: not a hosted dependency, but not missing either
         yield Dependency("pub", entry["name"], None, path, provided=True)
     if (
         entry.get("name")
         and entry.get("source") == "hosted"
-        and kind in ("direct main", "transitive")
+        and kind in ("direct main", "transitive", "direct overridden")  # an override pins it
     ):
         yield Dependency(
             "pub",

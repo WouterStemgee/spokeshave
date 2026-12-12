@@ -551,3 +551,22 @@ def test_a_deprecated_package_without_dates_is_rated() -> None:
     rated = ratings([Assessment(dependency, risks, releases=history)])
 
     assert rated.dimensions["activity"] is not None
+
+
+def test_a_hosted_override_counts_and_project_name_test_conditions_do_not() -> None:
+    pubspec = "name: app\ndependencies:\n  http: ^1.0.0\ndependency_overrides:\n  http: 1.1.2\n"
+    publock = (
+        'packages:\n  http:\n    dependency: "direct overridden"\n    source: hosted\n'
+        '    version: "1.1.2"\n'
+    )
+    props = (
+        "<Project><ItemGroup Condition=\"$(MSBuildProjectName.EndsWith('.Tests'))\">"
+        '<PackageReference Include="xunit" Version="2.6.1" /></ItemGroup>'
+        '<ItemGroup><PackageReference Include="Serilog" Version="3.1.1" /></ItemGroup></Project>'
+    )
+
+    assert {
+        (item.purl, item.direct)
+        for item in _found({"pubspec.yaml": pubspec, "pubspec.lock": publock})
+    } == {("pkg:pub/http@1.1.2", True)}
+    assert _purls({"Directory.Build.props": props}) == {"pkg:nuget/Serilog@3.1.1"}
