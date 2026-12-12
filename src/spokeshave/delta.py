@@ -47,8 +47,12 @@ class FileDelta:
     def risk_change(self) -> float | None:
         """LOC after the change (before, for a deletion) times the change in file rating;
         negative is worse."""
-        before = BEST if self.status == "added" else self.rating_before
-        after = BEST if self.status == "deleted" else self.rating_after
+        if not (self.loc_before or self.loc_after):
+            return None  # production code on neither side
+        # A side without production code (added, deleted, empty, or not production before,
+        # such as code moved out of `vendor/`) counts as the best rating.
+        before = BEST if self.status == "added" or not self.loc_before else self.rating_before
+        after = BEST if self.status == "deleted" or not self.loc_after else self.rating_after
         if before is None or after is None:
             return None
         loc = self.loc_before if self.status == "deleted" else self.loc_after

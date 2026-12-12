@@ -33,6 +33,8 @@ OBJECTIVE_OF = {
     "open-source": "open_source_max_severity",
 }
 TEST_TIER = 10
+DECIDED_TIER = 20
+DECIDED = ("ACCEPTED", "FALSE_POSITIVE")
 
 
 @dataclass(frozen=True)
@@ -56,14 +58,15 @@ def prioritised(findings: Iterable[Finding], snapshot: Snapshot, context: Contex
 
 
 def _kept(finding: Finding, snapshot: Snapshot) -> bool:
+    """Every finding still to deal with: security, reliability and open-source findings
+    wherever they are (a secret in a YAML file, a license in a manifest); maintainability and
+    architecture findings in production and test code."""
     if finding.status == "FIXED":
         return False
-    if finding.rule.startswith(VULNERABILITY_RULES):
+    if finding.model not in ("maintainability", "architecture"):
         return True
     item = snapshot.files.get(finding.location.path)
-    if item is None:
-        return finding.model in ("security", "reliability")  # imported results on other files
-    return item.file.category in (Category.PRODUCTION, Category.TEST)
+    return item is not None and item.file.category in (Category.PRODUCTION, Category.TEST)
 
 
 def _key(
@@ -74,7 +77,9 @@ def _key(
 ) -> tuple[int, int, int, float, str, int]:
     path = finding.location.path
     item = snapshot.files.get(path)
-    if item is not None and item.file.category is Category.TEST:
+    if finding.status in DECIDED:
+        tier = DECIDED_TIER  # accepted or a false positive: nothing to do, so last
+    elif item is not None and item.file.category is Category.TEST:
         tier = TEST_TIER
     else:
         tier = _tier(finding, locations)

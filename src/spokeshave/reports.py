@@ -42,13 +42,23 @@ def _stars(value: float | None) -> str:
 
 def _open(snapshot: dict[str, Any], model: str, severities: Sequence[str]) -> int:
     counts = (snapshot.get("findings") or {}).get(model) or {}
+    if not isinstance(counts, dict):
+        return 0
     return sum(
-        count
+        _count(count)
         for status, by_severity in counts.items()
-        if status in ("RAW", "REFINED", "WILL_FIX")
+        if status in _OPEN and isinstance(by_severity, dict)
         for severity, count in by_severity.items()
         if severity in severities
     )
+
+
+_OPEN = ("RAW", "REFINED", "WILL_FIX", "null")  # `null`: open-source findings have no status
+
+
+def _count(value: Any) -> int:
+    """A count from a snapshot, which may come from elsewhere: anything else is 0."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
 def by_repository(snapshots: Sequence[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -196,24 +206,47 @@ def _process(snapshots: Sequence[dict[str, Any]]) -> list[Table]:
         ],
     )
     activity = []
-    for previous, latest in pairwise(snapshots):
-        for model in models:
-            before = set((previous.get("open_findings") or {}).get(model, []))
-            after = set((latest.get("open_findings") or {}).get(model, []))
-            activity.append(
-                (
-                    str(latest["revision"])[:8],
-                    model,
-                    str(len(after - before)),
-                    str(len(after & before)),
-                    str(len(before - after)),
-                )
-            )
+    for model in models:
+        activity += _activity(snapshots, model)
+    activity.sort(key=lambda row: [item["revision"] for item in snapshots].index(row[0]))
+    activity = [(revision[:8], *rest) for revision, *rest in activity]
     return [
         over_time,
-        Table("Finding activity", ("Snapshot", "Model", "New", "Recurring", "Resolved"), activity),
+        Table(
+            "Finding activity",
+            ("Snapshot", "Model", "New", "Recurring", "Still open", "Resolved"),
+            activity,
+        ),
         resolution,
     ]
+
+
+def _activity(snapshots: Sequence[dict[str, Any]], model: str) -> list[tuple[str, ...]]:
+    """Per snapshot after the first: findings first seen (new), open again after they were
+    resolved (recurring, SPEC §9.3.5), still open, and resolved since the previous snapshot."""
+    rows: list[tuple[str, ...]] = []
+    resolved_before: set[str] = set()
+    for previous, latest in pairwise(snapshots):
+        before, after = _fingerprints(previous, model), _fingerprints(latest, model)
+        appeared = after - before
+        recurring = appeared & resolved_before
+        rows.append(
+            (
+                str(latest["revision"]),
+                model,
+                str(len(appeared - recurring)),
+                str(len(recurring)),
+                str(len(after & before)),
+                str(len(before - after)),
+            )
+        )
+        resolved_before |= before - after
+    return rows
+
+
+def _fingerprints(snapshot: dict[str, Any], model: str) -> set[str]:
+    found = (snapshot.get("open_findings") or {}).get(model) or []
+    return {item for item in found if isinstance(item, str)} if isinstance(found, list) else set()
 
 
 def _difference(previous: dict[str, Any] | None, latest: dict[str, Any]) -> float | None:
@@ -224,25 +257,34 @@ def _difference(previous: dict[str, Any] | None, latest: dict[str, Any]) -> floa
 
 
 def _change(previous: dict[str, Any] | None, latest: dict[str, Any], model: str) -> str:
+    """The change of a rating as shown: truncated to one decimal on both sides (SPEC §9.6.1)."""
     if previous is None:
         return ""
     before, after = rating_of(previous, model), rating_of(latest, model)
     if before is None or after is None:
         return ""
-    difference = after - before
-    return "unchanged" if abs(difference) < 0.05 else f"{difference:+.1f}"  # noqa: PLR2004
+    difference = float(display(after)) - float(display(before))
+    return "unchanged" if difference == 0 else f"{difference:+.1f}"
 
 
 def _value(value: Any) -> str:
-    return f"{value:.1f}" if isinstance(value, float) else str(value)
+    if value is None:
+        return "not measured"
+    if isinstance(value, float):
+        return display(value)
+    return str(value)
 
 
 def _profile(profile: Any) -> str:
     if not isinstance(profile, dict):
         return ""
     return " / ".join(
-        f"{float(profile.get(key, 0)):.0f}" for key in ("low", "moderate", "high", "very_high")
+        f"{_number(profile.get(key)):.0f}" for key in ("low", "moderate", "high", "very_high")
     )
+
+
+def _number(value: Any) -> float:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
 
 def overview(latest_by_repository: dict[str, list[dict[str, Any]]]) -> Document:
@@ -254,13 +296,15 @@ def overview(latest_by_repository: dict[str, list[dict[str, Any]]]) -> Document:
         latest, previous = snapshots[-1], snapshots[-2] if len(snapshots) > 1 else None
         objectives = latest.get("objectives") or {}
         met = sum(1 for item in objectives.values() if item.get("status") == "met")
-        severe = _open(latest, "security", ("critical", "high")) + _open(
-            latest, "open-source", ("critical", "high")
+        severe = sum(
+            _open(latest, model, ("critical", "high"))
+            for model in ("security", "reliability", "open-source")
         )
         change = _difference(previous, latest)
         rows.append(
             (
                 name,
+                _metadata(latest),
                 *(_stars(rating_of(latest, model)) for model in MODELS),
                 f"{met}/{len(objectives)}",
                 str(severe),
@@ -270,9 +314,10 @@ def overview(latest_by_repository: dict[str, list[dict[str, Any]]]) -> Document:
             attention.append((name, str(severe)))
         if change is not None and abs(change) >= 0.05:  # noqa: PLR2004
             movement.append((name, "improving" if change > 0 else "declining", f"{change:+.1f}"))
-        activity = (latest.get("activity") or {}).get("commits_90_days", 0)
+        activity = _count((latest.get("activity") or {}).get("commits_90_days"))
         hotspots.append((name, str(activity), "" if change is None else f"{change:+.1f}"))
     hotspots.sort(key=lambda row: -int(row[1]))
+    rows.sort(key=lambda row: (row[1], row[0]))  # grouped by `project.metadata`
     return Document(
         "Spokeshave overview",
         f"{len(latest_by_repository)} repositories",
@@ -281,6 +326,7 @@ def overview(latest_by_repository: dict[str, list[dict[str, Any]]]) -> Document:
                 "Repositories",
                 (
                     "Repository",
+                    "Metadata",
                     *(TITLES[model] for model in MODELS),
                     "Objectives met",
                     "Critical/high",
@@ -307,7 +353,8 @@ def library_inventory(latest_by_repository: dict[str, list[dict[str, Any]]]) -> 
     users: dict[str, set[str]] = defaultdict(set)
     for name, history in latest_by_repository.items():
         for dependency in ordered(history)[-1].get("dependencies") or []:
-            purl = str(dependency.get("purl", ""))
+            # Qualifiers and subpath are not part of the version.
+            purl = str(dependency.get("purl", "")).split("?", 1)[0].split("#", 1)[0]
             # Names are percent-encoded in a package URL, so `@` only precedes the version.
             package, separator, version = purl.rpartition("@")
             if not separator:
@@ -352,11 +399,24 @@ _AUTOLINK = re.compile(r"(?i)(://|www\.)")
 
 def _cell(text: str) -> str:
     """Plain text in Markdown: HTML is escaped, and so is every character that could start a
-    link, an image, code or emphasis; `://` and `www.` are broken so no autolink forms."""
-    escaped = _MARKDOWN.sub(r"\\\1", html.escape(text, quote=False))
+    link, an image, code or emphasis; `://`, `www.` and `@` are broken so no autolink forms, and
+    every kind of line break becomes a space, so no value starts a new block."""
+    flat = _LINE_BREAKS.sub(" ", text)
+    escaped = _MARKDOWN.sub(r"\\\1", html.escape(flat, quote=False)).replace("@", "&#64;")
     return _AUTOLINK.sub(
         lambda match: match.group(1).replace(":", "&#58;").replace(".", "&#46;"), escaped
-    ).replace("\n", " ")
+    )
+
+
+_LINE_BREAKS = re.compile(r"[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]")
+
+
+def _metadata(snapshot: dict[str, Any]) -> str:
+    """`project.metadata` as `key: value` pairs, which group the overview's rows."""
+    metadata = snapshot.get("metadata")
+    if not isinstance(metadata, dict):
+        return ""
+    return ", ".join(f"{key}: {value}" for key, value in sorted(metadata.items()))
 
 
 _STYLE = (

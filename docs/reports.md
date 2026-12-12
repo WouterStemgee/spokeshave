@@ -47,9 +47,12 @@ LOC times the change in its rating. Negative is worse.
   inventory of an overview;
 - `project.metadata`, for overviews.
 
-It also records whether there were uncommitted changes, and the repository's root commit, which
-tells two repositories with the same folder name apart in an overview. Commit snapshots, or keep
+It also records whether there were uncommitted changes (Spokeshave's own `.spokeshave/` folder
+does not count), and the repository's root commit, which tells two repositories with the same
+folder name apart in an overview. A shallow clone has neither its root commit nor its history, so
+its snapshots record no repository identity and no change activity. Commit snapshots, or keep
 them as CI artifacts: run `spokeshave snapshot` on every merge to the main branch, for example.
+A snapshot is written whole or not at all.
 
 ## Reports
 
@@ -57,18 +60,21 @@ them as CI artifacts: run `spokeshave snapshot` on every merge to the main branc
 `--format markdown`. Write it with `--output report.html`.
 
 - **One repository.** Without arguments, it combines the current analysis with the snapshots in
-  `.spokeshave/snapshots/`; with arguments, with the snapshot files or folders given. It shows:
+  `.spokeshave/snapshots/`; with arguments, it uses the snapshot files or folders given, alone.
+  It shows:
   - ratings and their change;
   - objectives with their trend (improved, unchanged, worsened);
   - maintainability properties with risk profiles;
   - open findings;
   - a trend line per model;
-  - process signals: open findings over time, findings that are new, recurring or resolved since
-    the previous snapshot, and the time to resolve.
-- **Several repositories.** Given the snapshots of more than one repository (or `--overview`),
-  it renders an overview:
-  - ratings per repository and objective progress;
-  - systems with critical or high findings;
+  - process signals: open findings over time; per snapshot, the findings that are new, recurring
+    (open again after they were resolved), still open, or resolved since the previous snapshot;
+    and the median time to resolve, from the triage ledger.
+- **Several repositories.** Given the snapshots of more than one repository (or `--overview`
+  with snapshot files or folders), it renders an overview:
+  - ratings per repository and objective progress, with `project.metadata`, which groups the
+    rows;
+  - systems with critical or high security, reliability or open-source findings;
   - improving and declining systems;
   - hotspots: change activity with the quality change;
   - the **library inventory**: every dependency with the repositories and versions that use it.
@@ -80,6 +86,9 @@ spokeshave report --overview --format markdown ../*/.spokeshave/snapshots/
 ```
 
 Every value from a snapshot is escaped, so reports from snapshots made elsewhere are safe to open.
+A snapshot must be a regular file (not a symbolic link) of at most 16 MB with the expected shape;
+in a folder, other files are skipped with a warning. Ratings are shown, compared and trended
+truncated to one decimal.
 
 ## Prioritised findings
 
@@ -93,8 +102,10 @@ what to do next. Tiers, best first:
 
 Two things move a finding down one tier: its model's objective is already met, or its file has not
 changed in `architecture.history_months`. A file changed on the current branch or in the working
-tree goes to the top of its tier. Test files form a last tier of their own. Vendored, generated
-and other non-code files are left out.
+tree goes to the top of its tier. Test files form a later tier of their own, and findings
+already accepted or marked as false positives come last. Maintainability and architecture
+findings in vendored, generated and other non-code files are left out; security, reliability and
+open-source findings count wherever they are (a secret in a YAML file, a license in a manifest).
 
 ## Shared configuration
 

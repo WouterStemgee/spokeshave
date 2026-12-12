@@ -90,7 +90,7 @@ def _ratings(ratings: MaintainabilityRatings | None) -> dict[str, Any]:
     return {
         "rating": ratings.overall,
         "properties": {
-            name: {"rating": value.rating, "profile": value.profile}
+            name: {"rating": value.rating, "risk_profile": value.profile}
             for name, value in ratings.properties.items()
         },
     }
@@ -136,50 +136,62 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
+    """With snapshot files or folders: a report (or an overview) of those alone. Without: the
+    repository's own snapshots and its current analysis."""
+    if args.overview and not args.snapshots:
+        raise CommandError("an overview needs the snapshot files or folders of the repositories")
     try:
-        given = [item for path in args.snapshots for item in _snapshot_files(path)]
-        loaded = [snapshots.read(path) for path in given]
+        loaded = _given(args.snapshots) if args.snapshots else _own_history(args)
         by_repository = reports.by_repository(loaded)
         if args.overview or len(by_repository) > 1:
             document = reports.overview(by_repository)
         else:
-            document = reports.repository_report([*loaded, *_current(args, given)])
+            document = reports.repository_report(loaded)
     except snapshots.SnapshotError as error:
         raise CommandError(str(error)) from error
     text = (
         reports.markdown(document) if args.format == "markdown" else reports.render_html(document)
     )
-    if args.output is None:
-        print(text, end="")
-    else:
-        args.output.write_text(text, encoding="utf-8")
-        print(f"wrote {args.output}")
+    _emit(text, args.output)
     return EXIT_OK
 
 
-def _snapshot_files(path: Path) -> list[Path]:
-    if path.is_dir():
-        return sorted(path.glob("*.json"))
-    if not path.is_file():
-        raise snapshots.SnapshotError(f"{path}: no such file or folder")
-    return [path]
+def _emit(text: str, output: Path | None) -> None:
+    if output is None:
+        print(text, end="")
+        return
+    try:
+        output.write_text(text, encoding="utf-8")
+    except OSError as error:
+        raise CommandError(f"cannot write {output}: {error.strerror or error}") from error
+    print(f"wrote {output}")
 
 
-def _current(args: argparse.Namespace, given: list[Path]) -> list[dict[str, Any]]:
-    """The current analysis, and without given snapshots the repository's own."""
+def _given(paths: list[Path]) -> list[dict[str, Any]]:
+    """Snapshots from files (each must be one) and folders (other files there are skipped)."""
+    loaded = []
+    for path in paths:
+        if path.is_dir():
+            loaded += snapshots.read_folder(path)
+        elif path.is_file():
+            loaded.append(snapshots.read(path))
+        else:
+            raise snapshots.SnapshotError(f"{path}: no such file or folder")
+    return snapshots.distinct(loaded)
+
+
+def _own_history(args: argparse.Namespace) -> list[dict[str, Any]]:
+    """The repository's stored snapshots and its current analysis, which replaces a stored
+    snapshot of the same commit."""
     repo = git.repo_root(Path(args.repo).resolve())
     if repo is None:
         raise CommandError(f"not a git repository: {args.repo}")
     config = load_config(repo)
     model = load_model(str(config.get("model", "name")), config.get("model", "thresholds") or None)
     current = snapshots.build(repo, config, analyse_repository(repo, config, model))
-    history = []
-    if not given:
-        folder = repo / snapshots.SNAPSHOT_DIRECTORY
-        if folder.is_dir() and not folder.is_symlink():
-            history = [snapshots.read(path) for path in sorted(folder.glob("*.json"))]
-    # The current analysis replaces a stored snapshot of the same commit.
-    return [item for item in history if item["revision"] != current["revision"]] + [current]
+    folder = snapshots.own_folder(repo)
+    history = snapshots.read_folder(folder) if folder is not None else []
+    return snapshots.distinct([*history, current])
 
 
 COMMANDS = {"delta": _cmd_delta, "snapshot": _cmd_snapshot, "report": _cmd_report}

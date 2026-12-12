@@ -162,7 +162,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     _use_utf8_output()
     try:
         return _COMMANDS[args.command](args)
-    except (UsageError, ConfigError, ModelError, git.BaseRefError, cli_agent.CommandError) as error:
+    except (
+        UsageError,
+        ConfigError,
+        ModelError,
+        git.BaseRefError,
+        cli_agent.CommandError,
+        git.PartialCloneError,
+    ) as error:
         print(f"spokeshave: {error}", file=sys.stderr)
         return EXIT_USAGE
     except Exception as error:  # an internal error must still exit with the documented code

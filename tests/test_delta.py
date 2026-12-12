@@ -330,7 +330,8 @@ def test_process_signals_in_the_report(
     text = capsys.readouterr().out
 
     assert "## Finding activity" in text
-    assert "| security | 1 | 0 | 1 |" in text  # one new, none recurring, one resolved
+    # one new, none recurring, none still open, one resolved
+    assert "| security | 1 | 0 | 0 | 1 |" in text
 
 
 def test_time_to_resolve_from_the_ledger() -> None:

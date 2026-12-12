@@ -7,6 +7,7 @@ from typing import Any
 
 from spokeshave.config import Config
 from spokeshave.findings import SEVERITIES
+from spokeshave.rating import display
 from spokeshave.security import OPEN_STATUSES, above
 from spokeshave.system import SystemResult
 
@@ -105,6 +106,7 @@ def trend(before: dict[str, Any] | None, after: dict[str, Any] | None) -> str:
         return "improved" if after["status"] == "met" else "worsened"
     left, right = before["value"], after["value"]
     if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        left, right = float(display(left)), float(display(right))  # compared as shown
         return "improved" if right > left else "worsened" if right < left else "unchanged"
     if isinstance(left, str) and isinstance(right, str) and left in _ORDER and right in _ORDER:
         return (

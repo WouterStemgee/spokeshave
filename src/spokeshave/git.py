@@ -11,6 +11,7 @@ import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 _BASE_CANDIDATES = ("origin/main", "origin/master", "main", "master")
@@ -19,6 +20,11 @@ _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 # Diffs must look the same whatever the user's git configuration says.
 _DIFF_OPTIONS = ("--no-color", "--no-ext-diff", "--no-textconv", "-M50%")
 _GLOBAL_OPTIONS = ("--literal-pathspecs", "-c", "core.quotePath=false", "-c", "color.ui=never")
+
+
+class PartialCloneError(RuntimeError):
+    """A partial clone that git could only read by downloading objects. Not a `GitError`, so no
+    caller takes it for a missing revision."""
 
 
 class GitError(RuntimeError):
@@ -54,10 +60,17 @@ class Diff:
         return ["--cached", base] if self.staged else [base]
 
 
+# Git never fetches missing objects of a partial clone on Spokeshave's behalf: reading a revision
+# stays local (SPEC §16.2). Supported from git 2.44; older versions refuse to run in one.
+_OFFLINE = {"GIT_NO_LAZY_FETCH": "1"}
+_LAZY_FETCH_SWITCH = (2, 44)
+
+
 def _git(
     repo: Path, *args: str, env: Mapping[str, str] | None = None, stdin: bytes | None = None
 ) -> bytes:
-    environment = {**os.environ, **env} if env else None
+    _refuse_lazy_fetch(str(repo))
+    environment = {**os.environ, **_OFFLINE, **(env or {})}
     result = subprocess.run(
         ["git", *_GLOBAL_OPTIONS, "-C", str(repo), *args],
         capture_output=True,
@@ -137,6 +150,31 @@ def line_times(repo: Path, path: str, lines: list[int]) -> dict[int, int]:
 _BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ (\d+)")
 
 
+@cache
+def _refuse_lazy_fetch(repo: str) -> None:
+    """In a partial clone, a git too old to honour `GIT_NO_LAZY_FETCH` would download missing
+    objects: refuse instead."""
+    found = subprocess.run(
+        ["git", "-C", repo, "config", "--get", "extensions.partialClone"],
+        capture_output=True,
+        check=False,
+    )
+    if found.returncode != 0 or not found.stdout.strip():
+        return
+    if _version() < _LAZY_FETCH_SWITCH:
+        raise PartialCloneError(
+            "this is a partial clone, and git before 2.44 would download missing objects; "
+            "upgrade git, or analyse a full clone"
+        )
+
+
+@cache
+def _version() -> tuple[int, ...]:
+    output = subprocess.run(["git", "--version"], capture_output=True, check=False).stdout
+    match = re.search(rb"(\d+)\.(\d+)", output)
+    return (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+
+
 def is_ignored(repo: Path, path: str) -> bool:
     """Whether git ignores an untracked path (tracked files are never ignored). `check-ignore`
     takes plain paths, so it runs without the global `--literal-pathspecs`."""
@@ -145,6 +183,7 @@ def is_ignored(repo: Path, path: str) -> bool:
             ["git", "-C", str(repo), "check-ignore", "-q", "--", path],
             capture_output=True,
             check=False,
+            env={**os.environ, **_OFFLINE},
         )
     except OSError:
         return False
@@ -184,8 +223,10 @@ def resolve_base_ref(repo: Path, configured: str | None) -> str | None:
 
 
 def has_uncommitted_changes(repo: Path) -> bool:
-    """Whether the working tree or the index differ from `HEAD`, untracked files included."""
-    return bool(_text(repo, "status", "--porcelain", "--untracked-files=normal").strip())
+    """Whether the working tree or the index differ from `HEAD`, untracked files included;
+    Spokeshave's own `.spokeshave/` folder (snapshots, reports) does not count."""
+    lines = _text(repo, "status", "--porcelain", "--untracked-files=normal").splitlines()
+    return any(not line[3:].startswith(".spokeshave/") for line in lines if line.strip())
 
 
 def is_shallow(repo: Path) -> bool:
