@@ -23,7 +23,7 @@ from spokeshave import (
 from spokeshave.change import MODELS, CheckResult, detect_change, run_check
 from spokeshave.cli_findings import with_activity
 from spokeshave.config import Config, ConfigError, load_config
-from spokeshave.findings import RULES, Finding, severity_rank
+from spokeshave.findings import RULES, UNTRIAGED_MODEL, Finding, severity_rank
 from spokeshave.findings_models import store_sarif
 from spokeshave.grouping import fixed_before
 from spokeshave.model import Model, ModelError, load_model
@@ -326,7 +326,8 @@ def _cmd_findings(args: argparse.Namespace) -> int:
     else:
         for finding in findings:
             where = f"{finding.location.path}:{finding.location.start_line}"
-            print(f"{finding.severity:<8} {finding.status:<14} {where} {finding.message}")
+            status = "-" if finding.model == UNTRIAGED_MODEL else finding.status
+            print(f"{finding.severity:<8} {status:<14} {where} {finding.message}")
     return EXIT_OK
 
 

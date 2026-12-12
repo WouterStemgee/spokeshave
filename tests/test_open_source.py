@@ -215,3 +215,33 @@ def test_mcp_lists_open_source_risks(git_repo: GitRepo) -> None:
     ]
     assert result["dependencies"][0]["risks"]["management"] == "high"
     assert result["dependencies"][0]["risks"]["vulnerability"] is None
+
+
+def test_open_source_findings_have_no_triage_status(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lock = {
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"dependencies": {"agpl-lib": "1.0.0"}},
+            "node_modules/agpl-lib": {"version": "1.0.0", "license": "AGPL-3.0-only"},
+        },
+    }
+    repo = git_repo(
+        {
+            "package.json": '{"dependencies": {"agpl-lib": "1.0.0"}}',
+            "package-lock.json": json.dumps(lock),
+        }
+    )
+    arguments = ["-C", str(repo), "findings", "--model", "open-source", "--format", "json"]
+    assert main(arguments) == EXIT_OK
+    [finding] = json.loads(capsys.readouterr().out)
+
+    assert (finding["rule"], finding["severity"], finding["status"]) == (
+        "open-source/license",
+        "critical",
+        None,
+    )
+    triage = ["-C", str(repo), "triage", finding["fingerprint"], "--status", "ACCEPTED"]
+    assert main([*triage, "--evidence", "package.json:1 internal use only"]) == 2
+    assert "open_source.exclude" in capsys.readouterr().err
