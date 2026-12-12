@@ -6,7 +6,7 @@
     {
       "name": "spokeshave",
       "source": "./plugins/spokeshave",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "description": "Checks what each change made worse, with skills to diagnose, fix and triage."
     }
   ]
