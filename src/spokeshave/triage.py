@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -120,11 +120,17 @@ def _ledger(repo: Path) -> Path | None:
 
 
 def reconcile(
-    repo: Path, findings: Iterable[Finding], actor: str, rules: tuple[str, ...]
+    repo: Path,
+    findings: Iterable[Finding],
+    actor: str,
+    rules: tuple[str, ...],
+    *,
+    skipped: Callable[[str], bool] = lambda rule: False,
 ) -> list[Decision]:
     """Record `FIXED` for triaged findings of the analysed rules (rule ID prefixes) that are no
-    longer detected, so a finding that comes back is `RAW` again (SPEC §10.4). Returns the
-    recorded events."""
+    longer detected, so a finding that comes back is `RAW` again (SPEC §10.4). Rules for which
+    `skipped` holds (disabled ones) were not run, so their history stays. Returns the recorded
+    events."""
     ledger = _ledger(repo)
     if ledger is None or not ledger.is_file():
         return []
@@ -136,6 +142,7 @@ def reconcile(
         if fingerprint not in present
         and decision.status != "FIXED"
         and decision.rule.startswith(prefixes)
+        and not skipped(decision.rule)
     ]
     if fixed:
         _append(repo, fixed)

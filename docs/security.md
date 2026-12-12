@@ -48,6 +48,9 @@ SpotBugs) are import-only: run them in your own build and import their SARIF.
 - `spokeshave import-sarif` stores only what Spokeshave reads: no messages, snippets, code flows
   or fixes, so no source code or secret is kept.
 
+`findings --format sarif` and `check --out report.sarif` write one run per tool, with CWE tags and
+`security-severity` on security rules, for code scanning.
+
 ## Built-in rules
 
 The built-in rules favour precision over recall. They match single lines of code, skipping comments
@@ -78,7 +81,8 @@ A hard-coded credential is flagged only when all of these hold:
   type (`password: str = …`) or a `$` or `@` sigil;
 - the name does not end in a word for where or how a credential is used (`_url`, `_path`,
   `_file`, `_name`, `_header`, `_pattern`, `_template`, `_arn`, `_id` and similar);
-- the value is at least 8 characters;
+- the value is at least 8 characters, without spaces (a value with spaces is far more often a
+  sentence than a credential);
 - the value is not a placeholder, a path, a URL, a pattern or a template;
 - the value contains a digit, or a symbol other than `-` and `_`.
 

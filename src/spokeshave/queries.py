@@ -41,7 +41,21 @@ def record_fixed(repo: Path, result: SystemResult) -> None:
     except git.GitError:
         identity = "unknown"
     analysed = tuple(prefix for model in result.models.values() for prefix in model.analysed)
-    reconcile(repo, result.findings, f"spokeshave ({identity})", ANALYSED_RULES + analysed)
+    config = result.config
+    actor = f"spokeshave ({identity})"
+    if config is None:
+        reconcile(repo, result.findings, actor, ANALYSED_RULES + analysed)
+        return
+
+    def skipped(rule: str) -> bool:
+        """A findings-model rule that was disabled, or left out by `enabled_rules`."""
+        model = rule.split("/", 1)[0]
+        if model not in result.models:
+            return False
+        enabled = list(config.get(model, "enabled_rules"))
+        return rule in config.get(model, "disabled_rules") or bool(enabled and rule not in enabled)
+
+    reconcile(repo, result.findings, actor, ANALYSED_RULES + analysed, skipped=skipped)
 
 
 def triaged(repo: Path, result: SystemResult) -> list[Finding]:

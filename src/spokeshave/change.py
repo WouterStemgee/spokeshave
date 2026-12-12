@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from spokeshave import architecture_rules, drift, findings_models, git
+from spokeshave import architecture_rules, drift, findings_models, git, scanners
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
@@ -197,6 +197,9 @@ def _check_findings_model(
     """Security or reliability findings the change introduced (SPEC §11.3, §11.4): the verdict
     fails on an introduced finding above the model's maximum severity, and always on a secret."""
     repo, config, change = context
+    note = scanners.secret_scanner_note(config, repo) if model == "security" else None
+    if note is not None:
+        result.notes.append(note)
     introduced, fixed = findings_models.change_findings(
         repo, config, change, sides, model=model, content_of=_work_content(repo, change)
     )

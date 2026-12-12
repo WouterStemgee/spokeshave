@@ -24,6 +24,7 @@ from spokeshave.sarif import SarifError, import_findings, load
 from spokeshave.security import SECRET_RULE, Located, above, deduplicated, fingerprints
 from spokeshave.system import working_snapshot
 
+_FAKE = "ak_" + "9f8e7d6c" + "5b4a"
 GITLEAKS = pytest.mark.skipif(shutil.which("gitleaks") is None, reason="gitleaks is not installed")
 # Assembled at run time so the repository never holds anything shaped like a real token.
 TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0" + "K1l2M3n4O5p6Q7r8"
@@ -502,3 +503,86 @@ def test_one_secret_finding_per_line() -> None:
     found = scanners.secrets([gitleaks("jwt"), gitleaks("generic-api-key")], lambda path: None)
 
     assert [(f.rule, f.location.start_line) for f in found] == [(SECRET_RULE, 3)]
+
+
+# Codex review of the pull request.
+
+
+def test_a_merged_finding_stays_open_and_keeps_every_cwe() -> None:
+    from dataclasses import replace  # noqa: PLC0415
+
+    suppressed = replace(
+        _finding("security/sonar/x", "sonar", "sha256:0", cwe=89), status="ACCEPTED", remark="ok"
+    )
+    active = replace(_finding("security/opengrep/y", "opengrep", "sha256:1", cwe=89), cwe=(89, 564))
+
+    [merged] = deduplicated([suppressed, active])
+
+    assert (merged.status, merged.remark, merged.cwe) == ("RAW", None, (89, 564))
+
+
+@pytest.mark.parametrize(
+    ("rule", "language", "line"),
+    [
+        ("security/spokeshave/hardcoded-credential", "c", 'const char *password = "S3cr3t!pass";'),
+        # Fake values are assembled at run time, so secret scanners do not flag this file.
+        ("security/spokeshave/hardcoded-credential", "dart", "final apiKey = '" + _FAKE + "';"),
+        ("security/spokeshave/weak-hash", "python", "hashlib.new('MD5')"),
+        ("security/spokeshave/weak-hash", "java", 'MessageDigest.getInstance("sha1")'),
+        ("security/spokeshave/code-injection", "python", "eval (user_input)"),
+        ("security/spokeshave/code-injection", "javascript", "const f = new Function (input);"),
+    ],
+)
+def test_rules_catch_variants_the_pull_request_review_named(
+    rule: str, language: str, line: str
+) -> None:
+    from spokeshave.builtin_rules import RULES_BY_ID  # noqa: PLC0415
+
+    assert RULES_BY_ID[rule].matches(language, line)
+
+
+def test_a_disabled_rule_keeps_its_triage_history(git_repo: GitRepo) -> None:
+    code = "import hashlib\n\nh = hashlib.md5(b'x')\n"
+    repo = git_repo({"a.py": code})
+    [finding] = _analyse(repo).findings
+    triage = ["-C", str(repo), "triage", finding.fingerprint, "--status", "FALSE_POSITIVE"]
+    assert main([*triage, "--evidence", "a.py:3 hashes a cache key only"]) == EXIT_OK
+    disabled = '[security]\ndisabled_rules = ["security/spokeshave/weak-hash"]\n'
+    write(repo, {"spokeshave.toml": disabled})
+    assert main(["-C", str(repo), "analyze"]) == EXIT_OK
+    write(repo, {"spokeshave.toml": ""})
+
+    assert [f.status for f in _analyse(repo).findings] == ["FALSE_POSITIVE"]
+
+
+def test_the_change_check_says_when_secrets_were_not_checked(git_repo: GitRepo) -> None:
+    repo = git_repo({"a.py": "x = 1\n", "spokeshave.toml": '[security]\nscanners = ["bandit"]\n'})
+    write(repo, {"a.py": "x = 2\n"})
+
+    notes = _check(repo, ("security",)).notes
+
+    assert "not run: gitleaks is not enabled, so secrets were not checked" in notes
+
+
+def test_sarif_output_has_a_run_per_tool_with_security_metadata(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = git_repo({"a.py": "import hashlib\n\nh = hashlib.md5(b'x')\nq = 1\n"})
+    (repo / ".spokeshave" / "sarif").mkdir(parents=True)
+    report = json.loads(_sarif([_result("py.sqli", "a.py", 4)]))
+    report["runs"][0]["tool"]["driver"]["rules"] = [
+        {"id": "py.sqli", "help": {"text": "Use parameters."}, "properties": {"tags": ["CWE-89"]}}
+    ]
+    (repo / ".spokeshave" / "sarif" / "og.sarif").write_text(json.dumps(report), encoding="utf-8")
+
+    arguments = ["-C", str(repo), "findings", "--model", "security", "--format", "sarif"]
+    assert main(arguments) == EXIT_OK
+
+    runs = {
+        run["tool"]["driver"]["name"]: run for run in json.loads(capsys.readouterr().out)["runs"]
+    }
+    assert set(runs) == {"spokeshave", "opengrep"}
+    rules = {rule["id"]: rule for run in runs.values() for rule in run["tool"]["driver"]["rules"]}
+    weak = rules["security/spokeshave/weak-hash"]["properties"]
+    assert weak == {"security-severity": "5.5", "tags": ["security", "external/cwe/cwe-328"]}
+    assert rules["security/opengrep/py.sqli"]["help"] == {"text": "Use parameters."}

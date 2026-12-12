@@ -181,6 +181,15 @@ def _sarif_output(arguments: list[str], cwd: Path) -> dict[str, Any]:
     return load(completed.stdout)
 
 
+def secret_scanner_note(config: Config, repo: Path) -> str | None:
+    """Why secrets are not looked for, or ``None`` when gitleaks runs."""
+    if not _enabled(config, "security", "gitleaks"):
+        return "not run: gitleaks is not enabled, so secrets were not checked"
+    if _tool(config, "gitleaks", repo) is None:
+        return "not run: gitleaks is not installed, so secrets were not checked"
+    return None
+
+
 def secrets_in(target: Target, config: Config) -> list[Finding]:
     """Secrets in the given files, when gitleaks is installed and enabled."""
     executable = _tool(config, "gitleaks", target.repo)

@@ -84,7 +84,8 @@ def _engine_neutral(rule: str) -> str:
 def deduplicated(findings: Iterable[Finding]) -> list[Finding]:
     """Merge findings of different tools that share a CWE and a start line in the same file
     (SPEC §10.3). The merged finding keeps the smallest fingerprint, or the secret's when one of
-    them is a secret, and the highest severity; it lists every tool."""
+    them is a secret, the highest severity and every CWE; it lists every tool, and stays open when
+    any tool reports it as open (a suppression in one tool's SARIF does not close another's)."""
     merged: dict[tuple[str, int, int], int] = {}
     kept: list[Finding] = []
     ordered = sorted(findings, key=lambda item: (item.rule != SECRET_RULE, item.fingerprint))
@@ -107,10 +108,14 @@ def deduplicated(findings: Iterable[Finding]) -> list[Finding]:
             merged.setdefault(key, index)
         existing = kept[index]
         stronger = max(existing, finding, key=lambda item: severity_rank(item.severity))
+        reopened = existing.status not in OPEN_STATUSES and finding.status in OPEN_STATUSES
         kept[index] = replace(
             existing,
             severity=stronger.severity,
             tool=", ".join(sorted({*_tools(existing), finding.tool})),
+            cwe=tuple(sorted({*existing.cwe, *finding.cwe})),
+            status=finding.status if reopened else existing.status,
+            remark=finding.remark if reopened else existing.remark,
         )
     return kept
 

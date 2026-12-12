@@ -14,25 +14,13 @@ from dataclasses import dataclass
 
 from spokeshave.findings import Finding, Location, register
 from spokeshave.findings import Rule as RuleDocumentation
+from spokeshave.languages import LANGUAGES
 from spokeshave.security import Located, fingerprints
 
 PYTHON = ("python",)
 SCRIPT = ("javascript", "typescript")
 JVM = ("java", "kotlin")
-ALL = (
-    "python",
-    "javascript",
-    "typescript",
-    "java",
-    "kotlin",
-    "go",
-    "csharp",
-    "php",
-    "ruby",
-    "rust",
-    "scala",
-    "swift",
-)
+ALL = tuple(language.name for language in LANGUAGES)
 
 _PLACEHOLDER = re.compile(
     r"^(?:<[^>]*>|\$\{[^}]*\}|\{\{[^}]*\}\}|%\(?\w*\)?s|x{4,}|\*{4,}|changeme|change[-_]?me|"
@@ -114,7 +102,7 @@ RULES: tuple[Rule, ...] = (
         "high",
         {
             ALL: _p(
-                r"(?i)(?:^|[\s{,(;$@]|['\"])[\w.]*(?:password|passwd|secret|api_?key|access_?key|"
+                r"(?i)(?:^|[\s{,(;$@*&]|['\"])[\w.]*(?:password|passwd|secret|api_?key|access_?key|"
                 r"auth_?token|private_?key|client_?secret)(?P<suffix>\w*)['\"]?"
                 r"(?:\s*:\s*&?'?\w*\s*[\w.<>\[\]?]+)?\s*(?::=|=|:)\s*['\"]"
                 r"(?P<value>[^'\"\s]{8,})['\"]"
@@ -129,9 +117,11 @@ RULES: tuple[Rule, ...] = (
         (328,),
         "medium",
         {
-            PYTHON: _p(r"\bhashlib\.(?:md5|sha1)\(", r"\bhashlib\.new\(\s*['\"](?:md5|sha1)['\"]"),
-            SCRIPT: _p(r"\bcreateHash\(\s*['\"](?:md5|sha1)['\"]"),
-            JVM: _p(r"MessageDigest\.getInstance\(\s*\"(?:MD5|SHA-?1)\""),
+            PYTHON: _p(
+                r"\bhashlib\.(?:md5|sha1)\(", r"\bhashlib\.new\(\s*['\"](?i:md5|sha-?1)['\"]"
+            ),
+            SCRIPT: _p(r"\bcreateHash\(\s*['\"](?i:md5|sha-?1)['\"]"),
+            JVM: _p(r"MessageDigest\.getInstance\(\s*\"(?i:MD5|SHA-?1)\""),
             ("go",): _p(r"\b(?:md5|sha1)\.(?:New|Sum)\("),
             ("csharp",): _p(r"\b(?:MD5|SHA1)\.Create\("),
         },
@@ -186,12 +176,14 @@ RULES: tuple[Rule, ...] = (
         (95,),
         "high",
         {
-            PYTHON: _p(r"(?<![.\w])(?<!def\s)(?:eval|exec)\(\s*[^)\s'\"]"),
-            SCRIPT: _p(r"(?<![.\w])(?<!function\s)eval\(\s*[^)\s'\"`]", r"\bnew\s+Function\("),
+            PYTHON: _p(r"(?<![.\w])(?<!def\s)(?:eval|exec)\s*\(\s*[^)\s'\"]"),
+            SCRIPT: _p(
+                r"(?<![.\w])(?<!function\s)eval\s*\(\s*[^)\s'\"`]", r"\bnew\s+Function\s*\("
+            ),
         },
         # A method named eval or exec: a typed parameter, or a signature that opens a body.
         unless=_p(
-            r"\b(?:eval|exec)\(\s*\w+\s*:\s*\w",
+            r"\b(?:eval|exec)\s*\(\s*\w+\s*:\s*\w",
             r"^\s*(?:(?:public|private|protected|static|async|override)\s+)*(?:eval|exec)"
             r"\s*\([^)]*\)\s*(?::[^=;{]+)?\{\s*$",
         ),
