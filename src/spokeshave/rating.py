@@ -63,6 +63,17 @@ def unbounded_scale(four: float, factors: tuple[float, float, float]) -> Scale:
     return Scale(four * factors[0], four, four * factors[1], two, 2 * two)
 
 
+def rate_points(value: float, points: tuple[tuple[float, float], ...]) -> float:
+    """Rate a value by linear interpolation between explicit (value, rating) points, in
+    increasing order of value; beyond the first and last point the rating is theirs."""
+    if value <= points[0][0]:
+        return points[0][1]
+    for (x0, r0), (x1, r1) in pairwise(points):
+        if value <= x1:
+            return r0 + (r1 - r0) * (value - x0) / (x1 - x0)
+    return points[-1][1]
+
+
 def rate_higher(value: float, four: float) -> float:
     """Rate a "higher is better" unbounded value from its 4-star minimum (SPEC §9.6.1)."""
     five, three, two = 2 * four, four / 1.5, four / 2.25

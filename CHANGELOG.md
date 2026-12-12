@@ -16,6 +16,11 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
   Groups nest between a source root and its top-level components and are rated like any
   component. Flattened directories are not components, and `component_depth` skips them.
   Architecture views report each component's `kind`. See `docs/architecture.md`.
+- Data stores and data coupling (closes #27). Entities are detected from JPA, Django,
+  SQLAlchemy, SQLModel, Entity Framework, TypeORM and Prisma declarations, `.sql` files and SQL
+  statements in string literals. Modules that use them get `DATA_ACCESS` edges, and data coupling
+  is rated per store and per component on its own scale. Stores can be merged with
+  `architecture.merge_data_stores`. The graph export includes the entities.
 
 ## [0.6.0] - 2026-12-12
 

@@ -10,6 +10,7 @@ import pytest
 
 from conftest import GitRepo, commit, write
 from spokeshave.architecture import (
+    Evidence,
     PathNotFoundError,
     Settings,
     analyse,
@@ -102,7 +103,7 @@ def test_process_metrics_from_history() -> None:
     settings = Settings(
         layout=Layout(roots=("src",)), utility=(), process_metrics=True, history_months=12
     )
-    result = analyse(_graph(), _loc(), load_model(), settings, commits=history)
+    result = analyse(_graph(), _loc(), load_model(), settings, evidence=Evidence(commits=history))
     api = result.components["src/api"]
     assert api.values["bounded_evolution"] == pytest.approx(100 / 3)
     assert api.values["knowledge_distribution"] == pytest.approx(2 / (api.loc / 1000))
@@ -272,7 +273,7 @@ def _graph_of_roots(files: dict[str, str], roots: tuple[str, ...]):  # type: ign
 def test_components_untouched_in_the_period_have_zero_freshness() -> None:
     history = [Commit("alice", {"src/api/routes.py": 3})]
     settings = Settings(layout=Layout(roots=("src",)), process_metrics=True)
-    result = analyse(_graph(), _loc(), load_model(), settings, commits=history)
+    result = analyse(_graph(), _loc(), load_model(), settings, evidence=Evidence(commits=history))
     db = result.components["src/db"].values
     assert db["component_freshness"] == 0
     assert db["knowledge_distribution"] == 0

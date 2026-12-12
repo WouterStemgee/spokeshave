@@ -1,0 +1,46 @@
+{
+  "access": {
+    "src/billing/BillingService.java": [
+      "default/Invoice",
+      "sales/Order"
+    ],
+    "src/orders/OrderService.java": [
+      "sales/Order"
+    ],
+    "src/reports/Report.kt": [
+      "sales/Order"
+    ]
+  },
+  "entities": {
+    "default/Invoice": {
+      "framework": "jpa",
+      "line": 5,
+      "path": "src/billing/Invoice.java",
+      "table": "Invoice"
+    },
+    "sales/Order": {
+      "framework": "jpa",
+      "line": 6,
+      "path": "src/orders/Order.java",
+      "table": "orders"
+    },
+    "sales/OrderLine": {
+      "framework": "jpa",
+      "line": 6,
+      "path": "src/orders/OrderLine.java",
+      "table": "OrderLine"
+    }
+  },
+  "note": "OrderLine refers to Order but declares an entity of the same store, so it does not access it. The commented-out @Entity declares nothing.",
+  "roots": [
+    "src"
+  ],
+  "stores": {
+    "default": 1.0,
+    "sales": 3.0
+  },
+  "users": {
+    "default/Invoice": 1,
+    "sales/Order": 3
+  }
+}

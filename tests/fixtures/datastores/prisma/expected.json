@@ -1,0 +1,36 @@
+{
+  "access": {
+    "src/posts/repo.ts": [
+      "default/Post",
+      "default/User"
+    ],
+    "src/users/repo.ts": [
+      "default/User"
+    ]
+  },
+  "entities": {
+    "default/Post": {
+      "framework": "prisma",
+      "line": 15,
+      "path": "src/prisma/schema.prisma",
+      "table": "Post"
+    },
+    "default/User": {
+      "framework": "prisma",
+      "line": 8,
+      "path": "src/prisma/schema.prisma",
+      "table": "users"
+    }
+  },
+  "note": "Models are accessed through any client variable; the commented-out model declares nothing.",
+  "roots": [
+    "src"
+  ],
+  "stores": {
+    "default": 1.5
+  },
+  "users": {
+    "default/Post": 1,
+    "default/User": 2
+  }
+}

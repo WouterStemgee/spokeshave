@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from spokeshave import git
+from spokeshave import datastores, git
 from spokeshave.cache import cached_extract
 from spokeshave.components import (
     CYCLIC,
@@ -21,6 +21,7 @@ from spokeshave.components import (
     independence,
 )
 from spokeshave.config import Config
+from spokeshave.datastores import DataCoupling, DataModel, data_coupling
 from spokeshave.dependencies import DependencyGraph, Edge, SourceModule, build_graph
 from spokeshave.duplication import (
     CloneClass,
@@ -81,11 +82,13 @@ class AnalysedFile:
 
 @dataclass(frozen=True)
 class Corrections:
-    """Manual dependency corrections from `architecture.add_dependencies` and
-    `architecture.remove_dependencies` (SPEC §9.2.1)."""
+    """Manual corrections from `architecture.add_dependencies`,
+    `architecture.remove_dependencies` (SPEC §9.2.1) and `architecture.merge_data_stores`
+    (SPEC §9.2.3)."""
 
     add: tuple[dict[str, object], ...] = ()
     remove: tuple[dict[str, object], ...] = ()
+    merge_data_stores: tuple[dict[str, object], ...] = ()
 
 
 @dataclass
@@ -102,6 +105,8 @@ class Snapshot:
     # The first bytes of JavaScript files outside the code scope, where copied libraries are
     # recognised by their header comment (SPEC §9.5.1).
     script_heads: dict[str, bytes] = field(default_factory=dict, repr=False)
+    # Prisma schemas and SQL files, where data entities are declared (SPEC §9.2.3).
+    schema_files: dict[str, str] = field(default_factory=dict, repr=False)
     _ratings: MaintainabilityRatings | None = field(default=None, repr=False)
     _system_volume: CodeVolume | None = field(default=None, repr=False)
     _graph: DependencyGraph | None = field(default=None, repr=False)
@@ -150,14 +155,18 @@ class Snapshot:
         chosen = None if paths is None else set(paths)
         return rate_volume(volume, self.model, self.structure(chosen))
 
+    def source_modules(self) -> list[SourceModule]:
+        """The production modules with their text, for the dependency graph and data stores."""
+        return [
+            SourceModule(item.path, item.file.language.name, "\n".join(item.lines))
+            for item in self.production()
+            if item.facts is not None and item.file.language is not None
+        ]
+
     def graph(self) -> DependencyGraph:
         """The dependency graph of the production modules (SPEC §9.2.1)."""
         if self._graph is None:
-            modules = [
-                SourceModule(item.path, item.file.language.name, "\n".join(item.lines))
-                for item in self.production()
-                if item.facts is not None and item.file.language is not None
-            ]
+            modules = self.source_modules()
             self._graph = build_graph(
                 modules,
                 self.config_files,
@@ -213,6 +222,25 @@ class Snapshot:
             self._memo["edges_between"] = dict(groups)
         grouped: dict[tuple[str, str], list[Edge]] = self._memo["edges_between"]
         return grouped
+
+    def data_model(self) -> DataModel:
+        """Data entities, their stores and the modules that access them (SPEC §9.2.3)."""
+        if "data_model" not in self._memo:
+            self._memo["data_model"] = datastores.detect(
+                self.source_modules(),
+                self.schema_files,
+                self.graph(),
+                self.corrections.merge_data_stores,
+            )
+        model: DataModel = self._memo["data_model"]
+        return model
+
+    def data_coupling(self) -> DataCoupling:
+        """Who accesses each entity, and each store's data coupling (SPEC §9.2.4)."""
+        if "data_coupling" not in self._memo:
+            self._memo["data_coupling"] = data_coupling(self.data_model(), self.component_of)
+        coupling: DataCoupling = self._memo["data_coupling"]
+        return coupling
 
     def component_of(self, path: str) -> str:
         """The top-level component of a file (SPEC §4), remembered: it is asked for every
@@ -277,10 +305,28 @@ def analyse_sources(
         config_files,
         corrections or Corrections(),
         script_heads=script_heads,
+        schema_files=_schema_files(sources, files),
     )
 
 
 SCRIPT_HEAD_BYTES = 1024
+SCHEMA_SUFFIXES = (".sql", ".prisma")
+SCHEMA_CATEGORIES = (Category.PRODUCTION, Category.NON_CODE)
+
+
+def _schema_files(
+    sources: Mapping[str, bytes], files: Mapping[str, AnalysedFile]
+) -> dict[str, str]:
+    """SQL and Prisma files of the system: not tests, generated, vendored or excluded."""
+    return {
+        path: sources[path].decode("utf-8", "replace")
+        for path, item in files.items()
+        if path.lower().endswith(SCHEMA_SUFFIXES)
+        and item.file.category in SCHEMA_CATEGORIES
+        and sources[path] != TOO_LARGE
+    }
+
+
 # Where a copied third-party file can be: not excluded, generated or test code.
 LIBRARY_CATEGORIES = (Category.PRODUCTION, Category.VENDORED, Category.NON_CODE)
 
@@ -316,6 +362,7 @@ def corrections(config: Config) -> Corrections:
     return Corrections(
         add=tuple(config.get("architecture", "add_dependencies")),
         remove=tuple(config.get("architecture", "remove_dependencies")),
+        merge_data_stores=tuple(config.get("architecture", "merge_data_stores")),
     )
 
 

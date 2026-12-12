@@ -30,7 +30,7 @@ from spokeshave.analysis import (
     unit_findings,
     working_tree_sources,
 )
-from spokeshave.architecture import ArchitectureResult, Settings
+from spokeshave.architecture import ArchitectureResult, Evidence, Settings
 from spokeshave.config import Config
 from spokeshave.deadlines import summary
 from spokeshave.findings import SCHEMA_VERSION, SEVERITIES, Finding
@@ -155,7 +155,11 @@ def analyse_architecture(
     wanted = process and settings.process_metrics
     commits = history.commits(repo, settings.history_months, identities) if wanted else None
     return architecture.analyse(
-        snapshot.graph(), snapshot.module_loc(), snapshot.model, settings, commits=commits
+        snapshot.graph(),
+        snapshot.module_loc(),
+        snapshot.model,
+        settings,
+        evidence=Evidence(commits, snapshot.data_coupling()),
     )
 
 
@@ -237,6 +241,7 @@ def architecture_dict(result: ArchitectureResult | None) -> dict[str, Any] | Non
         "rating": result.system,
         "process_metrics": result.process_metrics,
         "components": [architecture.ratings_of(component) for component in result.top_level()],
+        "data_stores": [store.to_dict() for store in result.data_stores],
     }
 
 

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import Any
 
+from spokeshave.datastores import DataCoupling
 from spokeshave.dependencies.graph import DependencyGraph
 from spokeshave.history import Commit
 from spokeshave.layout import DEFINED, DIRECTORY, GROUP, ROOT, Layout, tree
@@ -60,14 +61,36 @@ class Component:
 
 
 @dataclass(frozen=True)
+class DataStore:
+    """A data store with its entities, how many are accessed, and its data coupling."""
+
+    name: str
+    entities: int
+    accessed: int
+    data_coupling: float | None
+    rating: float | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "entities": self.entities,
+            "accessed": self.accessed,
+            "data_coupling": self.data_coupling,
+            "rating": self.rating,
+        }
+
+
+@dataclass(frozen=True)
 class ArchitectureResult:
-    """Components by path, the source roots, the module chains and the system rating."""
+    """Components by path, the source roots, the module chains, the system rating and the data
+    stores."""
 
     components: dict[str, Component]
     roots: tuple[str, ...]
     chains: dict[str, list[str]]
     system: float | None
     process_metrics: bool
+    data_stores: tuple[DataStore, ...] = ()
 
     def top_level(self) -> list[Component]:
         """The children of the source roots' components (a root without children stands in)."""
@@ -307,6 +330,15 @@ def _bottom_up(components: Mapping[str, Component]) -> list[Component]:
 
 
 @dataclass(frozen=True)
+class Evidence:
+    """What the model is measured from besides the dependency graph: the commits of the history
+    period and who accesses which data entities."""
+
+    commits: list[Commit] | None = None
+    data: DataCoupling | None = None
+
+
+@dataclass(frozen=True)
 class Settings:
     """The architecture configuration a run needs."""
 
@@ -322,9 +354,11 @@ def analyse(
     model: Model,
     settings: Settings,
     *,
-    commits: list[Commit] | None = None,
+    evidence: Evidence | None = None,
 ) -> ArchitectureResult:
-    """Measure and rate every component (SPEC §9.2.4-§9.2.6)."""
+    """Measure and rate every component (SPEC §9.2.4-§9.2.6). Without commits, the process
+    properties are not measured; without data access, data coupling is not."""
+    commits, data = (evidence.commits, evidence.data) if evidence else (None, None)
     utility = [re.compile(pattern) for pattern in settings.utility]
     modules = {path: loc.get(path, 0) for path in graph.modules}
     components, module_chains = _components(modules, settings.layout, utility)
@@ -335,9 +369,10 @@ def analyse(
         if process and commits is not None
         else {}
     )
+    coupling = _data_values(module_chains, data) if data is not None else {}
     for component in components.values():
         component.values = _graph_values(component, traffic[component.path], modules)
-        component.values["data_coupling"] = None  # data stores are not detected yet
+        component.values["data_coupling"] = coupling.get(component.path)
         component.values |= history.get(component.path, {})
     for component in _bottom_up(components):
         _rate(component, model, components)
@@ -353,7 +388,31 @@ def analyse(
             if (rating := components[root].architecture) is not None
         ]
     )
-    return ArchitectureResult(components, roots, module_chains, system, process)
+    stores = _data_stores(data, model) if data is not None else ()
+    return ArchitectureResult(components, roots, module_chains, system, process, stores)
+
+
+def _data_values(chains: Mapping[str, list[str]], data: DataCoupling) -> dict[str, float | None]:
+    """Each component's data coupling: the average number of top-level components accessing
+    the entities its modules access (SPEC §9.2.4)."""
+    entities: dict[str, set[str]] = defaultdict(set)
+    for module, path_chain in chains.items():
+        for component in path_chain:
+            entities[component] |= data.accessed_by.get(module, set())
+    return {component: data.of(accessed) for component, accessed in entities.items()}
+
+
+def _data_stores(data: DataCoupling, model: Model) -> tuple[DataStore, ...]:
+    """Every data store with its entities, accessed entities and rated data coupling."""
+    accessed: dict[str, int] = defaultdict(int)
+    for entity in data.users:
+        accessed[data.store_of[entity]] += 1
+    stores = []
+    for name, count in data.declared.items():
+        value = data.stores.get(name)
+        rating = None if value is None else model.rate_architecture("data_coupling", value)
+        stores.append(DataStore(name, count, accessed[name], value, rating))
+    return tuple(stores)
 
 
 class PathNotFoundError(ValueError):

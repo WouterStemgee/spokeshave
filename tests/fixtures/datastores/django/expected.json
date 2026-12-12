@@ -1,0 +1,44 @@
+{
+  "access": {
+    "billing/services.py": [
+      "default/Customer",
+      "default/Order"
+    ],
+    "shop/views.py": [
+      "default/Order",
+      "default/audit_log"
+    ]
+  },
+  "entities": {
+    "default/Customer": {
+      "framework": "django",
+      "line": 11,
+      "path": "shop/models.py",
+      "table": "shop_customer"
+    },
+    "default/Order": {
+      "framework": "django",
+      "line": 15,
+      "path": "shop/models.py",
+      "table": "orders"
+    },
+    "default/audit_log": {
+      "framework": "sql",
+      "line": 5,
+      "path": "shop/views.py",
+      "table": "audit_log"
+    }
+  },
+  "note": "TimeStamped is abstract; Customer derives from it. SQL in string literals matches tables by name; audit_log is declared nowhere, so it becomes an SQL entity.",
+  "roots": [
+    "."
+  ],
+  "stores": {
+    "default": 1.3333
+  },
+  "users": {
+    "default/Customer": 1,
+    "default/Order": 2,
+    "default/audit_log": 1
+  }
+}

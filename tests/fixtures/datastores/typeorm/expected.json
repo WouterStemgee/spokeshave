@@ -1,0 +1,36 @@
+{
+  "access": {
+    "src/photos/service.ts": [
+      "auth/PhotoAlbum",
+      "auth/User"
+    ],
+    "src/users/service.ts": [
+      "auth/User"
+    ]
+  },
+  "entities": {
+    "auth/PhotoAlbum": {
+      "framework": "typeorm",
+      "line": 5,
+      "path": "src/entity/PhotoAlbum.ts",
+      "table": "photo_album"
+    },
+    "auth/User": {
+      "framework": "typeorm",
+      "line": 4,
+      "path": "src/entity/User.ts",
+      "table": "users"
+    }
+  },
+  "note": "PhotoAlbum's relation to User is schema, not access. An entity's line is the class line the resolver records, after its decorators.",
+  "roots": [
+    "src"
+  ],
+  "stores": {
+    "auth": 1.5
+  },
+  "users": {
+    "auth/PhotoAlbum": 1,
+    "auth/User": 2
+  }
+}

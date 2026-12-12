@@ -1,0 +1,45 @@
+{
+  "access": {
+    "src/report/Query.java": [
+      "default/Suppliers",
+      "default/stock_view"
+    ],
+    "src/stock/repo.py": [
+      "default/Suppliers",
+      "inventory/items"
+    ]
+  },
+  "entities": {
+    "default/Suppliers": {
+      "framework": "sql",
+      "line": 3,
+      "path": "src/db/schema.sql",
+      "table": "Suppliers"
+    },
+    "default/stock_view": {
+      "framework": "sql",
+      "line": 4,
+      "path": "src/db/schema.sql",
+      "table": "stock_view"
+    },
+    "inventory/items": {
+      "framework": "sql",
+      "line": 1,
+      "path": "src/db/schema.sql",
+      "table": "items"
+    }
+  },
+  "note": "Tables and views from a .sql file; SQL in Python and Java string literals. An interpolated table name and English text are not SQL.",
+  "roots": [
+    "src"
+  ],
+  "stores": {
+    "default": 1.5,
+    "inventory": 1.0
+  },
+  "users": {
+    "default/Suppliers": 2,
+    "default/stock_view": 1,
+    "inventory/items": 1
+  }
+}

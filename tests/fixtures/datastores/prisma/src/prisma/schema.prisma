@@ -1,0 +1,17 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// model Ghost { id Int @id }
+
+model User {
+  id    Int    @id
+  posts Post[]
+
+  @@map("users")
+}
+
+model Post {
+  id Int @id
+}

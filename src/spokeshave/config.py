@@ -205,6 +205,8 @@ def _check_architecture(section: Mapping[str, Any]) -> None:
     for index, rule in enumerate(section["rules"]):
         _check_rule(f"architecture.rules[{index}]", rule)
     _check_defined(section)
+    for index, merge in enumerate(section["merge_data_stores"]):
+        _check_merge(f"architecture.merge_data_stores[{index}]", merge)
     months = section["history_months"]
     if isinstance(months, bool) or not isinstance(months, int) or months < 1:
         raise ConfigError("architecture.history_months: expected a whole number of at least 1")
@@ -246,6 +248,22 @@ def _check_entry(where: str, entry: Mapping[str, Any]) -> str:  # Any: values re
     if entry.get("exclude", []) != []:
         _check_globs(f"{where}.exclude", entry["exclude"])
     return name
+
+
+def _check_merge(where: str, merge: Mapping[str, Any]) -> None:
+    """A merge names the store it makes and the detected stores it takes in (SPEC §9.2.3)."""
+    unknown = set(merge) - {"name", "stores"}
+    if unknown:
+        raise ConfigError(f"{where}: unknown key {sorted(unknown)[0]!r}")
+    if not isinstance(merge.get("name"), str) or not merge["name"].strip():
+        raise ConfigError(f"{where}.name: expected the name of the merged store")
+    stores = merge.get("stores")
+    if (
+        not isinstance(stores, list)
+        or not stores
+        or not all(isinstance(store, str) and store.strip() for store in stores)
+    ):
+        raise ConfigError(f"{where}.stores: expected a list of data store names")
 
 
 def _check_globs(where: str, value: Any) -> None:  # Any: a value read from TOML
