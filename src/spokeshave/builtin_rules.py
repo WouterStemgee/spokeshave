@@ -68,7 +68,17 @@ class Rule:
         if not all(pattern.search(line) for pattern in self.requires):
             return False
         secret = hit.groupdict().get("value")
-        return secret is None or not _PLACEHOLDER.match(secret)
+        return secret is None or _looks_secret(secret)
+
+
+def _looks_secret(value: str) -> bool:
+    """A literal that could be a credential: not a placeholder, and not a plain word (it holds a
+    digit, or a symbol other than `-` and `_`), so labels and option names are left alone."""
+    if _PLACEHOLDER.match(value):
+        return False
+    return any(char.isdigit() for char in value) or any(
+        not char.isalnum() and char not in "-_" for char in value
+    )
 
 
 def _p(*patterns: str) -> tuple[re.Pattern[str], ...]:
@@ -86,8 +96,9 @@ RULES: tuple[Rule, ...] = (
         "high",
         {
             ALL: _p(
-                r"(?i)\b[\w.]*(?:password|passwd|secret|api_?key|access_?key|auth_?token|"
-                r"private_?key|client_?secret)\w*['\"]?\s*(?::=|=|:)\s*['\"](?P<value>[^'\"\s]{8,})['\"]"
+                r"(?i)(?:^|[\s{,(;]|['\"])[\w.]*(?:password|passwd|secret|api_?key|access_?key|"
+                r"auth_?token|private_?key|client_?secret)\w*['\"]?\s*(?::=|=|:)\s*['\"]"
+                r"(?P<value>[^'\"\s]{8,})['\"]"
             )
         },
         unless=_p(r"(?i)os\.environ|getenv|process\.env|System\.getenv|ENV\["),

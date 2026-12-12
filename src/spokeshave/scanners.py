@@ -11,7 +11,8 @@ import json
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -60,7 +61,16 @@ def _run(arguments: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def scan(repo: Path, config: Config, model: str, lines_of: LinesOf) -> ScanResult:
+@dataclass(frozen=True)
+class Target:
+    """What a scanner reads: the repository, the files to scan and how to read their lines."""
+
+    repo: Path
+    paths: tuple[str, ...]
+    lines_of: LinesOf
+
+
+def scan(target: Target, config: Config, model: str) -> ScanResult:
     """Run the installed scanners for a model."""
     result = ScanResult()
     adapters = _SECURITY if model == "security" else _RELIABILITY
@@ -72,11 +82,29 @@ def scan(repo: Path, config: Config, model: str, lines_of: LinesOf) -> ScanResul
             result.notes.append(f"not run: {name} is not installed")
             continue
         try:
-            result.findings += adapter(executable, repo, config, lines_of)
+            result.findings += adapter(executable, target, config)
             result.ran.append(name)
         except (OSError, subprocess.SubprocessError, SarifError, ValueError) as error:
             result.notes.append(f"not run: {name} failed: {type(error).__name__}")
     return result
+
+
+@contextmanager
+def _farm(target: Target) -> Iterator[Path]:
+    """A temporary tree of links to the files to scan, so scanners that walk directories skip
+    what git ignores (dependencies, build output) and what the scope leaves out."""
+    with tempfile.TemporaryDirectory(prefix="spokeshave-scan-") as directory:
+        root = Path(directory)
+        for path in target.paths:
+            source, link = target.repo / path, root / path
+            if not source.is_file() or source.is_symlink():
+                continue
+            link.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                link.symlink_to(source)
+            except OSError:  # no symbolic links (for example Windows without the privilege)
+                shutil.copyfile(source, link)
+        yield root
 
 
 def _sarif_output(arguments: list[str], repo: Path) -> dict[str, Any]:
@@ -86,11 +114,14 @@ def _sarif_output(arguments: list[str], repo: Path) -> dict[str, Any]:
     return load(completed.stdout)
 
 
-def _gitleaks(executable: str, repo: Path, config: Config, lines_of: LinesOf) -> list[Finding]:
+def _gitleaks(executable: str, target: Target, config: Config) -> list[Finding]:
     del config
-    arguments = [executable, "dir", str(repo), "--report-format", "sarif", "--report-path", "-"]
-    data = _sarif_output([*arguments, "--redact", "--no-banner", "--exit-code", "0"], repo)
-    return secrets(import_findings(data, "security", repo, lines_of), lines_of)
+    with _farm(target) as root:
+        arguments = [executable, "dir", str(root), "--follow-symlinks", "--report-format", "sarif"]
+        arguments += ["--report-path", "-", "--redact", "--no-banner", "--exit-code", "0"]
+        data = _sarif_output(arguments, target.repo)
+        found = import_findings(data, "security", root, target.lines_of)
+    return secrets(found, target.lines_of)
 
 
 def secrets(found: list[Finding], lines_of: LinesOf) -> list[Finding]:
@@ -120,7 +151,7 @@ def secrets(found: list[Finding], lines_of: LinesOf) -> list[Finding]:
 
 
 def _opengrep(
-    executable: str, repo: Path, config: Config, lines_of: LinesOf, *, model: str = "security"
+    executable: str, target: Target, config: Config, *, model: str = "security"
 ) -> list[Finding]:
     rules = [str(item) for item in config.get(model, "rules")]
     if not rules:
@@ -134,17 +165,21 @@ def _opengrep(
         "--disable-version-check",
     ]
     for rule in rules:
-        arguments += ["--config", str(repo / rule)]
-    data = _sarif_output([*arguments, str(repo)], repo)
-    return import_findings(data, model, repo, lines_of)
+        arguments += ["--config", str(target.repo / rule)]
+    data = _sarif_output([*arguments, str(target.repo)], target.repo)
+    return import_findings(data, model, target.repo, target.lines_of)
 
 
-def _bandit(executable: str, repo: Path, config: Config, lines_of: LinesOf) -> list[Finding]:
+def _bandit(executable: str, target: Target, config: Config) -> list[Finding]:
     del config
-    completed = _run([executable, "-r", str(repo), "-f", "json", "-q", "--exit-zero"], repo)
-    report = json.loads(completed.stdout or "{}")
-    data = {"version": "2.1.0", "runs": [_bandit_run(report)]}
-    return import_findings(data, "security", repo, lines_of)
+    python = Target(
+        target.repo, tuple(p for p in target.paths if p.endswith(".py")), target.lines_of
+    )
+    with _farm(python) as root:
+        completed = _run([executable, "-r", str(root), "-f", "json", "-q", "--exit-zero"], root)
+        report = json.loads(completed.stdout or "{}")
+        data = {"version": "2.1.0", "runs": [_bandit_run(report)]}
+        return import_findings(data, "security", root, target.lines_of)
 
 
 _BANDIT_SEVERITY = {"HIGH": "error", "MEDIUM": "warning", "LOW": "note"}
@@ -181,21 +216,19 @@ def _bandit_run(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _ruff(executable: str, repo: Path, config: Config, lines_of: LinesOf) -> list[Finding]:
+def _ruff(executable: str, target: Target, config: Config) -> list[Finding]:
     del config
     # --isolated ignores the repository's configuration: Spokeshave's own rule selection.
     arguments = [executable, "check", "--isolated", "--select", "B,PLE", "--output-format", "sarif"]
-    completed = _run([*arguments, "--exit-zero", "--no-cache", str(repo)], repo)
-    return import_findings(load(completed.stdout), "reliability", repo, lines_of)
+    completed = _run([*arguments, "--exit-zero", "--no-cache", str(target.repo)], target.repo)
+    return import_findings(load(completed.stdout), "reliability", target.repo, target.lines_of)
 
 
-def _opengrep_reliability(
-    executable: str, repo: Path, config: Config, lines_of: LinesOf
-) -> list[Finding]:
-    return _opengrep(executable, repo, config, lines_of, model="reliability")
+def _opengrep_reliability(executable: str, target: Target, config: Config) -> list[Finding]:
+    return _opengrep(executable, target, config, model="reliability")
 
 
-Adapter = Callable[[str, Path, Config, LinesOf], list[Finding]]
+Adapter = Callable[[str, Target, Config], list[Finding]]
 _SECURITY: tuple[tuple[str, Adapter], ...] = (
     ("gitleaks", _gitleaks),
     ("opengrep", _opengrep),
