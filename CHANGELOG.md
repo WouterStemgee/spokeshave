@@ -8,6 +8,17 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- Agent loop (milestone M2): the hook contract (`spokeshave hook`) for Claude Code, Codex, git and
+  generic runtimes, with prompt nudges, the end-of-turn change check (`continue-once`, `notify`,
+  `off`), session state and fail-open behaviour; a Claude Code and Codex plugin with the skills
+  `setup`, `change-feedback`, `diagnose` and `autofix`; the MCP server (`spokeshave mcp`) with
+  `guardrails_quality_check`, `check_changes`, `maintainability_get_ratings`,
+  `maintainability_get_findings`, `get_finding` and `update_finding`; the committed triage ledger
+  (`spokeshave triage`, `findings --status`, `findings --history`, inline acceptance); advisory git
+  hooks and a pre-commit hook; `spokeshave init --agents-md`; setup guides for other agents.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

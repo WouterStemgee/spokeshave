@@ -8,12 +8,13 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from spokeshave import __version__, git, report
-from spokeshave.change import CheckResult, detect_change, run_check
+from spokeshave import __version__, cli_agent, git, report
+from spokeshave.change import MODELS, CheckResult, detect_change, run_check
 from spokeshave.config import Config, ConfigError, load_config
-from spokeshave.findings import RULES, severity_rank
+from spokeshave.findings import RULES, Finding, severity_rank
 from spokeshave.model import Model, ModelError, load_model
-from spokeshave.setup import diagnose, initialise
+from spokeshave.queries import record_fixed, triaged
+from spokeshave.setup import add_agent_instructions, diagnose, initialise
 from spokeshave.system import (
     analyse_repository,
     ratings_dict,
@@ -21,13 +22,12 @@ from spokeshave.system import (
     render_system_text,
     system_json,
 )
+from spokeshave.triage import history, quoted_decision, read
 
 EXIT_OK = 0
 EXIT_FAIL_ON = 1
 EXIT_USAGE = 2
 EXIT_INTERNAL = 3
-MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
-AVAILABLE_MODELS = ("maintainability",)
 
 
 class UsageError(Exception):
@@ -54,8 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_findings(commands)
     explain = commands.add_parser("explain", help="explain a rule")
     explain.add_argument("rule", choices=sorted(RULES))
-    _add_simple(commands, "init", "write spokeshave.toml and ignore local state in .gitignore")
+    init = _add_simple(
+        commands, "init", "write spokeshave.toml and ignore local state in .gitignore"
+    )
+    init.add_argument("--agents-md", action="store_true", help="add instructions to AGENTS.md")
     _add_simple(commands, "doctor", "show configuration, languages and available capabilities")
+    _COMMANDS.update(cli_agent.register(commands))
     return parser
 
 
@@ -90,6 +94,10 @@ def _add_findings(commands: argparse._SubParsersAction[argparse.ArgumentParser])
     findings.add_argument("--severity", choices=("low", "medium", "high", "critical"))
     findings.add_argument("--format", choices=("text", "json", "sarif"), default="text")
     findings.add_argument("--limit", type=int, default=50)
+    findings.add_argument(
+        "--status", help="comma-separated statuses to show (default: all except FIXED)"
+    )
+    findings.add_argument("--history", metavar="ID", help="print the triage history of a finding")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -102,7 +110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _use_utf8_output()
     try:
         return _COMMANDS[args.command](args)
-    except (UsageError, ConfigError, ModelError, git.BaseRefError) as error:
+    except (UsageError, ConfigError, ModelError, git.BaseRefError, cli_agent.CommandError) as error:
         print(f"spokeshave: {error}", file=sys.stderr)
         return EXIT_USAGE
     except Exception as error:  # an internal error must still exit with the documented code
@@ -137,11 +145,6 @@ def _cmd_check(args: argparse.Namespace) -> int:
         repo, args.base or config.get("project", "base") or None, staged=args.staged
     )
     result = run_check(repo, config, _model(config), change, models=tuple(models))
-    result.notes += [
-        f"not run: {name} arrives in a later release"
-        for name in models
-        if name not in AVAILABLE_MODELS
-    ]
     limit = _limit(args, config)
     print(_render_check(result, args.format, limit), end="")
     if args.out:
@@ -215,6 +218,7 @@ def _condition_holds(condition: str, result: CheckResult) -> bool:
 def _cmd_analyze(args: argparse.Namespace) -> int:
     repo, config = _repository(args)
     result = analyse_repository(repo, config, _model(config))
+    record_fixed(repo, result)
     target = repo / ".spokeshave" / "reports" / "latest.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(system_json(result), encoding="utf-8")
@@ -235,15 +239,13 @@ def _cmd_ratings(args: argparse.Namespace) -> int:
 
 def _cmd_findings(args: argparse.Namespace) -> int:
     repo, config = _repository(args)
-    result = analyse_repository(repo, config, _model(config))
-    findings = [
-        finding
-        for finding in result.findings
-        if (args.property is None or finding.prop == args.property)
-        and (
-            args.severity is None or severity_rank(finding.severity) >= severity_rank(args.severity)
-        )
-    ][: args.limit]
+    if args.history:
+        trail = [quoted_decision(decision) for decision in history(read(repo), args.history)]
+        print(json.dumps(trail, indent=2, sort_keys=True, ensure_ascii=False))
+        return EXIT_OK
+    findings = _selected_findings(
+        args, triaged(repo, analyse_repository(repo, config, _model(config)))
+    )
     if args.format == "json":
         print(json.dumps([finding.to_dict() for finding in findings], indent=2, sort_keys=True))
     elif args.format == "sarif":
@@ -251,8 +253,21 @@ def _cmd_findings(args: argparse.Namespace) -> int:
     else:
         for finding in findings:
             where = f"{finding.location.path}:{finding.location.start_line}"
-            print(f"{finding.severity:<8} {where} {finding.message}")
+            print(f"{finding.severity:<8} {finding.status:<14} {where} {finding.message}")
     return EXIT_OK
+
+
+def _selected_findings(args: argparse.Namespace, findings: list[Finding]) -> list[Finding]:
+    statuses = {item.strip() for item in (args.status or "").split(",") if item.strip()}
+    minimum = severity_rank(args.severity) if args.severity else 0
+    selected = [
+        finding
+        for finding in findings
+        if (args.property is None or finding.prop == args.property)
+        and severity_rank(finding.severity) >= minimum
+        and (finding.status in statuses if statuses else finding.status != "FIXED")
+    ]
+    return selected[: args.limit]
 
 
 def _cmd_explain(args: argparse.Namespace) -> int:
@@ -265,6 +280,8 @@ def _cmd_init(args: argparse.Namespace) -> int:
     repo, _ = _repository(args)
     for line in initialise(repo):
         print(line)
+    if args.agents_md:
+        print(add_agent_instructions(repo))
     return EXIT_OK
 
 

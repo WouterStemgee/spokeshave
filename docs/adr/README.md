@@ -29,3 +29,4 @@ ADRs are never deleted. They are the project's memory of *why*.
 | [0008](0008-external-scanners-via-sarif.md) | External scanners as optional adapters, SARIF as interchange | Accepted |
 | [0009](0009-committed-triage-ledger.md) | Findings triage in a committed ledger | Accepted |
 | [0010](0010-apache-2-no-cla.md) | Apache-2.0, no CLA | Accepted |
+| [0011](0011-mcp-server-without-sdk.md) | Implement the MCP server without the SDK | Accepted |

@@ -994,7 +994,7 @@ the old fingerprint to the new one.
 | `WILL_FIX` | Real; will be fixed. | all except open-source health |
 | `ACCEPTED` | Real; the residual risk is accepted (maintainability: deliberately left as is), with evidence. | all except open-source health |
 | `FALSE_POSITIVE` | Not a real problem, with evidence. | security, reliability |
-| `FIXED` | No longer detected at the current revision. Set by Spokeshave only. | all except open-source health |
+| `FIXED` | No longer detected at the current revision. Set by Spokeshave only: `spokeshave analyze`, `spokeshave triage` and `update_finding` record it for triaged findings of the analysed models that are gone. Read-only commands and tools never write the ledger. | all except open-source health |
 
 Open-source health findings have no status: decisions about dependencies live in handovers and
 `open_source.exclude` entries with reasons.
@@ -1156,7 +1156,7 @@ Nudges are short, fixed texts added on every `prompt` event. Each can be switche
 | Nudge | Default | Text |
 |---|---|---|
 | `guardrails` | on | Keep units short and focused, branching shallow, parameter lists small, and code in one place. Spokeshave checks your change when you finish; you can check earlier with `guardrails_quality_check` or `spokeshave check`. Resolve what your change introduced or worsened in production code. If you decide to keep something, say what and why. Fix security findings when the fix stays within your change; otherwise tell the user. |
-| `architecture_explorer` | on | Prefer the `spokeshave:architecture-explorer` agent over a generic explorer for questions about code structure. |
+| `architecture_explorer` | on from 0.3, when the agent ships | Prefer the `spokeshave:architecture-explorer` agent over a generic explorer for questions about code structure. |
 | `architecture_drift` | off | Before pushing or opening a pull request, run the `architecture-drift` skill; fix drift or explain why the new dependency is intended. |
 | `profile` | on when `.spokeshave/profile.md` has behaviour guidance | Adds the profile's behaviour guidance verbatim, capped at 1,000 characters. |
 
@@ -1182,7 +1182,9 @@ turn:
 
 ### 12.6 MCP server
 
-`spokeshave mcp` starts a Model Context Protocol server over stdio. Tool names, parameters and result
+`spokeshave mcp` starts a Model Context Protocol server over stdio. It speaks both the legacy
+handshake versions (up to `2025-11-25`) and the stateless versions from `2026-07-28`
+([ADR 0011](adr/0011-mcp-server-without-sdk.md)). Tool names, parameters and result
 fields are public API ([§18](#18-compatibility-and-versioning)); names follow the established
 agent-facing vocabulary for code-quality platforms ([ADR 0007](adr/0007-one-hook-contract-thin-integrations.md)).
 Tools read the repository the server was started in. Unlike platform tools that describe the last
@@ -1211,6 +1213,10 @@ every result says which revision and whether uncommitted changes were included.
 The repository ships one plugin directory that installs as a Claude Code plugin and as a Codex
 plugin, and as plain skills for other agents (`npx skills add`). It contains the hooks
 ([§12.2](#122-events-and-behaviour)), the MCP server definition, and the skills and agents below.
+The plugin runs an installed engine and never downloads one by itself: installing the engine is an
+explicit step, and its hooks fall back only to an engine already in uv's cache unless the user opts
+in to downloads ([§16](#16-security-and-privacy)). Its triage ledger is never read or written
+through a symbolic link.
 Skills ask only at real decision points and otherwise take the conservative default, which they
 record in their report.
 

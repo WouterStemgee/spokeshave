@@ -1,0 +1,13 @@
+{
+  "name": "spokeshave",
+  "description": "Open, local-first code quality guardrails for coding agents",
+  "owner": { "name": "The Spokeshave Authors" },
+  "plugins": [
+    {
+      "name": "spokeshave",
+      "source": "./plugins/spokeshave",
+      "version": "0.2.0",
+      "description": "Checks what each change made worse, with skills to diagnose, fix and triage."
+    }
+  ]
+}

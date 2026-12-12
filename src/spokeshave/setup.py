@@ -32,6 +32,31 @@ maintainability = 3.5
 """
 
 
+AGENTS_MD_MARKER = "<!-- spokeshave -->"
+AGENTS_MD_SECTION = f"""
+{AGENTS_MD_MARKER}
+## Code quality (Spokeshave)
+
+- Keep units short and focused, branching shallow, parameter lists small, and code in one place.
+- Before reporting a change done, run `spokeshave check` and resolve what your change introduced or
+  worsened in production code. If you keep something, say what and why.
+- Never split code arbitrarily, suppress rules or weaken tests to make a finding disappear.
+"""
+
+
+def add_agent_instructions(repo: Path) -> str:
+    """Append Spokeshave's standing instructions to AGENTS.md (or CLAUDE.md), once."""
+    target = repo / "AGENTS.md"
+    if not target.exists() and (repo / "CLAUDE.md").exists():
+        target = repo / "CLAUDE.md"
+    existing = target.read_text(encoding="utf-8") if target.exists() else ""
+    if AGENTS_MD_MARKER in existing:
+        return f"{target.name} already has Spokeshave's instructions"
+    separator = "" if not existing or existing.endswith("\n") else "\n"
+    target.write_text(existing + separator + AGENTS_MD_SECTION, encoding="utf-8")
+    return f"added Spokeshave's instructions to {target.name}"
+
+
 def initialise(repo: Path) -> list[str]:
     """Write ``spokeshave.toml`` (never overwriting) and ignore local state in ``.gitignore``."""
     messages = []

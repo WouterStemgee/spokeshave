@@ -110,7 +110,7 @@ DEFAULTS: dict[str, Any] = {
         "session_context": False,
         "nudges": {
             "guardrails": True,
-            "architecture_explorer": True,
+            "architecture_explorer": False,  # on by default once the agent ships (M3)
             "architecture_drift": False,
             "profile": True,
         },

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "spokeshave": {
+      "command": "spokeshave",
+      "args": ["-C", "${CLAUDE_PROJECT_DIR}", "mcp"]
+    }
+  }
+}
