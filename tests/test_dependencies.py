@@ -6,8 +6,12 @@ module or creates no edge.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from conftest import GitRepo
+from spokeshave.cli import main
 from spokeshave.config import ConfigError
 from spokeshave.dependencies import DependencyGraph, SourceModule, build_graph
 
@@ -20,6 +24,7 @@ _LANGUAGES = {
     "java": "java",
     "kt": "kotlin",
     "cs": "csharp",
+    "rs": "rust",
     "go": "go",
     "rb": "ruby",
 }
@@ -707,3 +712,96 @@ def test_csharp_own_members_shadow_types_and_externals() -> None:
 
     assert _edges(graph) == {}  # `Status` is the class's own property here
     assert graph.external["src/Job.cs"] == {"Microsoft.Extensions", "Newtonsoft.Json"}
+
+
+# -- Rust --------------------------------------------------------------------------------------
+
+_CARGO = '[package]\nname = "{name}"\nversion = "0.1.0"\n'
+
+
+def test_rust_modules_use_declarations_and_paths() -> None:
+    graph = _graph(
+        {
+            "src/lib.rs": "pub mod model;\npub mod db;\npub mod service;\n",
+            "src/model.rs": "pub struct User;\npub struct Order;\n",
+            "src/db/mod.rs": "pub fn connect() {}\n",
+            "src/service.rs": (
+                "use crate::model::{User, Order as O};\n"
+                "use serde::Deserialize;\n"
+                "use std::fmt;\n\n"
+                "pub fn run() -> User {\n"
+                "    crate::db::connect();\n"
+                "    let _o = O;\n"
+                "    User\n"
+                "}\n"
+            ),
+        },
+        {"Cargo.toml": _CARGO.format(name="shop")},
+    )
+
+    assert _edges(graph) == {
+        ("src/service.rs", "src/model.rs"): 3,  # the return type, `O` and `User` as values
+        ("src/service.rs", "src/db/mod.rs"): 1,
+    }
+    assert graph.external["src/service.rs"] == {"serde"}
+
+
+def test_rust_workspace_crates_re_exports_super_and_globs() -> None:
+    graph = _graph(
+        {
+            "core/src/lib.rs": "mod thing;\npub use crate::thing::Thing;\n",
+            "core/src/thing.rs": "pub struct Thing;\n",
+            "app/src/main.rs": "mod boot;\nmod handlers;\n\nfn main() { handlers::serve(); }\n",
+            "app/src/handlers/mod.rs": (
+                "mod util;\nuse acme_core::Thing;\nuse self::util::*;\n\n"
+                "pub fn serve() -> Thing { helper(); Thing }\n"
+            ),
+            "app/src/handlers/util.rs": "pub fn helper() { super::super::boot(); }\n",
+            "app/src/boot.rs": "pub fn boot() {}\n",
+        },
+        {
+            "core/Cargo.toml": _CARGO.format(name="acme-core"),
+            "app/Cargo.toml": _CARGO.format(name="app"),
+        },
+    )
+
+    assert _edges(graph) == {
+        ("app/src/main.rs", "app/src/handlers/mod.rs"): 1,
+        ("app/src/handlers/mod.rs", "core/src/thing.rs"): 1,  # through the `pub use` re-export
+        ("app/src/handlers/mod.rs", "app/src/handlers/util.rs"): 1,  # through the glob
+        ("app/src/handlers/util.rs", "app/src/boot.rs"): 1,  # `super::super::boot()`
+    }
+
+
+def test_rust_local_bindings_shadow_imported_functions() -> None:
+    graph = _graph(
+        {
+            "src/lib.rs": "pub mod a;\npub mod b;\n",
+            "src/a.rs": "pub fn go() {}\n",
+            "src/b.rs": ("use crate::a::go;\n\npub fn run() {\n    let go = || 1;\n    go();\n}\n"),
+        },
+        {"Cargo.toml": _CARGO.format(name="x")},
+    )
+
+    assert _edges(graph) == {}
+
+
+def test_rust_crate_names_come_from_the_repository(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The analysis hands `Cargo.toml` to the resolver, so workspace crates resolve."""
+    repo = git_repo(
+        {
+            "core/Cargo.toml": _CARGO.format(name="acme-core"),
+            "core/src/lib.rs": "pub struct Thing;\n",
+            "app/Cargo.toml": _CARGO.format(name="app"),
+            "app/src/main.rs": "use acme_core::Thing;\n\nfn main() { let _t = Thing; }\n",
+        }
+    )
+
+    assert main(["-C", str(repo), "architecture", "graph", "--format", "json"]) == 0
+    edges = json.loads(capsys.readouterr().out)["edges"]
+
+    assert [(edge["source"], edge["target"]) for edge in edges] == [
+        ("app/src/main.rs", "core/src/lib.rs")
+    ]

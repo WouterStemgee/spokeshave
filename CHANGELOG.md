@@ -49,6 +49,8 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
   component entanglement and the architecture model.
 - A C# dependency resolver: namespaces (also enclosing ones), `using` aliases, `using static`
   and `global using` (refs #29).
+- A Rust dependency resolver: crates from `Cargo.toml`, modules from the file layout, `use`
+  declarations, `crate::`/`self::`/`super::` paths, workspace crates and re-exports (refs #29).
 - A GitHub Action (`action.yml`) that runs the change check on pull requests, uploads SARIF to
   code scanning and keeps one pull request comment up to date. The engine is installed from the
   action's own source. CI recipes for GitHub, GitLab and Azure Pipelines are in `docs/ci.md`.
