@@ -42,7 +42,7 @@ Spokeshave is not on PyPI yet. With [uv](https://docs.astral.sh/uv/) you can run
 this repository:
 
 ```bash
-uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.2.0
+uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.3.0
 ```
 
 Then, in any git repository:

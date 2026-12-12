@@ -1,6 +1,6 @@
 {
   "name": "spokeshave",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local, open code quality guardrails: checks what each change made worse, with skills to diagnose, fix and triage.",
   "author": { "name": "The Spokeshave Authors" },
   "homepage": "https://github.com/WouterStemgee/spokeshave",
