@@ -1,6 +1,6 @@
 """Dependency extraction: from source files to the dependency graph (SPEC §8, §9.2.1).
 
-Languages with a resolver are Python, TypeScript, JavaScript, Java, Kotlin and Go. Production
+Languages with a resolver are Python, TypeScript, JavaScript, Java, Kotlin, C# and Go. Production
 modules in other languages are listed as `partial`: they are measured for units and duplication but
 not for the properties that need the graph.
 """
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from spokeshave.config import ConfigError
-from spokeshave.dependencies import golang, java, javascript, kotlin, python
+from spokeshave.dependencies import csharp, golang, java, javascript, kotlin, python
 from spokeshave.dependencies.graph import (
     CODE_CALL,
     DependencyGraph,
@@ -27,6 +27,7 @@ RESOLVED_LANGUAGES = frozenset(
         *javascript.LANGUAGES,
         *java.LANGUAGES,
         *kotlin.LANGUAGES,
+        *csharp.LANGUAGES,
         *golang.LANGUAGES,
     }
 )
@@ -63,6 +64,8 @@ def read_syntax(module: SourceModule) -> ModuleSyntax:
         return cached_syntax("java", module.text, java.parse)
     if language in kotlin.LANGUAGES:
         return cached_syntax("kotlin", module.text, kotlin.parse)
+    if language in csharp.LANGUAGES:
+        return cached_syntax("csharp", module.text, csharp.parse)
     if language in golang.LANGUAGES:
         return cached_syntax("go", module.text, golang.parse)
     raise ValueError(f"no dependency resolver for {language}")
@@ -82,6 +85,7 @@ def build_graph(
         "python": {},
         "javascript": {},
         "jvm": {},
+        "csharp": {},
         "go": {},
     }
     for module in modules:
@@ -98,6 +102,7 @@ def build_graph(
         ),
         # Java and Kotlin share one index: each can refer to the other's types.
         (groups["jvm"], lambda: java.JavaResolver(groups["jvm"])),
+        (groups["csharp"], lambda: csharp.CSharpResolver(groups["csharp"])),
         (groups["go"], lambda: golang.GoResolver(groups["go"], config_files)),
     ]
     for syntaxes, make in resolvers:

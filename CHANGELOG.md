@@ -13,6 +13,8 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 - A Kotlin dependency resolver, sharing Java's index so mixed Java and Kotlin repositories resolve
   across both (refs #29). Kotlin modules now count for module coupling, component independence,
   component entanglement and the architecture model.
+- A C# dependency resolver: namespaces (also enclosing ones), `using` aliases, `using static`
+  and `global using` (refs #29).
 - A GitHub Action (`action.yml`) that runs the change check on pull requests, uploads SARIF to
   code scanning and keeps one pull request comment up to date. The engine is installed from the
   action's own source. CI recipes for GitHub, GitLab and Azure Pipelines are in `docs/ci.md`.

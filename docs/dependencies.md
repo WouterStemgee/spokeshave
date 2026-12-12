@@ -105,6 +105,29 @@ Kotlin and Java files of one repository share one index, so each can refer to th
 **External dependencies:** the first two parts of imported package names outside the repository,
 the JDK and the Kotlin standard library (`kotlin.*`; `kotlinx.*` libraries are external).
 
+## C#
+
+**Resolved:**
+
+- A simple name refers, by precedence, to a type of the file's namespace or an enclosing one (the
+  innermost first); else to a `using` alias (`using Repo = Acme.Data.Repository;`); else to a type
+  of a namespace imported with `using`, including `global using` from any file; else to a member
+  of a type imported with `using static`. A name that is ambiguous at the level that decides it
+  creates no edge.
+- File-scoped and block namespaces; records, structs, interfaces, enums and delegates.
+
+**Not resolved:**
+
+- a type declared in several files (`partial`): it is ambiguous;
+- fully qualified names in code, and extension methods;
+- members inherited from a base type in another file. C# writes types, methods and properties
+  alike in PascalCase, so a file's own members, parameters, locals and type parameters shadow
+  imported types of the same name.
+
+**External dependencies:** the first two parts of namespaces outside the repository, except
+`System` and the platform's `Microsoft.Win32`, `Microsoft.CSharp` and `Microsoft.VisualBasic`
+(`Microsoft.Extensions` and `Microsoft.AspNetCore` are packages, so they count).
+
 ## Go
 
 **Resolved:**
@@ -126,7 +149,7 @@ the JDK and the Kotlin standard library (`kotlin.*`; `kotlinx.*` libraries are e
 
 ## Other languages
 
-C#, Rust, PHP, Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
+Rust, PHP, Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
 Their production modules are listed as `partial`: they count for unit properties and duplication but
 not for module coupling, component independence or component entanglement, and `spokeshave ratings`
 names them.
