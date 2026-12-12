@@ -165,6 +165,7 @@ def test_osv_database_paths_expand_the_home_folder(
     git_repo: GitRepo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # where Windows finds the home folder
     repo = git_repo({"spokeshave.toml": '[open_source]\nosv_database = "~/osv"\n'})
 
     settings = open_source.settings_of(load_config(repo, environ={}), repo)
