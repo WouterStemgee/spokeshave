@@ -1,0 +1,279 @@
+"""Spokeshave's built-in security and reliability rules (SPEC §9.3.1, §9.4).
+
+A small rule set chosen for precision over recall. Rules match single lines of code (comments and
+blank lines are skipped) with patterns per language. Their IDs are stable whichever engine runs
+them: `security/spokeshave/<rule>` and `reliability/spokeshave/<rule>`. Severities here apply until
+the CWE benchmark gives a finding its score (SPEC §9.3.3).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+from spokeshave.findings import Finding, Location
+from spokeshave.security import Located, fingerprints
+
+PYTHON = ("python",)
+SCRIPT = ("javascript", "typescript")
+JVM = ("java", "kotlin")
+ALL = (
+    "python",
+    "javascript",
+    "typescript",
+    "java",
+    "kotlin",
+    "go",
+    "csharp",
+    "php",
+    "ruby",
+    "rust",
+    "scala",
+    "swift",
+)
+
+_PLACEHOLDER = re.compile(
+    r"^(?:<[^>]*>|\$\{[^}]*\}|\{\{[^}]*\}\}|%\(?\w*\)?s|x{4,}|\*{4,}|changeme|change[-_]?me|"
+    r"example\w*|dummy\w*|placeholder\w*|password\w*|secret\w*|redacted|todo|null|none|test\w*)$",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class Rule:
+    """A built-in rule: patterns per language, and patterns that clear a match on the same line."""
+
+    model: str
+    name: str
+    title: str
+    cwe: tuple[int, ...]
+    severity: str
+    patterns: dict[tuple[str, ...], tuple[re.Pattern[str], ...]]
+    unless: tuple[re.Pattern[str], ...] = ()
+    requires: tuple[re.Pattern[str], ...] = ()  # must also appear somewhere on the line
+    files: re.Pattern[str] | None = None  # only files whose path matches
+
+    @property
+    def rule_id(self) -> str:
+        return f"{self.model}/spokeshave/{self.name}"
+
+    def matches(self, language: str, line: str) -> bool:
+        patterns = next(
+            (found for languages, found in self.patterns.items() if language in languages), ()
+        )
+        hit = next((match for pattern in patterns if (match := pattern.search(line))), None)
+        if hit is None or any(pattern.search(line) for pattern in self.unless):
+            return False
+        if not all(pattern.search(line) for pattern in self.requires):
+            return False
+        secret = hit.groupdict().get("value")
+        return secret is None or not _PLACEHOLDER.match(secret)
+
+
+def _p(*patterns: str) -> tuple[re.Pattern[str], ...]:
+    return tuple(re.compile(pattern) for pattern in patterns)
+
+
+_SQL = r"(?i:\b(?:select\s.+\sfrom|insert\s+into|update\s.+\sset|delete\s+from)\b)"
+
+RULES: tuple[Rule, ...] = (
+    Rule(
+        "security",
+        "hardcoded-credential",
+        "A password, secret, key or token written as a literal in code.",
+        (798,),
+        "high",
+        {
+            ALL: _p(
+                r"(?i)\b[\w.]*(?:password|passwd|secret|api_?key|access_?key|auth_?token|"
+                r"private_?key|client_?secret)\w*['\"]?\s*(?::=|=|:)\s*['\"](?P<value>[^'\"\s]{8,})['\"]"
+            )
+        },
+        unless=_p(r"(?i)os\.environ|getenv|process\.env|System\.getenv|ENV\["),
+    ),
+    Rule(
+        "security",
+        "weak-hash",
+        "MD5 or SHA-1 used as a hash function; both are broken for security purposes.",
+        (328,),
+        "medium",
+        {
+            PYTHON: _p(r"\bhashlib\.(?:md5|sha1)\(", r"\bhashlib\.new\(\s*['\"](?:md5|sha1)['\"]"),
+            SCRIPT: _p(r"\bcreateHash\(\s*['\"](?:md5|sha1)['\"]"),
+            JVM: _p(r"MessageDigest\.getInstance\(\s*\"(?:MD5|SHA-?1)\""),
+            ("go",): _p(r"\b(?:md5|sha1)\.(?:New|Sum)\("),
+            ("csharp",): _p(r"\b(?:MD5|SHA1)\.Create\("),
+        },
+        unless=_p(r"usedforsecurity\s*=\s*False"),
+    ),
+    Rule(
+        "security",
+        "tls-verification-disabled",
+        "TLS certificate or host name verification is turned off.",
+        (295,),
+        "high",
+        {
+            PYTHON: _p(
+                r"\bverify\s*=\s*False\b", r"ssl\._create_unverified_context\(", r"\bCERT_NONE\b"
+            ),
+            SCRIPT: _p(
+                r"\brejectUnauthorized\s*:\s*false\b",
+                r"NODE_TLS_REJECT_UNAUTHORIZED['\"]?\]?\s*=\s*['\"]?0",
+            ),
+            ("go",): _p(r"\bInsecureSkipVerify\s*:\s*true\b"),
+            JVM: _p(r"\b(?:NoopHostnameVerifier|ALLOW_ALL_HOSTNAME_VERIFIER)\b"),
+            ("csharp",): _p(r"ServerCertificate(?:Custom)?ValidationCallback\s*=.*=>\s*true"),
+        },
+    ),
+    Rule(
+        "security",
+        "command-injection",
+        "A shell command built from non-literal input.",
+        (78,),
+        "high",
+        {
+            PYTHON: _p(
+                r"\bsubprocess\.\w+\(\s*(?:f['\"]|[^'\"\s,)][^,)]*[+%]|[^,)]*\.format\().*\bshell\s*=\s*True",
+                r"\bos\.(?:system|popen)\(\s*(?:f['\"]|[^'\")\s][^)]*|['\"][^'\"]*['\"]\s*(?:\+|%|\.format))",
+            ),
+            SCRIPT: _p(
+                r"\bexec(?:Sync)?\(\s*(?:`[^`]*\$\{|[^'\"`)\s][^)]*\+|['\"][^'\"]*['\"]\s*\+)"
+            ),
+            ("go",): _p(
+                r"exec\.Command\(\s*\"(?:sh|bash)\"\s*,\s*\"-c\"\s*,\s*(?:[^\")\s]|\"[^\"]*\"\s*\+)"
+            ),
+        },
+    ),
+    Rule(
+        "security",
+        "code-injection",
+        "Code evaluated from a non-literal string.",
+        (95,),
+        "high",
+        {
+            PYTHON: _p(r"(?<![.\w])(?:eval|exec)\(\s*[^)\s'\"]"),
+            SCRIPT: _p(r"(?<![.\w])eval\(\s*[^)\s'\"`]", r"\bnew\s+Function\("),
+        },
+    ),
+    Rule(
+        "security",
+        "sql-injection",
+        "An SQL statement built by string formatting or concatenation.",
+        (89,),
+        "high",
+        {
+            PYTHON: _p(
+                r"\.(?:execute|executemany|raw)\(\s*(?:f['\"]|['\"][^'\"]*['\"]\s*(?:%|\+|\.format\())"
+            ),
+            SCRIPT: _p(r"\.(?:query|execute|raw)\(\s*`[^`]*\$\{"),
+            JVM: _p(
+                r"\b(?:executeQuery|executeUpdate|execute|prepareStatement|createQuery)\(\s*\"[^\"]*\"\s*\+"
+            ),
+            ("go",): _p(
+                r"\.(?:Query|QueryRow|Exec)(?:Context)?\(\s*(?:\w+\s*,\s*)?(?:fmt\.Sprintf\(|\"[^\"]*\"\s*\+)"
+            ),
+        },
+        requires=_p(_SQL),
+    ),
+    Rule(
+        "security",
+        "unsafe-deserialization",
+        "Data deserialized with a mechanism that can run code.",
+        (502,),
+        "high",
+        {
+            PYTHON: _p(
+                r"\b(?:pickle|cPickle|dill|marshal)\.loads?\(",
+                r"\byaml\.(?:unsafe_)?load\(",
+            ),
+            JVM: _p(r"\bnew\s+ObjectInputStream\("),
+        },
+        unless=_p(r"SafeLoader|safe_load|CSafeLoader"),
+    ),
+    Rule(
+        "security",
+        "debug-enabled",
+        "Debug mode switched on in application code.",
+        (489,),
+        "medium",
+        {PYTHON: _p(r"\.run\(.*\bdebug\s*=\s*True\b", r"^\s*DEBUG\s*=\s*True\b")},
+    ),
+    Rule(
+        "reliability",
+        "bare-except",
+        "An `except:` clause without an exception type, which also catches exits and interrupts.",
+        (396,),
+        "low",
+        {PYTHON: _p(r"^\s*except\s*:")},
+    ),
+    Rule(
+        "reliability",
+        "mutable-default-argument",
+        "A mutable default argument, shared between calls.",
+        (1188,),
+        "low",
+        {
+            PYTHON: _p(
+                r"^\s*(?:async\s+)?def\s+\w+\(.*=\s*(?:\[\]|\{\}|list\(\)|dict\(\)|set\(\))\s*[,)]"
+            )
+        },
+    ),
+    Rule(
+        "reliability",
+        "swallowed-exception",
+        "An exception caught and ignored without a word.",
+        (390,),
+        "low",
+        {
+            PYTHON: _p(r"^\s*except\b[^:]*:\s*pass\s*(?:#.*)?$"),
+            SCRIPT: _p(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}"),
+        },
+    ),
+)
+RULES_BY_ID = {rule.rule_id: rule for rule in RULES}
+
+
+@dataclass(frozen=True)
+class SourceFile:
+    """A file to scan: its path, language, lines and the line numbers that hold code."""
+
+    path: str
+    language: str
+    lines: Sequence[str]
+    code_lines: frozenset[int]
+
+
+def scan(
+    files: Iterable[SourceFile], model: str, disabled: frozenset[str] = frozenset()
+) -> list[Finding]:
+    """Findings of the built-in rules of one model in the given files."""
+    rules = [rule for rule in RULES if rule.model == model and rule.rule_id not in disabled]
+    hits: list[tuple[Rule, SourceFile, int]] = []
+    sources = list(files)
+    for source in sources:
+        for number in sorted(source.code_lines):
+            text = source.lines[number - 1] if number <= len(source.lines) else ""
+            hits += [
+                (rule, source, number)
+                for rule in rules
+                if (rule.files is None or rule.files.search(source.path))
+                and rule.matches(source.language, text)
+            ]
+    texts = {source.path: source.lines for source in sources}
+    prints = fingerprints(
+        (Located(rule.rule_id, src.path, line) for rule, src, line in hits), texts
+    )
+    return [
+        Finding(
+            fingerprint=digest,
+            rule=rule.rule_id,
+            model=model,
+            prop=None,
+            severity=rule.severity,
+            location=Location(source.path, line, line),
+            message=rule.title,
+            cwe=rule.cwe,
+        )
+        for (rule, source, line), digest in zip(hits, prints, strict=True)
+    ]
