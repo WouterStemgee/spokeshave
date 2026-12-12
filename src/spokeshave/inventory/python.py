@@ -7,6 +7,7 @@ import json
 import re
 import tomllib
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import replace
 from typing import Any
 
 from spokeshave.inventory.core import Dependency
@@ -87,7 +88,10 @@ def _local(spec: Any) -> bool:
 def poetry_lock(path: str, text: str) -> Iterator[Dependency]:
     for package in tomllib.loads(text).get("package", []):
         groups = package.get("groups") or [package.get("category", "main")]
-        if "main" in groups and not package.get("optional") and not _is_local_source(package):
+        if _is_local_source(package):  # a path package of the repository: never sent anywhere
+            local = _locked(path, package, package.get("dependencies") or {})
+            yield replace(local, version=None, provided=True)
+        elif "main" in groups and not package.get("optional"):
             yield _locked(path, package, package.get("dependencies") or {})
 
 
@@ -114,7 +118,11 @@ def uv_lock(path: str, text: str) -> Iterator[Dependency]:
     requested = _requested_extras(packages)
     roots = {name for root in packages if _is_project(root) for name in _uv_needs(root, by_name)}
     for package in packages:
-        if _is_project(package):
+        if _is_project(package) or _is_local_source(package):  # never sent anywhere
+            needed = tuple(_uv_needs(package, by_name))
+            yield Dependency(
+                "pypi", pep503(package["name"]), None, path, requires=needed, provided=True
+            )
             continue
         yield Dependency(
             "pypi",
@@ -165,7 +173,11 @@ def _is_project(package: Mapping[str, Any]) -> bool:
 
 
 def _is_local_source(package: Mapping[str, Any]) -> bool:
-    return (package.get("source") or {}).get("type") in ("directory", "file")
+    """A package from a folder or file: Poetry's `type`, uv's `directory` or `path` source."""
+    source = package.get("source") or {}
+    return source.get("type") in ("directory", "file") or bool(
+        source.get("directory") or source.get("path")
+    )
 
 
 def pipfile_lock(path: str, text: str) -> Iterator[Dependency]:

@@ -40,9 +40,10 @@ def _packages(path: str, packages: Mapping[str, Any]) -> Iterator[Dependency]:
             continue
         if entry.get("dev") or entry.get("extraneous"):
             continue  # `devOptional` is an optional dependency of a production package: kept
-        if entry.get("link"):
-            continue  # a workspace package of this repository
         installed = key.rsplit("node_modules/", 1)[1]
+        if entry.get("link"):  # a workspace package of this repository: not missing, not sent
+            yield Dependency("npm", installed, None, path, provided=True)
+            continue
         name = str(entry.get("name") or installed)  # an alias records the real package name
         # The root's and workspaces' production dependencies, as the lockfile records them.
         top = key.count("node_modules/") == 1
@@ -160,7 +161,9 @@ def _yarn_dependency_name(line: str) -> str:
 
 
 def _yarn_entry(path: str, entry: dict[str, Any] | None) -> Iterator[Dependency]:
-    if entry is not None and entry["version"] and not entry.get("internal"):
+    if entry is not None and entry.get("internal"):  # a workspace package of this repository
+        yield Dependency("npm", entry["name"], None, path, provided=True)
+    elif entry is not None and entry["version"]:
         yield Dependency(
             "npm",
             entry["name"],
@@ -214,7 +217,8 @@ def _pnpm_importers(path: str, lines: list[tuple[int, str]]) -> Iterator[Depende
             name = unquoted(stripped.rstrip(":"))
         elif production and indent == _FIELD and name and stripped.startswith("version:"):
             version = unquoted(stripped.split(":", 1)[1]).split("(", 1)[0]
-            if version.startswith(_INTERNAL):
+            if version.startswith(_INTERNAL):  # a workspace package of this repository
+                yield Dependency("npm", name, None, path, provided=True)
                 continue
             alias = _PNPM_ALIAS.match(version)  # `my-lodash: lodash@4.17.21`
             real = alias.group(1) if alias else name

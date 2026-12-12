@@ -456,3 +456,98 @@ def test_license_identifiers_must_be_known_to_be_shown_plainly() -> None:
         "(MIT OR Apache-2.0) AND BSD-3-Clause"
     )
     assert sbom._license_entry("mit or apache-2.0") == {"expression": "mit OR apache-2.0"}
+
+
+def test_or_later_identifiers_keep_their_case() -> None:
+    assert sbom._license_entry("GPL-3.0-or-later") == {"expression": "GPL-3.0-or-later"}
+    assert sbom._declared("MIT and LGPL-2.1-or-later") == "MIT AND LGPL-2.1-or-later"
+
+
+def test_only_test_project_conditions_leave_references_out() -> None:
+    props = (
+        "<Project>"
+        "<ItemGroup Condition=\"'$(IsTestProject)' != 'true'\">"
+        '<PackageReference Include="Serilog.AspNetCore" Version="8.0.0" /></ItemGroup>'
+        "<ItemGroup Condition=\"'$(LangVersion)' == 'latest'\">"
+        '<PackageReference Include="PolySharp" Version="1.14.1" /></ItemGroup>'
+        "<ItemGroup Condition=\" '$(IsTestProject)' == 'true' \">"
+        '<PackageReference Include="xunit" Version="2.6.1" /></ItemGroup>'
+        "</Project>"
+    )
+
+    assert _purls({"Directory.Build.props": props}) == {
+        "pkg:nuget/Serilog.AspNetCore@8.0.0",
+        "pkg:nuget/PolySharp@1.14.1",
+    }
+
+
+def test_path_packages_of_the_repository_are_neither_missing_nor_sent() -> None:
+    pyproject = (
+        '[project]\nname = "api"\ndependencies = ["acme-shared", "requests==2.31.0"]\n\n'
+        '[tool.uv.sources]\nacme-shared = { path = "../../libs/shared", editable = true }\n'
+    )
+    lock = (
+        'version = 1\n\n[[package]]\nname = "api"\nversion = "0.1.0"\n'
+        'source = { editable = "." }\n'
+        'dependencies = [{ name = "acme-shared" }, { name = "requests" }]\n\n'
+        '[[package]]\nname = "acme-shared"\nversion = "0.1.0"\n'
+        'source = { directory = "../../libs/shared" }\ndependencies = [{ name = "attrs" }]\n\n'
+        '[[package]]\nname = "attrs"\nversion = "23.1.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n\n'
+        '[[package]]\nname = "requests"\nversion = "2.31.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+    )
+    files = {"services/api/pyproject.toml": pyproject, "services/api/uv.lock": lock}
+
+    assert _purls(files) == {"pkg:pypi/requests@2.31.0", "pkg:pypi/attrs@23.1.0"}
+
+
+def test_platform_gems_and_pub_overrides_are_not_missing() -> None:
+    gemfile = 'gem "rails"\ngem "tzinfo-data", platforms: %i[ windows jruby ]\n'
+    gemlock = (
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    rails (7.1.0)\n\n"
+        "DEPENDENCIES\n  rails\n  tzinfo-data\n"
+    )
+    pubspec = "name: app\ndependencies:\n  shared_ui: ^1.0.0\n  http: ^1.1.0\n"
+    publock = (
+        'packages:\n  http:\n    dependency: "direct main"\n    source: hosted\n'
+        '    version: "1.1.0"\n  shared_ui:\n    dependency: "direct overridden"\n'
+        '    source: path\n    version: "1.0.0"\n'
+    )
+
+    assert _purls({"Gemfile": gemfile, "Gemfile.lock": gemlock}) == {"pkg:gem/rails@7.1.0"}
+    assert _purls({"pubspec.yaml": pubspec, "pubspec.lock": publock}) == {"pkg:pub/http@1.1.0"}
+
+
+def test_a_git_gem_brings_its_own_dependencies() -> None:
+    gemfile = 'gem "mylib", git: "https://example.com/mylib.git"\n'
+    gemlock = (
+        "GIT\n  remote: https://example.com/mylib.git\n  revision: abc\n  specs:\n"
+        "    mylib (0.1.0)\n      faraday (~> 2.0)\n\n"
+        "GEM\n  remote: https://rubygems.org/\n  specs:\n    faraday (2.7.0)\n\n"
+        "DEPENDENCIES\n  mylib!\n"
+    )
+
+    assert {
+        (item.purl, item.direct) for item in _found({"Gemfile": gemfile, "Gemfile.lock": gemlock})
+    } == {("pkg:gem/faraday@2.7.0", False)}
+
+
+def test_a_deprecated_package_without_dates_is_rated() -> None:
+    from spokeshave.open_source import Assessment, ratings  # noqa: PLC0415
+    from spokeshave.open_source_data import Releases  # noqa: PLC0415
+
+    history = Releases(None, None, "critical", None, None, None)
+    dependency = Dependency("npm", "old", "1.0.0", "package-lock.json", locked=True)
+    risks = {
+        "activity": "critical",
+        "vulnerability": None,
+        "license": None,
+        "freshness": None,
+        "stability": None,
+        "management": "none",
+    }
+
+    rated = ratings([Assessment(dependency, risks, releases=history)])
+
+    assert rated.dimensions["activity"] is not None

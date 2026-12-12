@@ -271,9 +271,9 @@ def _resolved(known: _Known) -> list[Dependency]:
         if PurePosixPath(path).name in _LOCK_NAMES:
             manifests = manifests_of.get(path)
             declared = [entry for manifest in manifests or [] for entry in known.parsed[manifest]]
-            packages = [entry for entry in entries if not entry.provided]
             flat = PurePosixPath(path).name in _FLAT
-            found += _production(packages, declared if manifests else None, flat=flat)
+            reached = _production(entries, declared if manifests else None, flat=flat)
+            found += [entry for entry in reached if not entry.provided]
             found += _unresolved(path, entries, (declared, known))
     return merged(found)
 

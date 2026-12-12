@@ -70,9 +70,12 @@ def cargo_toml(path: str, text: str) -> Iterator[Dependency]:
 
 def cargo_lock(path: str, text: str) -> Iterator[Dependency]:
     for package in tomllib.loads(text).get("package", []):
-        if "source" not in package:  # a member of the workspace
-            continue
         needed = [str(item).split(" ", 1)[0] for item in package.get("dependencies") or []]
+        if "source" not in package:  # a member of the workspace, or a path dependency
+            yield Dependency(
+                "cargo", package["name"], None, path, requires=tuple(needed), provided=True
+            )
+            continue
         yield Dependency(
             "cargo",
             package["name"],
@@ -162,7 +165,8 @@ def gemfile_lock(path: str, text: str) -> Iterator[Dependency]:
     for line in text.splitlines():
         lock.read(line)
     yield from (
-        Dependency("gem", name, None, path, locked=True, provided=True) for name in lock.provided
+        Dependency("gem", name, None, path, requires=tuple(needed), provided=True)
+        for name, needed in lock.provided.items()
     )
     for (name, version), needed_names in lock.gems.items():
         yield Dependency(
@@ -188,23 +192,29 @@ class _GemLock:
         self.current: tuple[str, str] | None = None
         self.direct: set[str] = set()
         self.gemspec_roots: set[str] = set()  # what this repository's own gem needs to run
-        self.provided: set[str] = set()
+        self.provided: dict[str, list[str]] = {}  # git and path gems, with what they need
+        self.source = ""
 
     def read(self, line: str) -> None:
         if line and not line.startswith(" "):
-            self.section, self.current = line.strip(), None
+            self.section, self.current, self.source = line.strip(), None, ""
         elif self.section in ("GIT", "PATH"):
             self._source(line)
         elif self.section == "GEM":
             self._gem(line)
         elif self.section == "DEPENDENCIES" and (declared := re.match(r"^  ([^\s(!]+)", line)):
             self.direct.add(declared.group(1))
+            # Declared, if only for another platform (`tzinfo-data`): not missing from the lock.
+            self.provided.setdefault(declared.group(1), [])
 
     def _source(self, line: str) -> None:
         spec = re.match(r"^    ([^\s(]+) \(", line)
         if spec:
-            self.provided.add(spec.group(1))
+            self.source = spec.group(1)
+            self.provided[self.source] = []
         needed = re.match(r"^      ([^\s(]+)", line)
+        if needed and self.source:
+            self.provided[self.source].append(needed.group(1))
         if needed and self.section == "PATH":
             self.gemspec_roots.add(needed.group(1))
 
@@ -240,7 +250,9 @@ def _local(tag: str) -> str:
 
 
 def _for_tests(element: ET.Element) -> bool:
-    return "test" in (element.get("Condition") or "").lower()
+    """A condition that holds only in test projects: `'$(IsTestProject)' == 'true'`."""
+    condition = element.get("Condition") or ""
+    return bool(re.search(r"\$\(IsTestProject\)'?\s*==\s*'?true\b", condition, re.IGNORECASE))
 
 
 def nuget_lock(path: str, text: str) -> Iterator[Dependency]:
@@ -333,6 +345,9 @@ def pubspec_lock(path: str, text: str) -> Iterator[Dependency]:
 
 def _pub_locked(path: str, entry: Mapping[str, str]) -> Iterator[Dependency]:
     kind = entry.get("dependency", "")
+    if entry.get("name") and (entry.get("source") != "hosted" or kind == "direct overridden"):
+        # a path, git or SDK package, or an override: not a hosted dependency, but not missing
+        yield Dependency("pub", entry["name"], None, path, provided=True)
     if (
         entry.get("name")
         and entry.get("source") == "hosted"

@@ -60,7 +60,11 @@ def evaluate(expression: Expression, risk_of: Callable[[str], int]) -> int:
 
 def normalised(text: str) -> str:
     """A valid expression with its operators in upper case, as SPDX requires."""
-    return re.sub(r"\b(and|or|with)\b", lambda match: match.group(1).upper(), text, flags=re.I)
+    # Only standalone operators: `-or-later` inside an identifier stays as it is.
+    return _OPERATOR.sub(lambda match: match.group(0).upper(), text)
+
+
+_OPERATOR = re.compile(r"(?<![\w.+:-])(?:and|or|with)(?![\w.+:-])", re.IGNORECASE)
 
 
 def identifiers(text: str) -> list[str]:

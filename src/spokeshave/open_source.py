@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import fnmatch
+import math
 import re
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
@@ -588,7 +589,11 @@ AGE_SCALES: dict[str, tuple[tuple[float, Scale], ...]] = {
 
 
 def _years(history: Releases, dimension: str) -> float | None:
-    return history.freshness_years if dimension == "freshness" else history.activity_years
+    if dimension == "freshness":
+        return history.freshness_years
+    if history.activity == "critical" and history.activity_years is None:
+        return math.inf  # deprecated without release dates: beyond every age bracket
+    return history.activity_years
 
 
 _STEPS = (5.5, 4.5, 3.5, 2.5, 1.5)
