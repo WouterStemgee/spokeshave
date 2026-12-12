@@ -170,9 +170,32 @@ the JDK and the Kotlin standard library (`kotlin.*`; `kotlinx.*` libraries are e
 **External dependencies:** crate names in `use` declarations that are not in the repository and
 not part of the standard library (`std`, `core`, `alloc`, `proc_macro`, `test`).
 
+## PHP
+
+**Resolved:**
+
+- Classes, interfaces, traits and enums, and namespaced functions, indexed by their fully
+  qualified names, so no autoloader configuration is needed.
+- `use` imports (`use A\B;`, `use A\B as C;`, `use A\{B, C as D};`, `use function A\f;`).
+  A name resolves as PHP resolves it: `\A\B` is fully qualified; `A\B` starts at an imported
+  alias `A` or else at the current namespace; `B` is an imported alias or a class of the current
+  namespace. An unqualified function falls back to the global namespace. Class names ignore case.
+- Uses: type declarations, `new`, `extends` and `implements`, static calls and constants
+  (`User::first()`, `Status::OK`), `instanceof`, `catch`, traits used in a class, attributes, and
+  function calls.
+
+**Not resolved:**
+
+- a name declared in several files;
+- dynamic names (`new $class`, `$function()`), and methods reached through a variable;
+- files included with `include` or `require`.
+
+**External dependencies:** the first two parts of imported namespaces that are not in the
+repository (`Illuminate\Support`).
+
 ## Other languages
 
-PHP, Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
+Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
 Their production modules are listed as `partial`: they count for unit properties and duplication but
 not for module coupling, component independence or component entanglement, and `spokeshave ratings`
 names them.

@@ -267,7 +267,7 @@ with a unit extractor.
 
 Initial support targets, in this order: Python, TypeScript, JavaScript, Java, Kotlin, C#, Go, Rust,
 PHP, Ruby, C, C++, Swift, Scala. Version 0.3 has dependency resolvers for Python, TypeScript,
-JavaScript, Java and Go, and version 0.5 adds Kotlin, C# and Rust ([dependencies.md](dependencies.md)). Languages that have units but no dependency resolver yet are
+JavaScript, Java and Go, and version 0.5 adds Kotlin, C#, Rust and PHP ([dependencies.md](dependencies.md)). Languages that have units but no dependency resolver yet are
 measured for every unit-level and duplication property and marked `partial` for architecture
 properties in every output.
 
