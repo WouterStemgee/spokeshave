@@ -8,8 +8,6 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-12
-
 ### Added
 
 - Reports and trends (milestone M6):
@@ -19,8 +17,14 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
     findings, time to resolve and change activity;
   - static HTML and Markdown reports (`spokeshave report`) with trends, objective progress and
     process signals, and a multi-repository overview with a library inventory;
-  - prioritised findings across models (`findings --rank prioritized`).
+  - prioritised findings across models (`findings --rank prioritized`);
+  - Spokeshave never lets git download missing objects of a partial clone.
   See `docs/reports.md`.
+
+## [0.5.0] - 2026-12-12
+
+### Added
+
 - Open-source health, offline part (milestone M5, part 1):
   - a dependency inventory from about 30 manifest and lockfile formats across npm, pnpm, Yarn,
     Bower, LibMan, Python, Maven, Gradle, Ivy, sbt, Go, Cargo, Composer, RubyGems, NuGet, SwiftPM,
