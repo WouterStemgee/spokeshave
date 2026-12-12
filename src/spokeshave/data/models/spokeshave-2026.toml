@@ -43,6 +43,7 @@ reusability = ["unit_size", "unit_interfacing"]
 #   lower-count: "lower is better" count, maximum 2 × the 2-star value
 #   lower-percent / higher-percent: percentages ("higher" rated on the complement)
 #   higher-unbounded: "higher is better" values that can exceed 100
+#   points: explicit (value, rating) points; data coupling cannot be below 1 (SPEC §9.2.4)
 [architecture.four_star]
 code_breakdown = { limit = 10, kind = "lower-count" }
 component_coupling = { limit = 42, kind = "lower-count" }
@@ -52,6 +53,7 @@ communication_centralization = { limit = 47.0, kind = "higher-percent" }
 bounded_evolution = { limit = 16.0, kind = "lower-percent" }
 knowledge_distribution = { limit = 0.26, kind = "higher-unbounded" }
 component_freshness = { limit = 26.0, kind = "higher-unbounded" }
+data_coupling = { limit = 1.5, kind = "points", points = [[1.0, 5.5], [1.25, 4.5], [1.5, 3.5], [2.0, 2.5], [3.0, 1.5], [6.0, 0.5]] }
 
 [architecture.sub_characteristics]
 structure = ["code_breakdown", "component_cohesion", "communication_centralization"]

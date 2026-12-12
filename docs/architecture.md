@@ -87,6 +87,25 @@ between the groups. Groups don't change the maintainability model.
 A group's name may not be the path of a component, and all its components must be below the same
 source root. Spokeshave stops with a configuration error otherwise.
 
+## Data stores
+
+Spokeshave finds data entities in ORM declarations (JPA, Django, SQLAlchemy, SQLModel, Entity
+Framework, TypeORM, Prisma) and `.sql` files, and SQL statements in string literals
+([SPEC §9.2.3](SPEC.md#923-data-stores)). Each entity belongs to a data store: its schema or ORM
+context, else `default`. Data coupling is the average number of top-level components that access
+each entity: 1 means every entity is used by one component.
+
+When two detected stores are really one database, merge them:
+
+```toml
+[architecture]
+merge_data_stores = [{ name = "main", stores = ["default", "ShopContext"] }]
+```
+
+`spokeshave ratings` lists each store with its entities and data coupling, and
+`spokeshave architecture graph` exports the entities and the `DATA_ACCESS` edges from modules to
+them.
+
 ## Seeing the result
 
 `spokeshave architecture internal` lists the top-level components, and

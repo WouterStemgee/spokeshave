@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from spokeshave import datastores
 from spokeshave.analysis import (
     Snapshot,
 )
@@ -146,15 +147,15 @@ def _rows(snapshot: Snapshot, level: str) -> list[tuple[str, str, str, int, bool
             (source, target, "CODE_CALL", weight, False)
             for (source, target), weight in sorted(lines.items())
         ]
-    return [
-        (edge.source, edge.target, edge.kind, edge.weight, edge.manual)
-        for _, edge in sorted(graph.edges.items())
-    ]
+    edges = [edge for _, edge in sorted(graph.edges.items())]
+    edges += [edge for _, edge in sorted(snapshot.data_model().access.items())]
+    return [(edge.source, edge.target, edge.kind, edge.weight, edge.manual) for edge in edges]
 
 
 def _json(snapshot: Snapshot, level: str) -> str:
     if level == "module":
-        data = snapshot.graph().to_dict()
+        data = snapshot.graph().to_dict() | datastores.export(snapshot.data_model())
+        data["edges"] += data.pop("data_access")
     else:
         data = {
             "components": sorted(

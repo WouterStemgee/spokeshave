@@ -1,0 +1,45 @@
+{
+  "access": {
+    "api/routes.py": [
+      "bank/Account",
+      "bank/ledger",
+      "default/Hero"
+    ],
+    "jobs/sync.py": [
+      "bank/Account"
+    ]
+  },
+  "entities": {
+    "bank/Account": {
+      "framework": "sqlalchemy",
+      "line": 9,
+      "path": "db/models.py",
+      "table": "accounts"
+    },
+    "bank/ledger": {
+      "framework": "sqlalchemy",
+      "line": 16,
+      "path": "db/models.py",
+      "table": "ledger"
+    },
+    "default/Hero": {
+      "framework": "sqlmodel",
+      "line": 4,
+      "path": "db/heroes.py",
+      "table": "hero"
+    }
+  },
+  "note": "A declarative class with __tablename__, a Core Table and an SQLModel table class.",
+  "roots": [
+    "."
+  ],
+  "stores": {
+    "bank": 1.5,
+    "default": 1.0
+  },
+  "users": {
+    "bank/Account": 2,
+    "bank/ledger": 1,
+    "default/Hero": 1
+  }
+}

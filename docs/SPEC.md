@@ -500,7 +500,9 @@ documented in [dependencies.md](dependencies.md).
 - Manual corrections from configuration (`architecture.add_dependencies`,
   `architecture.remove_dependencies`) are applied last and marked as manual.
 
-The graph is exported with `spokeshave architecture graph` as JSON, CSV or Graphviz DOT.
+The graph is exported with `spokeshave architecture graph` as JSON, CSV or Graphviz DOT. At the
+module level the export includes the `DATA_ACCESS` edges, whose target is an entity key, and the
+JSON export lists the entities.
 
 #### 9.2.2 Components and roles
 
@@ -542,12 +544,50 @@ or adjacency.
 
 #### 9.2.3 Data stores
 
-Spokeshave detects **data entities** from source text, without connecting to anything: ORM entity
-and model declarations (for example JPA `@Entity`, Django and SQLAlchemy models, Entity Framework
-`DbSet`, TypeORM and Prisma models) and SQL table names in string literals and `.sql` files. Entities
-are grouped into **data stores** by their declaring ORM context or schema, and can be merged with
-`architecture.merge_data_stores`. Modules that use an entity get a `DATA_ACCESS` edge to it.
-Detection is per framework and documented with fixtures; unsupported stacks report data coupling as
+Spokeshave detects **data entities** from source text, without connecting to anything. Text in
+comments and string literals never declares an entity; each entity has a name, the table it maps
+to, and a data store.
+
+| Framework | Declaration | Table | Store |
+|---|---|---|---|
+| JPA (Java, Kotlin) | an `@Entity` class | `@Table(name)`, else `@Entity(name)`, else the class name | `@Table(schema)` |
+| Django | in a file that imports Django, a top-level class deriving `models.Model` or another model of the repository, whose own `Meta` is not abstract or proxy | `Meta.db_table`, else `<app label>_<model name>` | — |
+| SQLAlchemy | a top-level class with its own `__tablename__`, a `db.Model` class; in a file that imports SQLAlchemy, a `Table("name", metadata, ...)` | `__tablename__` or the `Table` name, else the class name in snake case | the `schema` table argument |
+| SQLModel | in a file that imports SQLModel, a top-level class with `table=True` | `__tablename__`, else the class name in lower case | — |
+| Entity Framework (C#) | each `DbSet<T>` property in the body of a class deriving a `DbContext` (such as `IdentityDbContext<TUser>`) declares `T` | `[Table]` on `T`, else the property name | the context class |
+| TypeORM, MikroORM | an `@Entity()` class | the decorator's name, else the class name in snake case | the decorator's `schema` |
+| Prisma | a `model` in a `.prisma` file | `@@map`, else the model name | `@@schema` |
+| SQL | `CREATE TABLE` or `CREATE VIEW` in a `.sql` file | the name | its schema qualifier |
+
+Without a store, an entity is in the store `default`. An entity's key is `<store>/<name>` (with
+the declaring file and line added when two entities would share it). A table that a `.sql` file
+creates and that another declaration already maps in the same store, ignoring case and
+underscores, is that entity (a migration of an ORM model, a table created again).
+`architecture.merge_data_stores` (`[{ name = "main", stores = ["default", "ShopContext"] }]`)
+merges stores under a new name.
+
+A module gets a `DATA_ACCESS` edge to an entity when:
+
+- it refers to the entity's class, as the dependency graph resolves the reference
+  ([§9.2.1](#921-dependency-graph)); a module that declares entities of the same store does not
+  access them by referring to them, since relations between entity classes are schema, not access
+  (for Entity Framework this includes the context that declares the `DbSet`);
+- it calls a Prisma model method (`findMany` and the others) on a Prisma client: a variable
+  named `prisma`, `db`, `tx` or `client`, or one created or typed as a `PrismaClient`;
+- a string literal in it is an SQL statement Spokeshave recognises (`SELECT … FROM`,
+  `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, with their `JOIN`s) on the entity's table. A
+  statement counts when its keywords are in upper case, or in lower case with what a sentence
+  would not have: a `*`, comma or parenthesis in the selected columns, a `WHERE`, `JOIN`,
+  `ORDER BY`, `GROUP BY` or `LIMIT` clause, `VALUES` or a column list after `INSERT INTO`, an `=`
+  after `UPDATE … SET`, or a `WHERE` after `DELETE FROM`. Quoted values in the statement are not
+  read, and a name followed by `(` is a function, not a table. Tables
+  are matched ignoring case and underscores; when the statement names a schema, entities of that
+store are preferred, then those of `default`. A
+  table that matches no entity becomes an SQL entity of its own; a table that matches several is
+  ambiguous and gives no edge. Interpolated names, system schemas and `dual` are not tables.
+
+Each supported framework has a fixture under `tests/fixtures/datastores/` with the expected
+entities, accesses and data coupling. Stacks without a detector report data coupling as
 `not measured`.
 
 #### 9.2.4 Architecture properties
@@ -561,7 +601,7 @@ Graph properties use `CODE_CALL` and `INTERFACE_CALL` edges; data coupling uses 
 | **Component adjacency** | component | distinct components at the far end of external edges, excluding ancestors and utility components | lower | ≤ 6 |
 | **Component cohesion** | component | internal edge weight ÷ (internal + external edge weight) | higher | ≥ 70% |
 | **Communication centralization** | component | percentage of the component's LOC in files without any external edge | higher | ≥ 47% |
-| **Data coupling** | data store | average number of top-level components accessing each accessed entity of the store | lower | ≤ 1 |
+| **Data coupling** | data store, component | average number of top-level components accessing each accessed entity of the store; for a component, of each entity its modules access | lower | ≤ 1 |
 | **Bounded evolution** | component | percentage of the component's commits that also change another component | lower | ≤ 16% |
 | **Knowledge distribution** | component | authors with significant contributions (≥ 5% of the component's changed lines in the period) per 1,000 LOC | higher | ≥ 0.26 |
 | **Component freshness** | component | changed LOC in the period, annualised, as a percentage of the component's LOC | higher | ≥ 26% |
@@ -569,8 +609,10 @@ Graph properties use `CODE_CALL` and `INTERFACE_CALL` edges; data coupling uses 
 The far end of an external edge is the component of its other module just below the lowest common
 ancestor of the two ends; when that module sits directly in the common ancestor, the far end is an
 ancestor and does not count for adjacency. Changed lines in the history period are the added plus
-deleted lines that `git log --numstat` reports. Data coupling is `not measured` until data stores
-are detected ([§9.2.3](#923-data-stores)).
+deleted lines that `git log --numstat` reports. Data coupling is `not measured` for a component
+whose modules access no entity, and everywhere when no entities are detected
+([§9.2.3](#923-data-stores)). Each data store is reported with its entities, the entities accessed,
+its data coupling and its rating.
 
 The 4-star limits are those of the published architecture quality guidance ([§21](#21-references));
 the other rating points are derived as in [§9.1.8](#918-ratings) and interpolated as in
@@ -1435,7 +1477,7 @@ groups = []                      # [{ name = "frontend", include = ["web/", "mob
 flatten = []                     # ["src/main", "src/main/java"]
 add_dependencies = []            # [{ source = "src/a.py", target = "src/b.py", count = 1 }]
 remove_dependencies = []
-merge_data_stores = []
+merge_data_stores = []           # [{ name = "main", stores = ["default", "ShopContext"] }]
 history_months = 12
 process_metrics = true
 

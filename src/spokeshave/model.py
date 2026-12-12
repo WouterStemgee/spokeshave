@@ -7,7 +7,15 @@ from dataclasses import dataclass, field
 from importlib import resources
 from typing import Any
 
-from spokeshave.rating import PERCENT, Scale, derived_scale, rate, rate_higher, unbounded_scale
+from spokeshave.rating import (
+    PERCENT,
+    Scale,
+    derived_scale,
+    rate,
+    rate_higher,
+    rate_points,
+    unbounded_scale,
+)
 
 DEFAULT_MODEL = "spokeshave-2026"
 UNIT_PROPERTIES = ("unit_size", "unit_complexity", "unit_interfacing")
@@ -29,6 +37,8 @@ class Model:
     system_scales: dict[str, Scale]
     sub_characteristics: dict[str, tuple[str, ...]]
     architecture_limits: dict[str, tuple[float, str]] = field(default_factory=dict)
+    # Explicit (value, rating) points of properties rated with kind "points" (SPEC §9.2.4).
+    architecture_points: dict[str, tuple[tuple[float, float], ...]] = field(default_factory=dict)
     architecture_sub_characteristics: dict[str, tuple[str, ...]] = field(default_factory=dict)
     derivation: tuple[float, float, float] = (0.5, 1.5, 2.25)
 
@@ -39,6 +49,8 @@ class Model:
     def rate_architecture(self, prop: str, value: float) -> float:
         """Rate an architecture property value (SPEC §9.2.4, §9.6.1)."""
         four, kind = self.architecture_limits[prop]
+        if kind == "points":
+            return rate_points(value, self.architecture_points[prop])
         if kind == "higher-unbounded":
             return rate_higher(value, four)
         if kind == "lower-count":
@@ -94,6 +106,11 @@ def _build(data: dict[str, Any]) -> Model:
             key: (float(value["limit"]), _kind(str(value["kind"])))
             for key, value in data["architecture"]["four_star"].items()
         },
+        architecture_points={
+            key: tuple((float(x), float(rating)) for x, rating in value["points"])
+            for key, value in data["architecture"]["four_star"].items()
+            if value["kind"] == "points"
+        },
         architecture_sub_characteristics={
             key: tuple(value) for key, value in data["architecture"]["sub_characteristics"].items()
         },
@@ -101,7 +118,7 @@ def _build(data: dict[str, Any]) -> Model:
     )
 
 
-_KINDS = ("lower-count", "lower-percent", "higher-percent", "higher-unbounded")
+_KINDS = ("lower-count", "lower-percent", "higher-percent", "higher-unbounded", "points")
 
 
 def _kind(kind: str) -> str:

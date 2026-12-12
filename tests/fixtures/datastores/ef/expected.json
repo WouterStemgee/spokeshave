@@ -1,0 +1,36 @@
+{
+  "access": {
+    "Api/BasketController.cs": [
+      "ShopContext/Basket",
+      "ShopContext/Product"
+    ],
+    "Web/CatalogController.cs": [
+      "ShopContext/Product"
+    ]
+  },
+  "entities": {
+    "ShopContext/Basket": {
+      "framework": "entity-framework",
+      "line": 5,
+      "path": "Domain/Basket.cs",
+      "table": "Baskets"
+    },
+    "ShopContext/Product": {
+      "framework": "entity-framework",
+      "line": 5,
+      "path": "Domain/Product.cs",
+      "table": "catalog_products"
+    }
+  },
+  "note": "The DbContext declares the entities, and Basket refers to Product as a declaring module: neither accesses them.",
+  "roots": [
+    "."
+  ],
+  "stores": {
+    "ShopContext": 1.5
+  },
+  "users": {
+    "ShopContext/Basket": 1,
+    "ShopContext/Product": 2
+  }
+}
