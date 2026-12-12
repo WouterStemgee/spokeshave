@@ -18,7 +18,7 @@ This plugin connects your coding agent to [Spokeshave](../../README.md), which r
 The plugin needs the engine, installed once with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.2.0
+uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.3.0
 ```
 
 The plugin never downloads anything by itself: Spokeshave uses the network only with consent.

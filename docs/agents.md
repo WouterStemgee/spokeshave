@@ -16,7 +16,7 @@ All of them run the same local engine. Nothing leaves your machine.
 Spokeshave is not on PyPI yet. Install it from this repository with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.2.0
+uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.3.0
 ```
 
 Check it works in a repository:
@@ -31,7 +31,7 @@ Install the engine once (the plugin never downloads it by itself), then add the 
 install the plugin:
 
 ```bash
-uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.2.0
+uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.3.0
 ```
 
 ```text
@@ -107,7 +107,7 @@ framework:
 ```yaml
 repos:
   - repo: https://github.com/WouterStemgee/spokeshave
-    rev: v0.2.0
+    rev: v0.3.0
     hooks:
       - id: spokeshave
 ```
