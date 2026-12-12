@@ -14,13 +14,8 @@ from functools import cache
 from importlib import resources
 from typing import Any
 
-from spokeshave.config import RELIABILITY_MODELS, SECURITY_MODELS
 from spokeshave.findings import Finding, Measure
 from spokeshave.security import severity_from_score
-
-# Listed in SPEC §9.3.2, without a published CWE mapping to build from yet.
-PLANNED_MODELS = ("pci-dss-4", "owasp-asvs-5", "owasp-asvs-4", "owasp-lcnc-top10")
-MODELS_OF = {"security": SECURITY_MODELS, "reliability": RELIABILITY_MODELS}
 
 
 @cache
@@ -78,14 +73,13 @@ def benchmark_score(cwes: Iterable[int], deployment: str, name: str = BENCHMARK)
 
 def scored(findings: Iterable[Finding], deployment: str) -> list[Finding]:
     """Security findings with the severity of their CWE benchmark score, before triage; findings
-    without a scored CWE keep the tool's severity (SPEC §9.3.3)."""
+    without a CWE in the catalog keep the tool's severity (SPEC §9.3.3)."""
     result = []
     for finding in findings:
-        score = (
-            None
-            if finding.rule in FIXED_SEVERITY_RULES
-            else benchmark_score(finding.cwe, deployment)
-        )
+        # Secrets keep their fixed severity; a tool's `information` result (an anti-pattern,
+        # SPEC §9.3.3) is not promoted by its CWE's score.
+        keep = finding.rule in FIXED_SEVERITY_RULES or finding.severity == "information"
+        score = None if keep else benchmark_score(finding.cwe, deployment)
         if score is None:
             result.append(finding)
             continue

@@ -1,8 +1,11 @@
 """Build the CWE-to-category data files of the security and reliability models (SPEC §9.3.2).
 
 The mappings come from views that MITRE publishes in the CWE catalog. A weakness that a view does
-not list takes the categories of its nearest listed ancestors (through ChildOf in the Research
-Concepts view, 1000), so specific CWEs that scanners report still get a category.
+not list takes the category of its nearest listed ancestor, so specific CWEs that scanners report
+still get one. Ancestors are found through the view's own ChildOf relations when it has them (ISO
+5055, view 1305), else through the Research Concepts view (1000): primary parents first, other
+parents only when the primary line finds nothing. When several ancestors at the same distance are
+listed, the one with the lowest CWE number decides, so an inherited CWE has one category.
 
 Usage (needs network access once, to download the catalog):
 
@@ -86,11 +89,17 @@ class Catalog:
         self.views = {item.get("ID"): item for item in root.iter(self.ns + "View")}
         self.groupings = {item.get("ID"): item for item in root.iter(self.ns + "Grouping")}
         self.weaknesses = {item.get("ID"): item for item in root.iter(self.ns + "Weakness")}
-        self.parents: dict[str, set[str]] = defaultdict(set)
+        # view -> weakness -> [(parent, primary)]
+        self.parents: dict[str, dict[str, list[tuple[str, bool]]]] = defaultdict(
+            lambda: defaultdict(list)
+        )
         for weakness_id, weakness in self.weaknesses.items():
             for relation in weakness.iter(self.ns + "Related_Weakness"):
-                if relation.get("Nature") == "ChildOf" and relation.get("View_ID") == RESEARCH_VIEW:
-                    self.parents[str(weakness_id)].add(str(relation.get("CWE_ID")))
+                if relation.get("Nature") == "ChildOf":
+                    view = str(relation.get("View_ID"))
+                    primary = relation.get("Ordinal") == "Primary"
+                    entry = (str(relation.get("CWE_ID")), primary)
+                    self.parents[view][str(weakness_id)].append(entry)
 
     def members(self, element: ET.Element, view: str) -> list[str]:
         return [
@@ -116,7 +125,7 @@ def build(catalog: Catalog, model: str) -> dict[str, object]:
         categories, direct = _from_weaknesses(catalog, view, how)
     mapping = {cwe: sorted(found) for cwe, found in direct.items()}
     for cwe in catalog.weaknesses:
-        if cwe not in mapping and (inherited := _inherited(catalog, str(cwe), direct)):
+        if cwe not in mapping and (inherited := _inherited(catalog, str(cwe), direct, view)):
             mapping[str(cwe)] = sorted(inherited)
     return {
         "model": model,
@@ -170,14 +179,38 @@ def _from_weaknesses(catalog: Catalog, view: str, how: str) -> Built:
     return categories, direct
 
 
-def _inherited(catalog: Catalog, cwe: str, direct: dict[str, set[str]]) -> set[str]:
-    """The categories of the nearest ancestors that the view lists."""
-    frontier = {cwe}
+def _inherited(catalog: Catalog, cwe: str, direct: dict[str, set[str]], view: str) -> set[str]:
+    """The categories of the nearest ancestor that the view lists."""
+    hierarchies = [view] if view and view != RESEARCH_VIEW and view in catalog.parents else []
+    for hierarchy in [*hierarchies, RESEARCH_VIEW]:
+        for primary_only in (True, False):
+            found = _nearest(catalog.parents[hierarchy], cwe, direct, primary_only=primary_only)
+            if found:
+                return found
+    return set()
+
+
+def _nearest(
+    parents: dict[str, list[tuple[str, bool]]],
+    cwe: str,
+    direct: dict[str, set[str]],
+    *,
+    primary_only: bool,
+) -> set[str]:
+    frontier, seen = {cwe}, {cwe}
     for _ in range(MAX_ANCESTRY):
-        frontier = {parent for node in frontier for parent in catalog.parents.get(node, ())}
-        found = {category for node in frontier for category in direct.get(node, ())}
-        if found or not frontier:
-            return found
+        frontier = {
+            parent
+            for node in frontier
+            for parent, primary in parents.get(node, ())
+            if primary or not primary_only
+        } - seen
+        seen |= frontier
+        listed = sorted((node for node in frontier if direct.get(node)), key=int)
+        if listed:
+            return set(direct[listed[0]])
+        if not frontier:
+            return set()
     return set()
 
 

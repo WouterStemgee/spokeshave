@@ -64,7 +64,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "docs", "CHANGELOG.md", "README.md", "LICENSE", "NOTICE"]
+include = ["src", "tests", "docs", "scripts", "CHANGELOG.md", "README.md", "LICENSE", "NOTICE"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/spokeshave"]

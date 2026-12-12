@@ -170,6 +170,9 @@ def findings_model_dict(result: ModelFindings) -> dict[str, Any]:
     return {
         "rating": result.rating,
         "open_findings": counts,
+        "model": result.model_name,
+        "model_source": result.model_source,
+        "categories": result.categories,
         "scanners": result.scanners,
         "notes": result.notes,
     }

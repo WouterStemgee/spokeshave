@@ -300,13 +300,13 @@
    "resource-management"
   ],
   "209": [
-   "error-handling"
+   "resource-management"
   ],
   "210": [
-   "error-handling"
+   "resource-management"
   ],
   "211": [
-   "error-handling"
+   "resource-management"
   ],
   "212": [
    "resource-management"
@@ -642,7 +642,6 @@
    "resource-management"
   ],
   "460": [
-   "error-handling",
    "resource-management"
   ],
   "466": [
@@ -775,13 +774,13 @@
    "resource-management"
   ],
   "535": [
-   "error-handling"
+   "resource-management"
   ],
   "536": [
-   "error-handling"
+   "resource-management"
   ],
   "537": [
-   "error-handling"
+   "resource-management"
   ],
   "538": [
    "resource-management"
@@ -811,7 +810,7 @@
    "resource-management"
   ],
   "550": [
-   "error-handling"
+   "resource-management"
   ],
   "552": [
    "resource-management"
@@ -1021,7 +1020,6 @@
    "resource-management"
   ],
   "770": [
-   "logic-and-data-flow",
    "resource-management"
   ],
   "771": [
@@ -1034,7 +1032,6 @@
    "resource-management"
   ],
   "774": [
-   "logic-and-data-flow",
    "resource-management"
   ],
   "775": [
@@ -1335,7 +1332,6 @@
    "resource-management"
   ],
   "1325": [
-   "logic-and-data-flow",
    "resource-management"
   ],
   "1329": [

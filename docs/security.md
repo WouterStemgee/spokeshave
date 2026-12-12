@@ -72,7 +72,8 @@ and blank lines.
 
 `spokeshave explain <rule>` shows a rule's definition and how to fix it.
 
-The severities above apply to findings whose CWE has no benchmark score (see below).
+The severities above are the rules' own. Security findings get the severity of their CWE benchmark
+score instead (see below); reliability findings keep them.
 
 A hard-coded credential is flagged only when all of these hold:
 
@@ -136,10 +137,16 @@ mapping exists to build them from.
 Before triage, a security finding's severity comes from the **CWE benchmark**: the average CVSS base
 score of the CVEs published in the five years before the model's release that carry the finding's
 CWE and the attack vector of `project.deployment`. With fewer than 20 such CVEs, the CVEs of the
-CWE's nearest ancestors count instead. `scripts/build_cwe_benchmark.py` builds it from NVD's
-yearly feeds: 158,000 CVEs for `spokeshave-2026`. Findings show the score as their measure
-(`cwe_benchmark_cvss`). Secrets are always `critical`. After triage, the Impact and Exploitability
-labels decide.
+CWE's nearest ancestors count instead; when no ancestor has enough, the next more exposed attack
+vector's score is used, so less exposure never means a higher severity. Every CWE in the catalog
+has a score. `scripts/build_cwe_benchmark.py` builds it from every yearly NVD feed: 159,768 CVEs
+published from 2021 to 2025 for `spokeshave-2026`, recorded with the feeds' timestamps in the data
+file. Findings show the score as their measure (`cwe_benchmark_cvss`).
+
+- Secrets are always `critical`, also after triage.
+- A tool's `information` result keeps that severity.
+- Reliability findings keep their rule's or tool's severity.
+- After triage, the Impact and Exploitability labels decide, and the measure is dropped.
 
 ## Rating
 
