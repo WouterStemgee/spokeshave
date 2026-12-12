@@ -2,7 +2,8 @@
 
 Fingerprints of these findings survive unrelated edits: they hash the rule, the path, the flagged
 line with its neighbours (whitespace normalised) and the ordinal of that context in the file
-(SPEC §10.3).
+(SPEC §10.3). For secrets, only the masked flagged line counts, so a published fingerprint cannot be
+used to guess the secret.
 """
 
 from __future__ import annotations
@@ -15,6 +16,9 @@ from dataclasses import dataclass, replace
 from spokeshave.findings import SEVERITIES, Finding, fingerprint, severity_rank
 
 FINDINGS_MODELS = ("security", "reliability")
+SECRET_RULE = "security/secret"
+# Rules whose flagged line holds a credential: their fingerprints never hash its value.
+SECRET_RULES = frozenset({SECRET_RULE, "security/spokeshave/hardcoded-credential"})
 OPEN_STATUSES = ("RAW", "REFINED", "WILL_FIX")
 _SPACE = re.compile(r"\s+")
 _LEVELS = {"error": "high", "warning": "medium", "note": "low", "none": "information"}
@@ -37,6 +41,18 @@ def context(lines: Sequence[str], line: int) -> str:
     return "\n".join(_SPACE.sub(" ", text).strip() for text in window)
 
 
+_VALUE = re.compile(r"""[=:'"`]""")
+_TOKEN = re.compile(r"[A-Za-z0-9+/_\-]{16,}")
+
+
+def masked(lines: Sequence[str], line: int) -> str:
+    """The flagged line without any value it may hold: only what precedes the first assignment
+    or quote, with long tokens removed (a line of key material keeps nothing)."""
+    text = lines[line - 1] if 0 < line <= len(lines) else ""
+    name = _VALUE.split(text, maxsplit=1)[0]
+    return _SPACE.sub(" ", _TOKEN.sub("…", name)).strip()
+
+
 @dataclass(frozen=True)
 class Located:
     """A raw result before it becomes a finding: rule, path and line."""
@@ -51,7 +67,9 @@ def fingerprints(results: Iterable[Located], lines_of: Mapping[str, Sequence[str
     seen: Counter[tuple[str, str, str]] = Counter()
     prints = []
     for result in results:
-        text = context(lines_of.get(result.path, ()), result.line)
+        lines = lines_of.get(result.path, ())
+        secret = result.rule in SECRET_RULES
+        text = masked(lines, result.line) if secret else context(lines, result.line)
         key = (_engine_neutral(result.rule), result.path, text)
         prints.append(fingerprint(*key, str(seen[key])))
         seen[key] += 1
@@ -64,29 +82,41 @@ def _engine_neutral(rule: str) -> str:
 
 
 def deduplicated(findings: Iterable[Finding]) -> list[Finding]:
-    """Merge findings of different tools that share a CWE and a start line in the same file;
-    the merged finding keeps the smallest fingerprint and the highest severity (SPEC §10.3)."""
-    merged: dict[tuple[str, int, int], Finding] = {}
+    """Merge findings of different tools that share a CWE and a start line in the same file
+    (SPEC §10.3). The merged finding keeps the smallest fingerprint, or the secret's when one of
+    them is a secret, and the highest severity; it lists every tool."""
+    merged: dict[tuple[str, int, int], int] = {}
     kept: list[Finding] = []
-    for finding in sorted(findings, key=lambda item: item.fingerprint):
+    ordered = sorted(findings, key=lambda item: (item.rule != SECRET_RULE, item.fingerprint))
+    for finding in ordered:
         keys = [(finding.location.path, finding.location.start_line, cwe) for cwe in finding.cwe]
-        existing = next((merged[key] for key in keys if key in merged), None)
-        if existing is None:
+        index = next(
+            (
+                merged[key]
+                for key in keys
+                if key in merged and finding.tool not in _tools(kept[merged[key]])
+            ),
+            None,
+        )
+        if index is None:
             kept.append(finding)
             for key in keys:
-                merged[key] = finding
+                merged.setdefault(key, len(kept) - 1)
             continue
-        index = kept.index(existing)
+        for key in keys:
+            merged.setdefault(key, index)
+        existing = kept[index]
         stronger = max(existing, finding, key=lambda item: severity_rank(item.severity))
-        combined = replace(
+        kept[index] = replace(
             existing,
             severity=stronger.severity,
-            tool=", ".join(sorted({*existing.tool.split(", "), finding.tool})),
+            tool=", ".join(sorted({*_tools(existing), finding.tool})),
         )
-        kept[index] = combined
-        for key in keys:
-            merged[key] = combined
     return kept
+
+
+def _tools(finding: Finding) -> set[str]:
+    return set(finding.tool.split(", "))
 
 
 RATING_TABLE: tuple[tuple[float, str, dict[str, int]], ...] = (
@@ -127,5 +157,6 @@ def _at_least(highest: dict[str, str], level: str) -> int:
 
 
 def above(severity: str, objective: str) -> bool:
-    """Whether a severity is above a maximum-severity objective."""
-    return SEVERITIES.index(severity) > SEVERITIES.index(objective)
+    """Whether a severity is above a maximum-severity objective; `none` allows nothing."""
+    ceiling = SEVERITIES.index(objective) if objective in SEVERITIES else -1
+    return SEVERITIES.index(severity) > ceiling

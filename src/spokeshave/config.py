@@ -160,7 +160,13 @@ class Config:
 def load_config(repo: Path, environ: Mapping[str, str] | None = None) -> Config:
     """Load, validate and merge configuration for a repository."""
     raw, source = _read_repository_config(repo)
-    merged = _merge(copy.deepcopy(DEFAULTS), _resolve_extends(repo, raw, depth=0))
+    repository = _resolve_extends(repo, raw, depth=0)
+    if repository.get("tools"):
+        raise ConfigError(
+            "[tools]: scanner paths come from the environment (SPOKESHAVE__TOOLS__<NAME>), "
+            "never from repository configuration, so a repository cannot choose what runs"
+        )
+    merged = _merge(copy.deepcopy(DEFAULTS), repository)
     _apply_environment(merged, os.environ if environ is None else environ)
     _check_architecture(merged["architecture"])
     return Config(merged, source)

@@ -40,7 +40,8 @@ def record_fixed(repo: Path, result: SystemResult) -> None:
         identity = git.author_identity(repo)
     except git.GitError:
         identity = "unknown"
-    reconcile(repo, result.findings, f"spokeshave ({identity})", ANALYSED_RULES)
+    analysed = tuple(prefix for model in result.models.values() for prefix in model.analysed)
+    reconcile(repo, result.findings, f"spokeshave ({identity})", ANALYSED_RULES + analysed)
 
 
 def triaged(repo: Path, result: SystemResult) -> list[Finding]:

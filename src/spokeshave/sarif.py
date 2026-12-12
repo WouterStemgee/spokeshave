@@ -2,8 +2,10 @@
 
 Results become findings with rule IDs `<model>/<engine>/<rule>`. A finding's message is the rule's
 own description, never the result message, which may quote matched source code (SPEC §16.5).
-Results outside the repository are dropped; results the tool marks as suppressed are imported as
-`ACCEPTED` with the tool's justification as remark.
+Results outside the repository are dropped (with a note); results that are not failures (`kind`
+other than `fail`, or `baselineState` `absent`) are skipped; results the tool marks as suppressed
+are imported as `ACCEPTED` with the tool's justification as remark. Malformed parts of a log are
+skipped, never fatal.
 """
 
 from __future__ import annotations
@@ -15,11 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 
 from spokeshave.findings import Finding, Location, quoted
 from spokeshave.security import Located, fingerprints, severity_from_level, severity_from_score
 
-_CWE = re.compile(r"cwe[-_/ :]*(\d+)", re.IGNORECASE)
+_CWE = re.compile(r"cwe[-_/ :]*(\d{1,7})(?!\d)", re.IGNORECASE)
 _ENGINE = re.compile(r"[^a-z0-9._-]+")
 _ENGINES = {"semgrep": "opengrep", "opengrep": "opengrep"}
 MESSAGE_LIMIT = 1000
@@ -43,8 +46,18 @@ class _Result:
     suppressed: str | None  # the justification, when the tool suppressed the result
 
 
+def read(path: Path) -> dict[str, Any]:
+    """Read and parse a SARIF file (UTF-8, with or without a byte order mark)."""
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise SarifError("not UTF-8") from error
+    return load(text)
+
+
 def load(text: str) -> dict[str, Any]:
     """Parse a SARIF document."""
+    text = text.removeprefix("\ufeff")
     try:
         data = json.loads(text)
     except (ValueError, RecursionError) as error:
@@ -62,17 +75,25 @@ def import_findings(
     model: str,
     repo: Path,
     lines_of: Callable[[str], Sequence[str] | None],
+    *,
+    notes: list[str] | None = None,
 ) -> list[Finding]:
     """Findings of one SARIF log for a model (`security` or `reliability`)."""
+    dropped: list[int] = []
     results = [
-        result for run in data["runs"] if isinstance(run, dict) for result in _run(run, model, repo)
+        result
+        for run in _list(data.get("runs"))
+        if isinstance(run, dict)
+        for result in _run(run, model, repo, dropped)
     ]
+    if dropped and notes is not None:
+        notes.append(f"skipped {len(dropped)} result(s) outside the repository or unreadable")
     texts = {result.path: list(lines_of(result.path) or ()) for result in results}
     prints = fingerprints((Located(r.rule, r.path, r.start) for r in results), texts)
     return [_finding(result, model, digest) for result, digest in zip(results, prints, strict=True)]
 
 
-def _run(run: Mapping[str, Any], model: str, repo: Path) -> Iterable[_Result]:
+def _run(run: Mapping[str, Any], model: str, repo: Path, dropped: list[int]) -> Iterable[_Result]:
     driver = _get(run, "tool", "driver")
     name = str(driver.get("name") or "sarif").lower()
     engine = next(
@@ -81,17 +102,28 @@ def _run(run: Mapping[str, Any], model: str, repo: Path) -> Iterable[_Result]:
     )
     rules = _rules(driver, run)
     base = _base_uris(run, repo)
-    for raw in run.get("results") or []:
-        if not isinstance(raw, dict):
+    for raw in _list(run.get("results")):
+        if not isinstance(raw, dict) or not _is_failure(raw):
             continue
-        result = _result(raw, rules, engine=engine, model=model, where=(repo, base))
-        if result is not None:
+        try:
+            result = _result(raw, rules, engine=engine, model=model, where=(repo, base))
+        except (ValueError, TypeError, AttributeError):
+            result = None
+        if result is None:
+            dropped.append(1)
+        else:
             yield result
+
+
+def _is_failure(raw: Mapping[str, Any]) -> bool:
+    """A result that reports a problem: not a pass, not inapplicable, not gone from the code."""
+    return raw.get("kind", "fail") == "fail" and raw.get("baselineState") != "absent"
 
 
 def _rules(driver: Mapping[str, Any], run: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     rules: dict[str, Mapping[str, Any]] = {}
-    components = [driver, *(_list(_get(run, "tool").get("extensions")))]
+    extensions = _list(_get(run, "tool").get("extensions"))
+    components = [driver, *(item for item in extensions if isinstance(item, dict))]
     for component in components:
         for rule in _list(component.get("rules")):
             if isinstance(rule, dict) and isinstance(rule.get("id"), str):
@@ -101,7 +133,7 @@ def _rules(driver: Mapping[str, Any], run: Mapping[str, Any]) -> dict[str, Mappi
 
 def _base_uris(run: Mapping[str, Any], repo: Path) -> dict[str, str]:
     bases: dict[str, str] = {}
-    for key, value in (run.get("originalUriBaseIds") or {}).items():
+    for key, value in _get(run, "originalUriBaseIds").items():
         uri = value.get("uri") if isinstance(value, dict) else None
         if isinstance(uri, str):
             bases[key] = uri
@@ -118,7 +150,7 @@ def _result(
     where: tuple[Path, dict[str, str]],
 ) -> _Result | None:
     rule_id = raw.get("ruleId") or _get(raw, "rule").get("id")
-    if not isinstance(rule_id, str) or not rule_id:
+    if not isinstance(rule_id, str) or not rule_id.strip("-. "):
         return None
     rule = rules.get(rule_id, {})
     location = _location(raw, *where)
@@ -159,21 +191,29 @@ def _location(
 
 
 def _repository_path(uri: str, base: str | None, repo: Path) -> str | None:
-    """A repository-relative path, or ``None`` for anything outside the repository."""
+    """A repository-relative path, or ``None`` for anything outside the repository. A relative
+    URI whose base lies outside the repository (a CI checkout path) is read as relative to the
+    repository root."""
     parsed = urlparse(uri)
     if parsed.scheme == "file":
-        absolute = Path(unquote(parsed.path))
+        absolute = Path(url2pathname(parsed.path))
     elif len(parsed.scheme) == 1 or uri.startswith("/"):  # a plain path, or a Windows drive
         absolute = Path(unquote(uri))
     elif parsed.scheme:
         return None
-    elif base and urlparse(base).scheme == "file":
-        absolute = Path(unquote(urlparse(base).path)) / unquote(uri)
     else:
-        relative = PurePosixPath(unquote(uri))
+        if base and urlparse(base).scheme == "file":
+            inside = _inside(Path(url2pathname(urlparse(base).path)) / unquote(uri), repo)
+            if inside is not None:
+                return inside
+        relative = PurePosixPath(unquote(uri).replace("\\", "/"))
         if relative.is_absolute() or ".." in relative.parts:
             return None
         return relative.as_posix().removeprefix("./")
+    return _inside(absolute, repo)
+
+
+def _inside(absolute: Path, repo: Path) -> str | None:
     try:
         # Resolve the directories, not the file: a scanner reading a tree of links reports the
         # link, and its path, not the link's target, names the file in the repository.
@@ -264,3 +304,98 @@ def _int(value: Any, default: int) -> int:
     return (
         value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else default
     )
+
+
+_RULE_KEYS = (
+    "id",
+    "name",
+    "shortDescription",
+    "fullDescription",
+    "help",
+    "relationships",
+    "defaultConfiguration",
+)
+_PROPERTY_KEYS = ("security-severity", "tags", "cwe", "precision")
+
+
+def sanitized(data: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of a SARIF log with what Spokeshave reads and nothing that may quote source code:
+    no result messages, snippets, code flows, fixes or fingerprints (SPEC §16.6)."""
+    runs = []
+    for run in _list(data.get("runs")):
+        if not isinstance(run, dict):
+            continue
+        tool = _get(run, "tool")
+        extensions = [item for item in _list(tool.get("extensions")) if isinstance(item, dict)]
+        bases = {
+            key: {"uri": value["uri"]}
+            for key, value in _get(run, "originalUriBaseIds").items()
+            if isinstance(value, dict) and isinstance(value.get("uri"), str)
+        }
+        runs.append(
+            {
+                "tool": {
+                    "driver": _component(_get(tool, "driver")),
+                    "extensions": [_component(item) for item in extensions],
+                },
+                "originalUriBaseIds": bases,
+                "results": [
+                    _result_copy(raw) for raw in _list(run.get("results")) if isinstance(raw, dict)
+                ],
+            }
+        )
+    return {"version": "2.1.0", "runs": runs}
+
+
+def _component(component: Mapping[str, Any]) -> dict[str, Any]:
+    rules = [
+        {
+            **{key: rule[key] for key in _RULE_KEYS if key in rule},
+            "properties": _properties(rule),
+        }
+        for rule in _list(component.get("rules"))
+        if isinstance(rule, dict)
+    ]
+    return {"name": str(component.get("name") or "sarif"), "rules": rules}
+
+
+def _properties(source: Mapping[str, Any]) -> dict[str, Any]:
+    properties = _get(source, "properties")
+    return {key: properties[key] for key in _PROPERTY_KEYS if key in properties}
+
+
+def _result_copy(raw: Mapping[str, Any]) -> dict[str, Any]:
+    copy: dict[str, Any] = {
+        key: raw[key] for key in ("ruleId", "level", "kind", "baselineState") if key in raw
+    }
+    if "rule" in raw:
+        copy["rule"] = {"id": _get(raw, "rule").get("id")}
+    locations = _list(raw.get("locations"))
+    if locations and isinstance(locations[0], dict):
+        physical = _get(locations[0], "physicalLocation")
+        artifact = _get(physical, "artifactLocation")
+        region = _get(physical, "region")
+        copy["locations"] = [
+            {
+                "physicalLocation": {
+                    "artifactLocation": {
+                        key: artifact[key] for key in ("uri", "uriBaseId") if key in artifact
+                    },
+                    "region": {
+                        key: region[key] for key in ("startLine", "endLine") if key in region
+                    },
+                }
+            }
+        ]
+    copy["properties"] = _properties(raw)
+    copy["taxa"] = [
+        {"id": taxon.get("id"), "toolComponent": {"name": _get(taxon, "toolComponent").get("name")}}
+        for taxon in _list(raw.get("taxa"))
+        if isinstance(taxon, dict)
+    ]
+    copy["suppressions"] = [
+        {key: item[key] for key in ("status", "justification", "kind") if key in item}
+        for item in _list(raw.get("suppressions"))
+        if isinstance(item, dict)
+    ]
+    return copy

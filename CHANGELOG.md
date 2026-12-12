@@ -24,6 +24,12 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
     in `guardrails_quality_check`.
   See `docs/security.md`.
 
+### Changed
+
+- **Breaking:** `[tools]` can no longer be set in repository configuration; give scanner paths in
+  the environment (`SPOKESHAVE__TOOLS__<NAME>`). A repository can no longer choose which program
+  Spokeshave runs.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

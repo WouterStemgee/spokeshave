@@ -68,14 +68,31 @@ class Rule:
             return False
         if not all(pattern.search(line) for pattern in self.requires):
             return False
-        secret = hit.groupdict().get("value")
+        groups = hit.groupdict()
+        if _REFERENCE_NAME.search(groups.get("suffix") or ""):
+            return False
+        secret = groups.get("value")
         return secret is None or _looks_secret(secret)
 
 
+# Names that hold where a credential lives or how it is used, not the credential itself.
+_REFERENCE_NAME = re.compile(
+    r"(?i)(?:url|uri|path|file|dir|name|header|pattern|regex|template|arn|id|field|label|"
+    r"length|type|env|var|prompt|hint|policy)s?$"
+)
+# Values that are a location, a pattern or a template rather than a credential.
+_REFERENCE_VALUE = re.compile(
+    r"^(?:[a-z][a-z0-9+.-]*://|arn:|~?/|\.{1,2}/|\^)|\$$|\{\{|\$\{|%s|\{\}|"
+    r"\.(?:html?|txt|json|ya?ml|pem|key|crt|env|toml|ini|cfg|conf)$",
+    re.IGNORECASE,
+)
+
+
 def _looks_secret(value: str) -> bool:
-    """A literal that could be a credential: not a placeholder, and not a plain word (it holds a
-    digit, or a symbol other than `-` and `_`), so labels and option names are left alone."""
-    if _PLACEHOLDER.match(value):
+    """A literal that could be a credential: not a placeholder, not a path, URL, pattern or
+    template, and not a plain word (it holds a digit, or a symbol other than `-` and `_`), so
+    labels and option names are left alone."""
+    if _PLACEHOLDER.match(value) or _REFERENCE_VALUE.search(value):
         return False
     return any(char.isdigit() for char in value) or any(
         not char.isalnum() and char not in "-_" for char in value
@@ -97,8 +114,9 @@ RULES: tuple[Rule, ...] = (
         "high",
         {
             ALL: _p(
-                r"(?i)(?:^|[\s{,(;]|['\"])[\w.]*(?:password|passwd|secret|api_?key|access_?key|"
-                r"auth_?token|private_?key|client_?secret)\w*['\"]?\s*(?::=|=|:)\s*['\"]"
+                r"(?i)(?:^|[\s{,(;$@]|['\"])[\w.]*(?:password|passwd|secret|api_?key|access_?key|"
+                r"auth_?token|private_?key|client_?secret)(?P<suffix>\w*)['\"]?"
+                r"(?:\s*:\s*&?'?\w*\s*[\w.<>\[\]?]+)?\s*(?::=|=|:)\s*['\"]"
                 r"(?P<value>[^'\"\s]{8,})['\"]"
             )
         },
@@ -137,6 +155,8 @@ RULES: tuple[Rule, ...] = (
             JVM: _p(r"\b(?:NoopHostnameVerifier|ALLOW_ALL_HOSTNAME_VERIFIER)\b"),
             ("csharp",): _p(r"ServerCertificate(?:Custom)?ValidationCallback\s*=.*=>\s*true"),
         },
+        # Imports, and comparisons that check for the insecure setting, are not the setting.
+        unless=_p(r"^\s*import\s", r"(?:==|!=|\bis\b(?:\s+not)?)\s*(?:ssl\.)?CERT_NONE"),
     ),
     Rule(
         "security",
@@ -150,7 +170,9 @@ RULES: tuple[Rule, ...] = (
                 r"\bos\.(?:system|popen)\(\s*(?:f['\"]|[^'\")\s][^)]*|['\"][^'\"]*['\"]\s*(?:\+|%|\.format))",
             ),
             SCRIPT: _p(
-                r"\bexec(?:Sync)?\(\s*(?:`[^`]*\$\{|[^'\"`)\s][^)]*\+|['\"][^'\"]*['\"]\s*\+)"
+                # `exec` of child_process; a regular expression's `.exec` is not a command.
+                r"(?:(?<![.\w])|(?<=child_process\.)|(?<=childProcess\.)|(?<=\bcp\.))"
+                r"exec(?:Sync)?\(\s*(?:`[^`]*\$\{|[^'\"`)\s][^)]*\+|['\"][^'\"]*['\"]\s*\+)"
             ),
             ("go",): _p(
                 r"exec\.Command\(\s*\"(?:sh|bash)\"\s*,\s*\"-c\"\s*,\s*(?:[^\")\s]|\"[^\"]*\"\s*\+)"
@@ -164,9 +186,15 @@ RULES: tuple[Rule, ...] = (
         (95,),
         "high",
         {
-            PYTHON: _p(r"(?<![.\w])(?:eval|exec)\(\s*[^)\s'\"]"),
-            SCRIPT: _p(r"(?<![.\w])eval\(\s*[^)\s'\"`]", r"\bnew\s+Function\("),
+            PYTHON: _p(r"(?<![.\w])(?<!def\s)(?:eval|exec)\(\s*[^)\s'\"]"),
+            SCRIPT: _p(r"(?<![.\w])(?<!function\s)eval\(\s*[^)\s'\"`]", r"\bnew\s+Function\("),
         },
+        # A method named eval or exec: a typed parameter, or a signature that opens a body.
+        unless=_p(
+            r"\b(?:eval|exec)\(\s*\w+\s*:\s*\w",
+            r"^\s*(?:(?:public|private|protected|static|async|override)\s+)*(?:eval|exec)"
+            r"\s*\([^)]*\)\s*(?::[^=;{]+)?\{\s*$",
+        ),
     ),
     Rule(
         "security",
@@ -201,7 +229,7 @@ RULES: tuple[Rule, ...] = (
             ),
             JVM: _p(r"\bnew\s+ObjectInputStream\("),
         },
-        unless=_p(r"SafeLoader|safe_load|CSafeLoader"),
+        unless=_p(r"SafeLoader|safe_load|CSafeLoader|BaseLoader"),
     ),
     Rule(
         "security",
@@ -210,6 +238,7 @@ RULES: tuple[Rule, ...] = (
         (489,),
         "medium",
         {PYTHON: _p(r"\.run\(.*\bdebug\s*=\s*True\b", r"^\s*DEBUG\s*=\s*True\b")},
+        unless=_p(r"\basyncio\.run\(|\bloop\.run"),  # asyncio's debug mode, not a web server's
     ),
     Rule(
         "reliability",
@@ -238,7 +267,7 @@ RULES: tuple[Rule, ...] = (
         (390,),
         "low",
         {
-            PYTHON: _p(r"^\s*except\b[^:]*:\s*pass\s*(?:#.*)?$"),
+            PYTHON: _p(r"^\s*except\b[^:]*:\s*pass\s*$"),  # a comment saying why clears it
             SCRIPT: _p(r"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}"),
         },
     ),

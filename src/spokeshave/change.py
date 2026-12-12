@@ -26,9 +26,8 @@ from spokeshave.findings import Finding
 from spokeshave.maintainability import MaintainabilityRatings, metric_value
 from spokeshave.model import UNIT_PROPERTIES, Model
 from spokeshave.rating import Risk, risk_category
-from spokeshave.scanners import SECRET_RULE
 from spokeshave.scope import Category
-from spokeshave.security import FINDINGS_MODELS, above
+from spokeshave.security import FINDINGS_MODELS, SECRET_RULE, above
 from spokeshave.units import Unit
 
 MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
@@ -198,7 +197,9 @@ def _check_findings_model(
     """Security or reliability findings the change introduced (SPEC §11.3, §11.4): the verdict
     fails on an introduced finding above the model's maximum severity, and always on a secret."""
     repo, config, change = context
-    introduced, fixed = findings_models.change_findings(repo, config, change, sides, model=model)
+    introduced, fixed = findings_models.change_findings(
+        repo, config, change, sides, model=model, content_of=_work_content(repo, change)
+    )
     result.findings += introduced
     result.resolved += fixed
     objective = str(config.get("objectives", f"{model}_max_severity"))
@@ -213,6 +214,15 @@ def _check_findings_model(
         detail = f"{len(introduced)} introduced finding(s), none above {objective}"
     status = "worsened" if introduced else "achieved"
     result.verdicts.append(Verdict(model, status, failed, detail))
+
+
+def _work_content(repo: Path, change: Change) -> Callable[[str], bytes | None] | None:
+    """The version of a file the check judges when it is not the working tree: the staged one,
+    or the one in the commit being pushed."""
+    if change.head is not None:
+        head = change.head
+        return lambda path: git.show_file(repo, head, path)
+    return _index_reader(repo) if change.staged else None
 
 
 def _check_architecture(

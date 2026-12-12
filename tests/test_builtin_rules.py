@@ -133,7 +133,68 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize(("rule", "language", "line", "flagged"), CASES)
+_CREDENTIAL = "security/spokeshave/hardcoded-credential"
+# Lines from the independent review: references to credentials are not credentials, and
+# credentials in PHP, Ruby and typed declarations are found.
+REVIEW_CASES = [
+    (_CREDENTIAL, "python", 'PASSWORD_RESET_URL = "/auth/password-reset"', False),
+    (_CREDENTIAL, "python", 'secret_name = "prod/payments/db"', False),
+    (_CREDENTIAL, "python", 'SECRET_ARN = "arn:aws:secretsmanager:eu-west-1:1:secret:x"', False),
+    (_CREDENTIAL, "python", 'WEBHOOK_SECRET_HEADER = "X-Hub-Signature-256"', False),
+    (_CREDENTIAL, "python", 'PASSWORD_PATTERN = "^(?=.*[A-Z]).{8,}$"', False),
+    (_CREDENTIAL, "python", 'private_key_path = "~/.ssh/id_rsa"', False),
+    (_CREDENTIAL, "python", 'password_template = "emails/reset.html"', False),
+    (_CREDENTIAL, "php", '$db_password = "S3cr3t!pass";', True),
+    (_CREDENTIAL, "ruby", '@api_key = "ak_9f8e7d6c5b4a"', True),
+    (_CREDENTIAL, "kotlin", 'val password: String = "S3cr3t!pass"', True),
+    (_CREDENTIAL, "typescript", 'const apiKey: string = "ak_9f8e7d6c5b4a";', True),
+    (_CREDENTIAL, "python", 'password: str = "S3cr3t!pass"', True),
+    (_CREDENTIAL, "rust", 'let api_key: &str = "ak_9f8e7d6c5b4a";', True),
+    ("security/spokeshave/code-injection", "python", "    def eval(self, batch):", False),
+    ("security/spokeshave/code-injection", "python", "    async def exec(self, query):", False),
+    ("security/spokeshave/code-injection", "typescript", "  eval(node: Node): number {", False),
+    (
+        "security/spokeshave/tls-verification-disabled",
+        "java",
+        "import org.apache.http.conn.ssl.NoopHostnameVerifier;",
+        False,
+    ),
+    (
+        "security/spokeshave/tls-verification-disabled",
+        "python",
+        "if ctx.verify_mode == ssl.CERT_NONE:",
+        False,
+    ),
+    (
+        "security/spokeshave/tls-verification-disabled",
+        "python",
+        "ctx.verify_mode = ssl.CERT_NONE",
+        True,
+    ),
+    (
+        "security/spokeshave/command-injection",
+        "javascript",
+        "const m = re.exec(prefix + line);",
+        False,
+    ),
+    ("security/spokeshave/command-injection", "javascript", "child_process.exec(`rm ${p}`);", True),
+    ("security/spokeshave/debug-enabled", "python", "asyncio.run(main(), debug=True)", False),
+    (
+        "security/spokeshave/unsafe-deserialization",
+        "python",
+        "yaml.load(f, Loader=yaml.BaseLoader)",
+        False,
+    ),
+    (
+        "reliability/spokeshave/swallowed-exception",
+        "python",
+        "except KeyError: pass  # absent is fine",
+        False,
+    ),
+]
+
+
+@pytest.mark.parametrize(("rule", "language", "line", "flagged"), CASES + REVIEW_CASES)
 def test_rule(rule: str, language: str, line: str, flagged: bool) -> None:
     assert RULES_BY_ID[rule].matches(language, line) is flagged
 

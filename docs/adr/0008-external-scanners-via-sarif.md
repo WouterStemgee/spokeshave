@@ -17,7 +17,7 @@ Most of these tools can emit [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sar
 
 We will integrate external scanners as optional adapters:
 
-1. An adapter knows how to detect the tool on `PATH` (or at a path in the `[tools]` table), the minimum version,
+1. An adapter knows how to detect the tool on `PATH` (or at a path in the `[tools]` table; amended in 0.4: from the environment only, never from repository configuration), the minimum version,
    how to run it read-only on a given set of files or lockfiles, and how to map its results.
 2. Spokeshave only runs tools that read source without loading code, plugins or executable
    configuration from the repository and without network access. Tools that would execute
