@@ -8,6 +8,8 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
 ### Added
 
 - Reports and trends (milestone M6):
@@ -199,7 +201,8 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 - Project foundation: specification (`docs/SPEC.md`), architecture decision records, roadmap,
   community health files, CI, and the `spokeshave` package skeleton with a `--version` command.
 
-[Unreleased]: https://github.com/WouterStemgee/spokeshave/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/WouterStemgee/spokeshave/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/WouterStemgee/spokeshave/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/WouterStemgee/spokeshave/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/WouterStemgee/spokeshave/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/WouterStemgee/spokeshave/compare/v0.2.0...v0.3.0
