@@ -87,6 +87,10 @@ def test_tools_are_listed_with_schemas(git_repo: GitRepo) -> None:
         "maintainability_get_findings",
         "get_finding",
         "update_finding",
+        "architecture_get_internal",
+        "architecture_get_external_deps",
+        "architecture_get_worst_dirs",
+        "architecture_get_findings",
     ]
     assert all(tool["inputSchema"]["type"] == "object" for tool in tools)
 

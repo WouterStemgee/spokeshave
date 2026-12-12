@@ -96,7 +96,7 @@ def entanglement(lines: Mapping[Line, int]) -> Entanglement:
     remaining = dict(lines)
     violations: list[Violation] = []
     while True:
-        on_cycle = _lines_on_cycles(remaining)
+        on_cycle = lines_on_cycles(remaining)
         if not on_cycle:
             break
         source, target = min(on_cycle, key=lambda line: (remaining[line], line[0], line[1]))
@@ -110,7 +110,7 @@ def entanglement(lines: Mapping[Line, int]) -> Entanglement:
     return Entanglement(dict(lines), tuple(violations))
 
 
-def _lines_on_cycles(lines: Mapping[Line, int]) -> list[Line]:
+def lines_on_cycles(lines: Mapping[Line, int]) -> list[Line]:
     """Lines whose target can reach their source again."""
     successors: dict[str, set[str]] = defaultdict(set)
     for source, target in lines:

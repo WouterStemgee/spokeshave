@@ -13,6 +13,7 @@ from spokeshave.config import Config, load_config
 from spokeshave.findings import Finding
 from spokeshave.languages import language_for
 from spokeshave.mcp import Tool, ToolError
+from spokeshave.mcp_architecture import architecture_tools
 from spokeshave.model import Model, load_model
 from spokeshave.queries import (
     component_ratings,
@@ -82,6 +83,7 @@ def tools_for(repo: Path, client: Callable[[], str] = lambda: "mcp") -> list[Too
         _findings_tool(context),
         _get_finding_tool(context),
         _update_finding_tool(context),
+        *architecture_tools(repo),
     ]
 
 

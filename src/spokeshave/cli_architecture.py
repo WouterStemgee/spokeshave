@@ -8,18 +8,20 @@ import io
 import json
 import sys
 from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from spokeshave.analysis import (
     Snapshot,
-    analyse_sources,
-    corrections,
-    scope_rules,
-    working_tree_sources,
 )
+from spokeshave.architecture import external_view, internal_view, worst_view
+from spokeshave.architecture_rules import findings_view
 from spokeshave.components import communication_lines
-from spokeshave.config import load_config
+from spokeshave.config import Config, load_config
 from spokeshave.dependencies import DependencyGraph
 from spokeshave.model import load_model
+from spokeshave.report import star_text
+from spokeshave.system import analyse_architecture, architecture_rules_of, working_snapshot
 
 EXIT_OK = 0
 
@@ -38,30 +40,70 @@ def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
         default="module",
         help="modules, or top-level components with their communication lines",
     )
+    internal = views.add_parser(
+        "internal", help="the subcomponents of a directory and the dependencies among them"
+    )
+    internal.add_argument("path", nargs="?", help="directory (default: the top-level components)")
+    deps = views.add_parser("deps", help="dependencies across the boundary of a file or directory")
+    deps.add_argument("path")
+    deps.add_argument("--direction", choices=("incoming", "outgoing", "all"), default="all")
+    worst = views.add_parser("worst", help="components ranked by structure rating, worst first")
+    worst.add_argument("--path", help="only components in this directory")
+    worst.add_argument("--min-volume", type=float, default=1.0, help="minimum share of LOC, in %%")
+    worst.add_argument("--count", type=int, default=10)
+    worst.add_argument("--format", choices=("text", "json"), default="text")
+    findings = views.add_parser("findings", help="undesirable and cyclic dependencies")
+    findings.add_argument("--path", help="only dependencies with an end in this path")
+    findings.add_argument("--limit", type=int, default=25)
 
 
 def run(args: argparse.Namespace) -> int:
     """Run an `architecture` subcommand."""
-    snapshot = _snapshot(args)
+    repo = args.repo.resolve()
+    config = load_config(repo)
+    snapshot = _snapshot(repo, config)
     if args.view == "graph":
         sys.stdout.write(_RENDERERS[args.format](snapshot, args.level))
+        return EXIT_OK
+    if args.view == "findings":
+        rules = architecture_rules_of(config)
+        view = findings_view(
+            snapshot.graph(), rules, snapshot.component_of, path=args.path, limit=args.limit
+        )
+        return _print_json(view)
+    result = analyse_architecture(repo, config, snapshot)
+    if args.view == "internal":
+        return _print_json(internal_view(result, snapshot.graph(), args.path))
+    if args.view == "deps":
+        return _print_json(external_view(result, snapshot.graph(), args.path, args.direction))
+    view = worst_view(result, args.path, args.min_volume, args.count)
+    if args.format == "json":
+        return _print_json(view)
+    sys.stdout.write(_worst_text(view))
     return EXIT_OK
 
 
-def _snapshot(args: argparse.Namespace) -> Snapshot:
-    repo = args.repo.resolve()
-    config = load_config(repo)
+def _print_json(data: object) -> int:
+    print(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False))
+    return EXIT_OK
+
+
+def _worst_text(view: dict[str, Any]) -> str:
+    rows = view["components"]
+    lines = ["structure  architecture  LOC      component"]
+    for row in rows:
+        lines.append(
+            f"{star_text(row['structure']):<10} {star_text(row['architecture']):<13} "
+            f"{row['loc']:<8} {row['path']}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _snapshot(repo: Path, config: Config) -> Snapshot:
     model = load_model(
         str(config.get("model", "name")), dict(config.get("model", "thresholds")) or None
     )
-    depth = int(config.get("maintainability", "component_depth"))
-    return analyse_sources(
-        working_tree_sources(repo),
-        scope_rules(config),
-        model,
-        depth,
-        corrections=corrections(config),
-    )
+    return working_snapshot(repo, config, model)
 
 
 def _rows(snapshot: Snapshot, level: str) -> list[tuple[str, str, str, int, bool]]:

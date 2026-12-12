@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-from spokeshave import __version__, git
+from spokeshave import __version__, architecture, architecture_rules, git, history
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
@@ -20,6 +20,7 @@ from spokeshave.analysis import (
     unit_findings,
     working_tree_sources,
 )
+from spokeshave.architecture import ArchitectureResult, Settings
 from spokeshave.config import Config
 from spokeshave.findings import SCHEMA_VERSION, Finding
 from spokeshave.maintainability import MaintainabilityRatings
@@ -37,6 +38,7 @@ class SystemResult:
     revision: str | None
     ratings: MaintainabilityRatings
     findings: list[Finding]
+    architecture: ArchitectureResult | None = None
 
     @property
     def production_loc(self) -> int:
@@ -48,27 +50,62 @@ class SystemResult:
         return PERCENT * self.snapshot.loc_of(Category.TEST) / production if production else None
 
 
-def analyse_repository(repo: Path, config: Config, model: Model) -> SystemResult:
-    """Analyse every file of the working tree."""
-    depth = int(config.get("maintainability", "component_depth"))
-    snapshot = analyse_sources(
+def working_snapshot(repo: Path, config: Config, model: Model) -> Snapshot:
+    """The analysis of every file of the working tree."""
+    return analyse_sources(
         working_tree_sources(repo),
         scope_rules(config),
         model,
-        depth,
+        int(config.get("maintainability", "component_depth")),
         corrections=corrections(config),
     )
+
+
+def architecture_rules_of(config: Config) -> list[architecture_rules.Rule]:
+    """The configured architecture rules and layers."""
+    return architecture_rules.rules_from(
+        config.get("architecture", "rules"), config.get("architecture", "layers")
+    )
+
+
+def analyse_repository(repo: Path, config: Config, model: Model) -> SystemResult:
+    """Analyse every file of the working tree."""
+    snapshot = working_snapshot(repo, config, model)
+    rules = architecture_rules_of(config)
     findings = [
         *unit_findings(snapshot),
         *duplication_findings(snapshot),
         *module_coupling_findings(snapshot),
         *independence_findings(snapshot),
         *entanglement_findings(snapshot),
+        *architecture_rules.findings(snapshot.graph(), rules, snapshot.component_of),
     ]
     findings.sort(
         key=lambda f: (-(f.weight or 0.0), f.location.path, f.location.start_line, f.rule)
     )
-    return SystemResult(snapshot, git.head(repo), snapshot.ratings(), findings)
+    structure = analyse_architecture(repo, config, snapshot)
+    return SystemResult(snapshot, git.head(repo), snapshot.ratings(), findings, structure)
+
+
+def architecture_settings(config: Config) -> Settings:
+    """The architecture model's settings from configuration."""
+    return Settings(
+        roots=tuple(
+            PurePosixPath(root).as_posix() for root in config.get("project", "source_roots")
+        ),
+        utility=tuple(config.get("architecture", "utility")),
+        process_metrics=bool(config.get("architecture", "process_metrics")),
+        history_months=int(config.get("architecture", "history_months")),
+    )
+
+
+def analyse_architecture(repo: Path, config: Config, snapshot: Snapshot) -> ArchitectureResult:
+    """The architecture model of a snapshot of the working tree (SPEC §9.2)."""
+    settings = architecture_settings(config)
+    commits = history.commits(repo, settings.history_months) if settings.process_metrics else None
+    return architecture.analyse(
+        snapshot.graph(), snapshot.module_loc(), snapshot.model, settings, commits=commits
+    )
 
 
 def ratings_dict(result: SystemResult) -> dict[str, Any]:
@@ -89,6 +126,18 @@ def ratings_dict(result: SystemResult) -> dict[str, Any]:
             "by_language": dict(result.snapshot.volume().loc_by_language),
         },
         "test_code_ratio": result.test_code_ratio,
+        "architecture": architecture_dict(result.architecture),
+    }
+
+
+def architecture_dict(result: ArchitectureResult | None) -> dict[str, Any] | None:
+    """The architecture rating and the top-level components' ratings."""
+    if result is None:
+        return None
+    return {
+        "rating": result.system,
+        "process_metrics": result.process_metrics,
+        "components": [architecture.ratings_of(component) for component in result.top_level()],
     }
 
 
@@ -112,6 +161,24 @@ def _not_measured(result: SystemResult) -> list[str]:
 
 def render_ratings_text(result: SystemResult) -> str:
     """Ratings for humans."""
+    return _maintainability_text(result) + _architecture_text(result.architecture)
+
+
+def _architecture_text(result: ArchitectureResult | None) -> str:
+    if result is None:
+        return ""
+    lines = ["", f"Architecture: {star_text(result.system)}"]
+    if not result.process_metrics:
+        lines.append("  (process metrics off)")
+    lines += [
+        f"  {component.path:<40} {star_text(component.architecture)}  {component.loc} LOC"
+        + ("  utility" if component.utility else "")
+        for component in result.top_level()
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _maintainability_text(result: SystemResult) -> str:
     ratings = result.ratings
     lines = [
         f"Maintainability: {star_text(ratings.overall)}   model {result.snapshot.model.label}",

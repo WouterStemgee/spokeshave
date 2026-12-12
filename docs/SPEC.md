@@ -541,6 +541,12 @@ Graph properties use `CODE_CALL` and `INTERFACE_CALL` edges; data coupling uses 
 | **Knowledge distribution** | component | authors with significant contributions (≥ 5% of the component's changed lines in the period) per 1,000 LOC | higher | ≥ 0.26 |
 | **Component freshness** | component | changed LOC in the period, annualised, as a percentage of the component's LOC | higher | ≥ 26% |
 
+The far end of an external edge is the component of its other module just below the lowest common
+ancestor of the two ends; when that module sits directly in the common ancestor, the far end is an
+ancestor and does not count for adjacency. Changed lines in the history period are the added plus
+deleted lines that `git log --numstat` reports. Data coupling is `not measured` until data stores
+are detected ([§9.2.3](#923-data-stores)).
+
 The 4-star limits are those of the published architecture quality guidance ([§21](#21-references));
 the other rating points are derived as in [§9.1.8](#918-ratings) and interpolated as in
 [§9.6.1](#961-rating-scale-and-interpolation): code breakdown, component coupling and component
@@ -577,8 +583,8 @@ For each component:
 
 A component's own ratings are measured on the component as a whole (its external edges, its
 files). When it has subcomponents, its **internal** rating is the mean of its children's ratings
-weighted by their LOC, and its rating is the mean of its own and its internal rating. Applied
-bottom-up, this gives for each component:
+weighted by their LOC, and its rating is the mean of its own and its internal rating. This is
+applied per property, bottom-up, and gives for each component:
 
 - each **sub-characteristic rating**: the arithmetic mean of its available properties, aggregated
   over children as above;

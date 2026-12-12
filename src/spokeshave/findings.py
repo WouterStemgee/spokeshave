@@ -84,6 +84,22 @@ RULES: dict[str, Rule] = {
             "Break the cycle by moving the shared code to a component both can use, or invert "
             "the dependency through an interface owned by the depending component.",
         ),
+        Rule(
+            "architecture/undesirable-dependency",
+            "architecture",
+            "Undesirable dependency",
+            "A dependency that an architecture rule or layer in spokeshave.toml forbids.",
+            "Route the call through the component the rule allows, or move the code to the side "
+            "of the boundary where it belongs. If the rule is out of date, change the rule.",
+        ),
+        Rule(
+            "architecture/cyclic-dependency",
+            "architecture",
+            "Cyclic dependency",
+            "A dependency between top-level components that is part of a cycle.",
+            "Find the lightest dependency in the cycle and remove it: move the code it needs, or "
+            "invert it through an interface owned by the depending component.",
+        ),
     )
 }
 

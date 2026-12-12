@@ -38,3 +38,24 @@ modifiability = ["duplication", "unit_complexity", "module_coupling"]
 testability = ["unit_complexity", "component_independence"]
 modularity = ["module_coupling", "component_entanglement", "component_independence"]
 reusability = ["unit_size", "unit_interfacing"]
+
+# Architecture properties (SPEC §9.2.4): the 4-star limit and how the value is rated (SPEC §9.6.1).
+#   lower-count: "lower is better" count, maximum 2 × the 2-star value
+#   lower-percent / higher-percent: percentages ("higher" rated on the complement)
+#   higher-unbounded: "higher is better" values that can exceed 100
+[architecture.four_star]
+code_breakdown = { limit = 10, kind = "lower-count" }
+component_coupling = { limit = 42, kind = "lower-count" }
+component_adjacency = { limit = 6, kind = "lower-count" }
+component_cohesion = { limit = 70.0, kind = "higher-percent" }
+communication_centralization = { limit = 47.0, kind = "higher-percent" }
+bounded_evolution = { limit = 16.0, kind = "lower-percent" }
+knowledge_distribution = { limit = 0.26, kind = "higher-unbounded" }
+component_freshness = { limit = 26.0, kind = "higher-unbounded" }
+
+[architecture.sub_characteristics]
+structure = ["code_breakdown", "component_cohesion", "communication_centralization"]
+communication = ["component_coupling", "component_adjacency", "communication_centralization", "data_coupling", "bounded_evolution"]
+data_access = ["component_coupling", "component_adjacency", "communication_centralization", "data_coupling"]
+evolution = ["code_breakdown", "component_coupling", "component_adjacency", "component_cohesion", "bounded_evolution", "knowledge_distribution", "component_freshness"]
+knowledge = ["knowledge_distribution", "component_freshness"]

@@ -119,6 +119,11 @@ def resolve_base_ref(repo: Path, configured: str | None) -> str | None:
     return next((ref for ref in candidates if rev_exists(repo, ref)), None)
 
 
+def log(repo: Path, *args: str) -> str:
+    """The output of `git log` with the given arguments."""
+    return _text(repo, "log", *args)
+
+
 def empty_tree(repo: Path) -> str:
     """The id of the empty tree in this repository's hash algorithm."""
     return _git(repo, "hash-object", "-t", "tree", "--stdin", stdin=b"").decode().strip()

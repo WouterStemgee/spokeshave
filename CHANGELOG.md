@@ -21,6 +21,21 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
     with their findings and ratings;
   - module coupling in the change check (`introduced`, `worsened`, `improved`, `fixed`).
   Languages without a resolver are reported as `partial`.
+- Architecture model (milestone M3, part 2):
+  - every directory with production modules is a component, with utility components
+    (`architecture.utility`);
+  - the graph properties: code breakdown, component coupling, adjacency, cohesion and
+    communication centralization;
+  - the process properties from git history: bounded evolution, knowledge distribution and
+    component freshness. Authors stay opaque; `architecture.process_metrics = false` turns them off;
+  - sub-characteristic, architecture and structure ratings per component, and the system's
+    architecture rating;
+  - `architecture.rules` and `architecture.layers`, with undesirable-dependency and
+    cyclic-dependency findings;
+  - `spokeshave architecture internal|deps|worst|findings`, architecture ratings in
+    `spokeshave ratings`, and the MCP tools `architecture_get_internal`,
+    `architecture_get_external_deps`, `architecture_get_worst_dirs` and
+    `architecture_get_findings`.
 
 ### Changed
 
