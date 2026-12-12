@@ -994,7 +994,7 @@ the old fingerprint to the new one.
 | `WILL_FIX` | Real; will be fixed. | all except open-source health |
 | `ACCEPTED` | Real; the residual risk is accepted (maintainability: deliberately left as is), with evidence. | all except open-source health |
 | `FALSE_POSITIVE` | Not a real problem, with evidence. | security, reliability |
-| `FIXED` | No longer detected at the current revision. Set by Spokeshave only. | all except open-source health |
+| `FIXED` | No longer detected at the current revision. Set by Spokeshave only: `spokeshave analyze`, `spokeshave triage` and `update_finding` record it for triaged findings of the analysed models that are gone. Read-only commands and tools never write the ledger. | all except open-source health |
 
 Open-source health findings have no status: decisions about dependencies live in handovers and
 `open_source.exclude` entries with reasons.
@@ -1213,6 +1213,10 @@ every result says which revision and whether uncommitted changes were included.
 The repository ships one plugin directory that installs as a Claude Code plugin and as a Codex
 plugin, and as plain skills for other agents (`npx skills add`). It contains the hooks
 ([§12.2](#122-events-and-behaviour)), the MCP server definition, and the skills and agents below.
+The plugin runs an installed engine and never downloads one by itself: installing the engine is an
+explicit step, and its hooks fall back only to an engine already in uv's cache unless the user opts
+in to downloads ([§16](#16-security-and-privacy)). Its triage ledger is never read or written
+through a symbolic link.
 Skills ask only at real decision points and otherwise take the conservative default, which they
 record in their report.
 

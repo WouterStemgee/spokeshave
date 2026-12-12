@@ -15,7 +15,7 @@ from spokeshave.config import load_config
 from spokeshave.hooks import EVENTS, RUNTIMES, run_hook
 from spokeshave.mcp import repository_server, serve
 from spokeshave.model import load_model
-from spokeshave.queries import triaged
+from spokeshave.queries import record_fixed, triaged
 from spokeshave.system import analyse_repository
 from spokeshave.triage import LABELS, Decision, TriageError, now, record
 
@@ -89,10 +89,9 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     repo = _repo(args)
     config = load_config(repo)
     model = load_model(str(config.get("model", "name")), config.get("model", "thresholds") or None)
-    findings = {
-        finding.fingerprint: finding
-        for finding in triaged(repo, analyse_repository(repo, config, model))
-    }
+    result = analyse_repository(repo, config, model)
+    record_fixed(repo, result)
+    findings = {finding.fingerprint: finding for finding in triaged(repo, result)}
     finding = findings.get(args.finding_id)
     if finding is None:
         raise CommandError(f"no current finding with id {args.finding_id}")

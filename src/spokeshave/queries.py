@@ -16,13 +16,24 @@ from spokeshave.analysis import (
     scope_rules,
     source_lines,
 )
-from spokeshave.change import Change, compare, detect_change
+from spokeshave.change import Change, compare
 from spokeshave.config import Config
 from spokeshave.findings import Finding
 from spokeshave.maintainability import MaintainabilityRatings, rate_volume
 from spokeshave.model import Model
 from spokeshave.system import SystemResult
-from spokeshave.triage import apply, inline_acceptance, read
+from spokeshave.triage import apply, inline_acceptance, read, reconcile
+
+ANALYSED_MODELS = ("maintainability",)  # the models whose findings this version detects
+
+
+def record_fixed(repo: Path, result: SystemResult) -> None:
+    """Record `FIXED` for triaged findings that the analysis no longer detects (SPEC §10.4)."""
+    try:
+        identity = git.author_identity(repo)
+    except git.GitError:
+        identity = "unknown"
+    reconcile(repo, result.findings, f"spokeshave ({identity})", ANALYSED_MODELS)
 
 
 def triaged(repo: Path, result: SystemResult) -> list[Finding]:
@@ -92,10 +103,11 @@ def guardrails_check(
     repo: Path, config: Config, model: Model, path: str, *, content: str
 ) -> GuardrailResult:
     """Judge one file's proposed content against the same file at the base revision."""
-    probe = detect_change(repo, config.get("project", "base") or None, staged=False)
+    base_ref = git.resolve_base_ref(repo, config.get("project", "base") or None)
+    base_commit = git.merge_base(repo, base_ref) if base_ref else None
     rules = scope_rules(config)
     depth = int(config.get("maintainability", "component_depth"))
-    base_sources = revision_sources(repo, probe.base) if probe.base else {}
+    base_sources = revision_sources(repo, base_commit) if base_commit else {}
     old = base_sources.get(path)
     work_sources = {**base_sources, path: content.encode("utf-8")}
     base = analyse_sources(base_sources, rules, model, depth)
@@ -103,15 +115,20 @@ def guardrails_check(
     status = "modified" if old is not None else "added"
     lines = changed_lines(old.decode("utf-8", "replace"), content) if old is not None else None
     change = Change(
-        probe.base_ref,
-        probe.base,
+        base_ref,
+        base_commit,
         (git.FileChange(status, path, path if old else None),),
         {path: lines},
     )
     worse = compare(change, base, work).worse
-    return GuardrailResult(
-        path, probe.base, [finding for finding in worse if finding.location.path == path]
-    )
+    return GuardrailResult(path, base_commit, [f for f in worse if _involves(f, path)])
+
+
+def _involves(finding: Finding, path: str) -> bool:
+    """Whether a finding is in the file, also when it is anchored elsewhere (a clone class
+    anchored at an earlier file lists this one as a related location)."""
+    locations = (finding.location, *finding.related)
+    return any(location.path == path for location in locations)
 
 
 def changed_lines(old: str, new: str) -> set[int]:

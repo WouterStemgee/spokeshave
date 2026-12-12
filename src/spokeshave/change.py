@@ -27,6 +27,8 @@ from spokeshave.rating import risk_category
 from spokeshave.scope import Category
 from spokeshave.units import Unit
 
+MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
+AVAILABLE_MODELS = ("maintainability",)
 GROWTH = 1.25
 SIMILARITY = 0.7
 MAINTAINABILITY_PROPERTIES = (*UNIT_PROPERTIES, "duplication")
@@ -154,9 +156,15 @@ def run_check(
     *,
     models: tuple[str, ...] = ("maintainability",),
 ) -> CheckResult:
-    """Run the change check for the requested models; this version measures maintainability."""
+    """Run the change check for the requested models; this version measures maintainability.
+    Requested models that are not available yet are listed in the notes as not run."""
+    notes = [
+        f"not run: {name} arrives in a later release"
+        for name in models
+        if name not in AVAILABLE_MODELS
+    ]
     if "maintainability" not in models:
-        return CheckResult(change, model.label, [], [], [], [], {})
+        return CheckResult(change, model.label, [], [], [], [], {}, notes)
     base, work = snapshots(repo, change, config, model)
     comparison = compare(change, base, work, include_tests=bool(config.get("scope", "check_tests")))
     ratings = _ratings(change, base, work)
@@ -168,6 +176,7 @@ def run_check(
         resolved=comparison.better,
         verdicts=[_maintainability_verdict(ratings, config)],
         ratings=_ratings_table(ratings),
+        notes=notes,
     )
 
 

@@ -119,6 +119,11 @@ def resolve_base_ref(repo: Path, configured: str | None) -> str | None:
     return next((ref for ref in candidates if rev_exists(repo, ref)), None)
 
 
+def empty_tree(repo: Path) -> str:
+    """The id of the empty tree in this repository's hash algorithm."""
+    return _git(repo, "hash-object", "-t", "tree", "--stdin", stdin=b"").decode().strip()
+
+
 def merge_base(repo: Path, ref: str, tip: str = "HEAD") -> str | None:
     """Return the merge base of ``tip`` (default ``HEAD``) and ``ref``, or ``None``."""
     if head(repo) is None:

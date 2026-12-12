@@ -9,11 +9,11 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from spokeshave import __version__, cli_agent, git, report
-from spokeshave.change import CheckResult, detect_change, run_check
+from spokeshave.change import MODELS, CheckResult, detect_change, run_check
 from spokeshave.config import Config, ConfigError, load_config
 from spokeshave.findings import RULES, Finding, severity_rank
 from spokeshave.model import Model, ModelError, load_model
-from spokeshave.queries import triaged
+from spokeshave.queries import record_fixed, triaged
 from spokeshave.setup import add_agent_instructions, diagnose, initialise
 from spokeshave.system import (
     analyse_repository,
@@ -22,14 +22,12 @@ from spokeshave.system import (
     render_system_text,
     system_json,
 )
-from spokeshave.triage import history, read
+from spokeshave.triage import history, quoted_decision, read
 
 EXIT_OK = 0
 EXIT_FAIL_ON = 1
 EXIT_USAGE = 2
 EXIT_INTERNAL = 3
-MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
-AVAILABLE_MODELS = ("maintainability",)
 
 
 class UsageError(Exception):
@@ -147,11 +145,6 @@ def _cmd_check(args: argparse.Namespace) -> int:
         repo, args.base or config.get("project", "base") or None, staged=args.staged
     )
     result = run_check(repo, config, _model(config), change, models=tuple(models))
-    result.notes += [
-        f"not run: {name} arrives in a later release"
-        for name in models
-        if name not in AVAILABLE_MODELS
-    ]
     limit = _limit(args, config)
     print(_render_check(result, args.format, limit), end="")
     if args.out:
@@ -225,6 +218,7 @@ def _condition_holds(condition: str, result: CheckResult) -> bool:
 def _cmd_analyze(args: argparse.Namespace) -> int:
     repo, config = _repository(args)
     result = analyse_repository(repo, config, _model(config))
+    record_fixed(repo, result)
     target = repo / ".spokeshave" / "reports" / "latest.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(system_json(result), encoding="utf-8")
@@ -246,8 +240,8 @@ def _cmd_ratings(args: argparse.Namespace) -> int:
 def _cmd_findings(args: argparse.Namespace) -> int:
     repo, config = _repository(args)
     if args.history:
-        trail = [decision.__dict__ for decision in history(read(repo), args.history)]
-        print(json.dumps(trail, indent=2, sort_keys=True))
+        trail = [quoted_decision(decision) for decision in history(read(repo), args.history)]
+        print(json.dumps(trail, indent=2, sort_keys=True, ensure_ascii=False))
         return EXIT_OK
     findings = _selected_findings(
         args, triaged(repo, analyse_repository(repo, config, _model(config)))

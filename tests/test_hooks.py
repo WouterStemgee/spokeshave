@@ -253,3 +253,29 @@ def test_pre_push_under_the_pre_commit_framework_reads_its_refs(repo: Path) -> N
     )
 
     assert "complicated" in output
+
+
+def test_stop_checks_session_edits_without_a_base_branch(tmp_path: Path) -> None:
+    from conftest import commit, git  # noqa: PLC0415
+
+    repo = tmp_path / "solo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "trunk")
+    write(repo, {"app.py": "def ok():\n    return 1\n"})
+    commit(repo, "first")
+    _hook("session-start", repo)
+    write(repo, {"app.py": COMPLEX})
+
+    assert _hook("stop", repo)["decision"] == "block"
+
+
+def test_stop_checks_session_edits_in_a_repository_without_commits(tmp_path: Path) -> None:
+    from conftest import git  # noqa: PLC0415
+
+    repo = tmp_path / "unborn"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    _hook("session-start", repo)
+    write(repo, {"app.py": COMPLEX})
+
+    assert _hook("stop", repo)["decision"] == "block"

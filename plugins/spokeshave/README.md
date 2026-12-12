@@ -9,19 +9,20 @@ This plugin connects your coding agent to [Spokeshave](../../README.md), which r
   `maintainability_get_findings`, `get_finding` and `update_finding`.
 - **Skills.** `setup`, `change-feedback`, `diagnose` and `autofix`.
 
-The plugin runs the engine of its own version:
-
-- **Hooks** use an installed `spokeshave` when its version matches the plugin's, and otherwise
-  run that version through `uvx`.
-- **The MCP server** always runs through `uvx`, pinned to the plugin's version, so it needs
-  [uv](https://docs.astral.sh/uv/).
-
-The first `uvx` run builds the engine, which can take a minute; later runs use uv's cache.
-Install the matching engine to skip `uvx` for hooks:
+The plugin needs the engine, installed once with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.2.0
 ```
+
+The plugin never downloads anything by itself: Spokeshave uses the network only with consent.
+
+- **The MCP server and the skills** run the installed `spokeshave`.
+- **The hooks** run the installed `spokeshave` when it has the plugin's major version and is at
+  least the plugin's version. Otherwise they use that version from uv's cache, if it is there.
+  Without an engine, hooks show a one-line notice with the install command and never block the
+  agent. Set `SPOKESHAVE_PLUGIN_DOWNLOAD=1` to let the hooks fetch the plugin's version through
+  `uvx` instead.
 
 ## Claude Code
 
@@ -40,7 +41,7 @@ codex plugin add spokeshave@spokeshave
 ```
 
 Codex asks you to review and trust the plugin's hooks: open `/hooks` and approve them. On Windows,
-the Codex hooks call `spokeshave` directly, so install the engine first (see above).
+the Codex hooks call `spokeshave` directly.
 
 ## Configuration
 
@@ -59,4 +60,4 @@ Set `SPOKESHAVE_DISABLE=1` to turn every hook off for a shell or session.
 ## Requirements
 
 - macOS or Linux, or Windows with Git Bash (the Claude Code hooks are POSIX shell commands).
-- [uv](https://docs.astral.sh/uv/), for the MCP server and for hooks without an installed engine.
+- The engine, installed as above.

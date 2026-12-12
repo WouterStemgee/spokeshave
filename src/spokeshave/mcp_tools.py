@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from spokeshave import git
-from spokeshave.change import detect_change, run_check
+from spokeshave.change import MODELS, detect_change, run_check
 from spokeshave.config import Config, load_config
-from spokeshave.findings import Finding, quoted
+from spokeshave.findings import Finding
 from spokeshave.languages import language_for
 from spokeshave.mcp import Tool, ToolError
 from spokeshave.model import Model, load_model
@@ -19,11 +19,20 @@ from spokeshave.queries import (
     guardrails_check,
     language_ratings,
     ratings_summary,
+    record_fixed,
     triaged,
 )
 from spokeshave.report import render_json
 from spokeshave.system import analyse_repository
-from spokeshave.triage import Decision, TriageError, history, now, read, record
+from spokeshave.triage import (
+    Decision,
+    TriageError,
+    history,
+    now,
+    quoted_decision,
+    read,
+    record,
+)
 
 DEFAULT_STATUSES = ("RAW", "WILL_FIX", "ACCEPTED")
 PROPERTIES = ("duplication", "unit_size", "unit_complexity", "unit_interfacing")
@@ -104,13 +113,18 @@ def _check_tool(context: _Context) -> Tool:
     def handler(arguments: dict[str, Any]) -> dict[str, Any]:
         config = context.config()
         base = arguments.get("base") or config.get("project", "base") or None
+        models = _models(arguments)
         change = detect_change(context.repo, base, staged=False)
-        report: dict[str, Any] = json.loads(
-            render_json(run_check(context.repo, config, context.model(config), change))
-        )
+        result = run_check(context.repo, config, context.model(config), change, models=models)
+        report: dict[str, Any] = json.loads(render_json(result))
         return report
 
-    schema = _schema({"base": _STRING, "models": {"type": "array", "items": _STRING}})
+    schema = _schema(
+        {
+            "base": _STRING,
+            "models": {"type": "array", "items": {"type": "string", "enum": list(MODELS)}},
+        }
+    )
     description = (
         "Run the change check on the current change: per-model verdicts, findings and ratings."
     )
@@ -182,11 +196,7 @@ def _get_finding_tool(context: _Context) -> Tool:
     def handler(arguments: dict[str, Any]) -> dict[str, Any]:
         finding = _find(context, _text(arguments, "finding_id"))
         trail = [
-            {
-                **decision.__dict__,
-                "remark": quoted(decision.remark),
-                "evidence": quoted(decision.evidence),
-            }
+            quoted_decision(decision)
             for decision in history(read(context.repo), finding.fingerprint)
         ]
         return {**finding.to_dict(), "id": finding.fingerprint, "history": trail}
@@ -199,7 +209,7 @@ def _get_finding_tool(context: _Context) -> Tool:
 
 def _update_finding_tool(context: _Context) -> Tool:
     def handler(arguments: dict[str, Any]) -> dict[str, Any]:
-        finding = _find(context, _text(arguments, "finding_id"))
+        finding = _find(context, _text(arguments, "finding_id"), reconcile=True)
         decision = Decision(
             fingerprint=finding.fingerprint,
             rule=finding.rule,
@@ -240,13 +250,18 @@ def _update_finding_tool(context: _Context) -> Tool:
     return Tool("update_finding", "Update finding", description, schema, handler, read_only=False)
 
 
-def _all_findings(context: _Context) -> list[Finding]:
+def _all_findings(context: _Context, *, reconcile: bool = False) -> list[Finding]:
+    """Current findings with triage applied; `reconcile` (write tools only) first records
+    `FIXED` for triaged findings that are gone."""
     config = context.config()
-    return triaged(context.repo, analyse_repository(context.repo, config, context.model(config)))
+    result = analyse_repository(context.repo, config, context.model(config))
+    if reconcile:
+        record_fixed(context.repo, result)
+    return triaged(context.repo, result)
 
 
-def _find(context: _Context, finding_id: str) -> Finding:
-    for finding in _all_findings(context):
+def _find(context: _Context, finding_id: str, *, reconcile: bool = False) -> Finding:
+    for finding in _all_findings(context, reconcile=reconcile):
         if finding.fingerprint == finding_id:
             return finding
     raise ToolError(f"no current finding with id {finding_id}")
@@ -275,6 +290,13 @@ def _finding_summary(finding: Finding) -> dict[str, Any]:
         "change",
     )
     return {"id": finding.fingerprint, **{key: data[key] for key in keep}}
+
+
+def _models(arguments: dict[str, Any]) -> tuple[str, ...]:
+    requested = arguments.get("models") or ["maintainability"]
+    if not isinstance(requested, list) or not all(name in MODELS for name in requested):
+        raise ToolError(f"models must be a list of: {', '.join(MODELS)}")
+    return tuple(requested)
 
 
 def _optional_text(arguments: dict[str, Any], key: str) -> str | None:

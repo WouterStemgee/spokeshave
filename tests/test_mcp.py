@@ -354,3 +354,26 @@ def test_triage_records_the_client_as_the_agent_runtime(git_repo: GitRepo) -> No
     assert responses[1]["result"]["isError"] is True
     detail = _call(repo, "get_finding", {"finding_id": finding_id})["structuredContent"]
     assert detail["history"][0]["actor"].endswith("agent:claude-code")
+
+
+def test_check_changes_runs_only_the_requested_models(git_repo: GitRepo) -> None:
+    repo = git_repo({"app.py": "def ok():\n    return 1\n"})
+    write(repo, {"app.py": COMPLEX})
+
+    report = _call(repo, "check_changes", {"models": ["architecture"]})["structuredContent"]
+
+    assert report["findings"] == []
+    assert "not run: architecture arrives in a later release" in report["notes"]
+
+
+def test_guardrails_keeps_a_clone_anchored_at_an_earlier_file(git_repo: GitRepo) -> None:
+    block = "".join(f"    value_{index} = compute({index})\n" for index in range(8))
+    repo = git_repo({"a.py": f"def first():\n{block}"})
+
+    result = _call(
+        repo,
+        "guardrails_quality_check",
+        {"filename": "z.py", "code_snippet": f"def second():\n{block}"},
+    )
+
+    assert result["structuredContent"]["passed"] is False

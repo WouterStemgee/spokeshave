@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from spokeshave.findings import SEVERITIES, Finding
+from spokeshave.findings import SEVERITIES, Finding, quoted
 
 LEDGER = Path(".spokeshave") / "triage.jsonl"
 LABELS = ("INFORMATION", "LOW", "MEDIUM", "HIGH", "CRITICAL")
@@ -91,16 +91,70 @@ def derived_severity(impact: str, exploitability: str) -> str:
 def record(repo: Path, decision: Decision, model: str) -> None:
     """Validate a decision and append it to the ledger."""
     validate(decision, model)
-    ledger = repo / LEDGER
+    _append(repo, [decision])
+
+
+def _append(repo: Path, decisions: list[Decision]) -> None:
+    ledger = _ledger(repo)
+    if ledger is None:
+        raise TriageError(
+            f"{LEDGER.as_posix()} or its directory is a symbolic link or leads outside the "
+            "repository; Spokeshave does not write through it"
+        )
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with ledger.open("a", encoding="utf-8", newline="\n") as handle:
-        handle.write(json.dumps(asdict(decision), sort_keys=True, ensure_ascii=False) + "\n")
+        for decision in decisions:
+            handle.write(json.dumps(asdict(decision), sort_keys=True, ensure_ascii=False) + "\n")
+
+
+def _ledger(repo: Path) -> Path | None:
+    """The ledger path, or ``None`` when a symbolic link could lead outside the repository."""
+    ledger = repo / LEDGER
+    if ledger.parent.is_symlink() or ledger.is_symlink():
+        return None
+    try:
+        ledger.resolve().relative_to(repo.resolve())
+    except ValueError:
+        return None
+    return ledger
+
+
+def reconcile(
+    repo: Path, findings: Iterable[Finding], actor: str, models: tuple[str, ...]
+) -> list[Decision]:
+    """Record `FIXED` for triaged findings of the analysed models that are no longer detected,
+    so a finding that comes back is `RAW` again (SPEC §10.4). Returns the recorded events."""
+    ledger = _ledger(repo)
+    if ledger is None or not ledger.is_file():
+        return []
+    present = {finding.fingerprint for finding in findings}
+    prefixes = tuple(f"{model}/" for model in models)
+    fixed = [
+        Decision(fingerprint, decision.rule, "FIXED", actor, now())
+        for fingerprint, decision in sorted(current(read(repo)).items())
+        if fingerprint not in present
+        and decision.status != "FIXED"
+        and decision.rule.startswith(prefixes)
+    ]
+    if fixed:
+        _append(repo, fixed)
+    return fixed
+
+
+def quoted_decision(decision: Decision) -> dict[str, str | None]:
+    """A decision for output to agents: free text quoted and capped (SPEC §16.5)."""
+    return {
+        **asdict(decision),
+        "remark": quoted(decision.remark),
+        "evidence": quoted(decision.evidence),
+    }
 
 
 def read(repo: Path) -> list[Decision]:
-    """All decisions, ordered by fingerprint and then time; malformed lines are skipped."""
-    ledger = repo / LEDGER
-    if not ledger.is_file():
+    """All decisions, ordered by fingerprint and then time; malformed lines are skipped. A ledger
+    behind a symbolic link is not read."""
+    ledger = _ledger(repo)
+    if ledger is None or not ledger.is_file():
         return []
     decisions = [
         decision

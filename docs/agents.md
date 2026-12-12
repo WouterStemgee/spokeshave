@@ -27,7 +27,12 @@ spokeshave doctor
 
 ## Claude Code
 
-Add the marketplace and install the plugin:
+Install the engine once (the plugin never downloads it by itself), then add the marketplace and
+install the plugin:
+
+```bash
+uv tool install git+https://github.com/WouterStemgee/spokeshave@v0.2.0
+```
 
 ```text
 /plugin marketplace add WouterStemgee/spokeshave

@@ -10,19 +10,16 @@ description: >
 
 # Diagnose
 
-Commands use `spokeshave-run`, the plugin's launcher, which runs the engine version that
-matches the plugin. Outside the plugin, run `spokeshave` instead.
-
 Diagnose describes a state and picks one fix. It never edits code; `autofix` carries out the plan.
 Findings-based models (security, reliability, open-source health) are lists to triage, not a state
 to diagnose: say so in one line and stop.
 
 ## Gather
 
-1. `spokeshave-run ratings --format json`: the rating per property and the overall rating. Sort the
+1. `spokeshave ratings --format json`: the rating per property and the overall rating. Sort the
    properties worst first, with the gap to 4.0. A property that is `not measured` is not a
    candidate.
-2. For each property below 4.0: `spokeshave-run findings --property <property> --format json
+2. For each property below 4.0: `spokeshave findings --property <property> --format json
    --limit 100`. Findings come ranked by weight (the share of the system carrying the risk).
 3. Read `.spokeshave/profile.md` if present and apply its guidance.
 

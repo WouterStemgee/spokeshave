@@ -16,6 +16,7 @@ from spokeshave.triage import (
     history,
     inline_acceptance,
     read,
+    reconcile,
     record,
 )
 
@@ -181,3 +182,49 @@ def test_badly_typed_ledger_lines_are_skipped(tmp_path: Path, line: str) -> None
     with (tmp_path / ".spokeshave" / "triage.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
     assert [decision.status for decision in read(tmp_path)] == ["WILL_FIX"]
+
+
+def test_a_symlinked_ledger_is_neither_read_nor_written(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text("", encoding="utf-8")
+    repo = tmp_path / "repo"
+    (repo / ".spokeshave").mkdir(parents=True)
+    try:
+        (repo / ".spokeshave" / "triage.jsonl").symlink_to(outside)
+    except OSError:
+        pytest.skip("symbolic links are not available")
+
+    with pytest.raises(TriageError, match="symbolic link"):
+        record(repo, _decision("WILL_FIX"), "maintainability")
+    assert outside.read_text(encoding="utf-8") == ""
+    assert read(repo) == []
+
+
+def test_findings_that_disappear_are_recorded_as_fixed_and_reopen_as_raw(tmp_path: Path) -> None:
+    record(tmp_path, _decision("WILL_FIX"), "maintainability")
+
+    fixed = reconcile(tmp_path, [], "spokeshave", ("maintainability",))
+    again = reconcile(tmp_path, [], "spokeshave", ("maintainability",))
+
+    assert [decision.status for decision in fixed] == ["FIXED"]
+    assert again == []
+    assert apply([_finding()], read(tmp_path))[0].status == "RAW"
+
+
+def test_reconcile_leaves_models_that_were_not_analysed(tmp_path: Path) -> None:
+    record(
+        tmp_path,
+        Decision(
+            "sha256:9",
+            "security/x",
+            "WILL_FIX",
+            "a",
+            "2026-12-11T10:00:00+00:00",
+            None,
+            None,
+            "LOW",
+            "LOW",
+        ),
+        "security",
+    )
+    assert reconcile(tmp_path, [], "spokeshave", ("maintainability",)) == []

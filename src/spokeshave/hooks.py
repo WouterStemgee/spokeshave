@@ -325,14 +325,17 @@ def _session_touched(call: HookCall, state: SessionState) -> bool:
 
 
 def _changed_hashes(repo: Path, config: Config) -> dict[str, str]:
-    """Content hashes of the files that differ from the base, from one `git diff` call."""
+    """Content hashes of the files that differ from the base, from one `git diff` call.
+
+    Without a base revision the check treats every file as added, so the baseline is taken
+    against `HEAD`, or against the empty tree in a repository without commits.
+    """
     try:
         ref = git.resolve_base_ref(repo, config.get("project", "base") or None)
     except git.BaseRefError:
-        return {}
+        ref = None
     base = git.merge_base(repo, ref) if ref else None
-    if base is None:
-        return {}
+    base = base or git.head(repo) or git.empty_tree(repo)
     with git.diff_session(repo, staged=False) as diff:
         files = git.changed_files(repo, base, diff)
     return {item.path: _file_hash(repo / item.path) for item in files}
