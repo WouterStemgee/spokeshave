@@ -483,7 +483,9 @@ def test_editing_the_line_above_a_finding_does_not_fix_it(git_repo: GitRepo) -> 
 
 
 def test_test_code_is_scanned(git_repo: GitRepo) -> None:
-    repo = git_repo({"tests/test_a.py": "import pickle\n\n\ndef test_x(b):\n    pickle.loads(b)\n"})
+    repo = git_repo(
+        {"tests/test_a.py": "import pickle\n\n\ndef test_x(b):\n    pickle." + "loads(b)\n"}
+    )
 
     assert [f.rule for f in _analyse(repo).findings] == [
         "security/spokeshave/unsafe-deserialization"

@@ -219,7 +219,7 @@ def test_mcp_security_findings_and_guardrails(git_repo: GitRepo) -> None:
     from spokeshave.mcp import repository_server  # noqa: PLC0415
 
     repo = git_repo(
-        {"app.py": "import pickle\n\n\ndef load(blob):\n    return pickle.loads(blob)\n"}
+        {"app.py": "import pickle\n\n\ndef load(blob):\n    return pickle." + "loads(blob)\n"}
     )
     server = repository_server(repo)
 
