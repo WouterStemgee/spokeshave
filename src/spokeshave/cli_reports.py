@@ -1,4 +1,4 @@
-"""The `spokeshave delta` command (SPEC §9.1.11, §13)."""
+"""The report commands: `delta`, `snapshot` and `report` (SPEC §9.1.11, §9.6, §13)."""
 
 from __future__ import annotations
 
@@ -7,13 +7,14 @@ import json
 from pathlib import Path
 from typing import Any
 
-from spokeshave import git
+from spokeshave import git, snapshots
 from spokeshave.cli_agent import CommandError
 from spokeshave.config import load_config
 from spokeshave.delta import VIEWS, DeltaResult, View, delta
 from spokeshave.maintainability import MaintainabilityRatings
 from spokeshave.model import load_model
 from spokeshave.report import star_text
+from spokeshave.system import analyse_repository
 
 EXIT_OK = 0
 _TITLES = {
@@ -29,6 +30,10 @@ def add_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -
     parser.add_argument("start", metavar="from", help="the earlier revision")
     parser.add_argument("end", metavar="to", nargs="?", default="HEAD", help="default: HEAD")
     parser.add_argument("--format", choices=("text", "json"), default="text")
+    snapshot = commands.add_parser("snapshot", help="write a snapshot of this revision for trends")
+    snapshot.add_argument(
+        "--output", type=Path, help="write here instead of .spokeshave/snapshots/"
+    )
 
 
 def _cmd_delta(args: argparse.Namespace) -> int:
@@ -101,4 +106,19 @@ def delta_text(result: DeltaResult) -> str:
     return "\n".join(lines) + "\n"
 
 
-COMMANDS = {"delta": _cmd_delta}
+def _cmd_snapshot(args: argparse.Namespace) -> int:
+    repo = git.repo_root(Path(args.repo).resolve())
+    if repo is None:
+        raise CommandError(f"not a git repository: {args.repo}")
+    config = load_config(repo)
+    model = load_model(str(config.get("model", "name")), config.get("model", "thresholds") or None)
+    try:
+        data = snapshots.build(repo, config, analyse_repository(repo, config, model))
+        target = snapshots.write(repo, data, args.output)
+    except snapshots.SnapshotError as error:
+        raise CommandError(str(error)) from error
+    print(f"wrote {target}")
+    return EXIT_OK
+
+
+COMMANDS = {"delta": _cmd_delta, "snapshot": _cmd_snapshot}
