@@ -22,6 +22,7 @@ from spokeshave.cli import main
 from spokeshave.config import ConfigError
 from spokeshave.dependencies import SourceModule, build_graph
 from spokeshave.history import Commit, parse
+from spokeshave.layout import Layout
 from spokeshave.model import load_model
 
 
@@ -40,7 +41,9 @@ FILES = {
     "src/db/store.py": "from shared.util import helper\n\n\ndef load():\n    return helper()\n",
     "src/shared/util.py": "def helper():\n    return 1\n",
 }
-SETTINGS = Settings(roots=("src",), utility=(r"(^|/)shared(/|$)",), process_metrics=False)
+SETTINGS = Settings(
+    layout=Layout(roots=("src",)), utility=(r"(^|/)shared(/|$)",), process_metrics=False
+)
 
 
 def _graph(files: dict[str, str] = FILES):  # type: ignore[no-untyped-def]
@@ -96,7 +99,9 @@ def test_process_metrics_from_history() -> None:
         Commit("alice", {"src/api/views.py": 4}),
         Commit("bob", {"src/api/views.py": 1}),
     ]
-    settings = Settings(roots=("src",), utility=(), process_metrics=True, history_months=12)
+    settings = Settings(
+        layout=Layout(roots=("src",)), utility=(), process_metrics=True, history_months=12
+    )
     result = analyse(_graph(), _loc(), load_model(), settings, commits=history)
     api = result.components["src/api"]
     assert api.values["bounded_evolution"] == pytest.approx(100 / 3)
@@ -250,7 +255,9 @@ def test_utility_is_matched_below_the_source_root_and_inherited() -> None:
         "lib/billing/b.py": "def charge():\n    return 1\n",
         "src/shared/deep/x.py": "def helper():\n    return 1\n",
     }
-    settings = Settings(roots=("lib", "src"), utility=(r"^shared(/|$)",), process_metrics=False)
+    settings = Settings(
+        layout=Layout(roots=("lib", "src")), utility=(r"^shared(/|$)",), process_metrics=False
+    )
     result = analyse(_graph_of_roots(files, ("lib", "src")), _loc(files), load_model(), settings)
     assert not result.components["lib/orders"].utility
     assert result.components["src/shared"].utility
@@ -264,7 +271,7 @@ def _graph_of_roots(files: dict[str, str], roots: tuple[str, ...]):  # type: ign
 
 def test_components_untouched_in_the_period_have_zero_freshness() -> None:
     history = [Commit("alice", {"src/api/routes.py": 3})]
-    settings = Settings(roots=("src",), process_metrics=True)
+    settings = Settings(layout=Layout(roots=("src",)), process_metrics=True)
     result = analyse(_graph(), _loc(), load_model(), settings, commits=history)
     db = result.components["src/db"].values
     assert db["component_freshness"] == 0

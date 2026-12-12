@@ -191,9 +191,51 @@ def _check_architecture(section: Mapping[str, Any]) -> None:
         _regex(f"architecture.layers[{index}]", pattern)
     for index, rule in enumerate(section["rules"]):
         _check_rule(f"architecture.rules[{index}]", rule)
+    _check_defined(section)
     months = section["history_months"]
     if isinstance(months, bool) or not isinstance(months, int) or months < 1:
         raise ConfigError("architecture.history_months: expected a whole number of at least 1")
+
+
+_DEFINED_KEYS = {"name", "include", "exclude"}
+# Names the component tree uses itself: the repository root, its files, and the files that no
+# defined component includes (SPEC §4, §9.2.2).
+RESERVED_NAMES = (".", "(root)", "(other)")
+
+
+def _check_defined(section: Mapping[str, Any]) -> None:
+    """Defined components and groups have unique names and include patterns, and flattening
+    names something (SPEC §9.2.2)."""
+    seen: set[str] = set()
+    for key in ("components", "groups"):
+        for index, entry in enumerate(section[key]):
+            where = f"architecture.{key}[{index}]"
+            name = _check_entry(where, entry)
+            if name in seen:
+                raise ConfigError(f"{where}.name: {name} is defined twice")
+            seen.add(name)
+    if any(not pattern.strip("/ ") for pattern in section["flatten"]):
+        raise ConfigError("architecture.flatten: an empty pattern names no directory")
+
+
+def _check_entry(where: str, entry: Mapping[str, Any]) -> str:
+    unknown = set(entry) - _DEFINED_KEYS
+    if unknown:
+        raise ConfigError(f"{where}: unknown key {sorted(unknown)[0]!r}")
+    name = entry.get("name")
+    if not isinstance(name, str) or not name.strip() or name in RESERVED_NAMES:
+        raise ConfigError(f"{where}.name: expected a name other than {', '.join(RESERVED_NAMES)}")
+    _check_globs(f"{where}.include", entry.get("include"))
+    if entry.get("exclude", []) != []:
+        _check_globs(f"{where}.exclude", entry["exclude"])
+    return name
+
+
+def _check_globs(where: str, value: Any) -> None:
+    if not isinstance(value, list) or not value:
+        raise ConfigError(f"{where}: expected a list of glob patterns")
+    if any(not isinstance(item, str) or not item.strip("/ ") for item in value):
+        raise ConfigError(f"{where}: every pattern is a non-empty glob")
 
 
 def _check_sla(sla: Mapping[str, Any]) -> None:

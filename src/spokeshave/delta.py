@@ -23,6 +23,7 @@ from spokeshave.analysis import (
     scope_rules,
 )
 from spokeshave.config import Config
+from spokeshave.layout import layout_of
 from spokeshave.maintainability import MaintainabilityRatings, rate_volume
 from spokeshave.model import Model
 from spokeshave.rating import BEST
@@ -105,13 +106,13 @@ def delta(repo: Path, config: Config, model: Model, revisions: tuple[str, str]) 
     """Delta quality between two revisions (from, to)."""
     before_rev, after_rev = (git.resolve(repo, revision) for revision in revisions)
     rules = scope_rules(config)
-    depth = int(config.get("maintainability", "component_depth"))
+    layout = layout_of(config)
     fixes = corrections(config)
     before = analyse_sources(
-        revision_sources(repo, before_rev), rules, model, depth, corrections=fixes
+        revision_sources(repo, before_rev), rules, model, layout, corrections=fixes
     )
     after = analyse_sources(
-        revision_sources(repo, after_rev), rules, model, depth, corrections=fixes
+        revision_sources(repo, after_rev), rules, model, layout, corrections=fixes
     )
     changes = git.changed_files(repo, before_rev, git.Diff(staged=False, head=after_rev))
     files = [
