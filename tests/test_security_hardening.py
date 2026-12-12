@@ -98,7 +98,9 @@ def test_programs_inside_the_repository_are_never_run(
     config = load_config(repo, environ={"SPOKESHAVE__TOOLS__BANDIT": str(outside)})
 
     assert scanners._tool(config, "gitleaks", repo) is None  # tracked by nobody, not ignored
-    assert scanners._tool(config, "ruff", repo) == str(ruff)
+    found = scanners._tool(config, "ruff", repo)
+    assert found is not None
+    assert Path(found) == ruff  # Windows paths compare without case
     assert scanners._tool(config, "bandit", repo) == str(outside)
 
 
