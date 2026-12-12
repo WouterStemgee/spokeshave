@@ -38,6 +38,15 @@ _QUERY = """
 (marker_annotation name: (identifier) @object)
 (annotation name: (identifier) @object)
 (type_parameter (type_identifier) @parameter)
+(method_declaration name: (identifier) @local)
+(formal_parameter name: (identifier) @local)
+(spread_parameter (variable_declarator name: (identifier) @local))
+(catch_formal_parameter name: (identifier) @local)
+(local_variable_declaration declarator: (variable_declarator name: (identifier) @local))
+(lambda_expression parameters: (identifier) @local)
+(inferred_parameters (identifier) @local)
+(enhanced_for_statement name: (identifier) @local)
+(resource name: (identifier) @local)
 [(class_declaration) (interface_declaration) (enum_declaration) (record_declaration)
  (annotation_type_declaration)] @declaration
 (identifier) @id
@@ -64,7 +73,9 @@ def parse(source: str) -> ModuleSyntax:
         ]
         package = text(names[0]) if names else ""
     imports = [_import(node) for node in found.get("import", [])]
-    statics = {item.local for item in imports if item.kind == "import" and item.local}
+    # A static import is shadowed by the file's own methods, parameters and locals.
+    locals_ = {text(node) for node in found.get("local", [])}
+    statics = {item.local for item in imports if item.kind == "import" and item.local} - locals_
     shadowed = {text(node) for node in found.get("parameter", [])} | {
         text(node.child_by_field_name("name"))
         for node in found.get("declaration", [])
@@ -185,25 +196,40 @@ class JavaResolver:
 
     def scope(self, path: str) -> dict[str, tuple[str, int | None]]:
         """What each simple name a file can use refers to, by Java's precedence: single-type
-        imports over types of the same package over on-demand imports."""
+        imports over types of the same package over on-demand imports. A name at a higher level
+        blocks the lower levels even when it is external or ambiguous there."""
         syntax = self.modules[path]
-        names = {**self._on_demand(syntax), **self._same_package(path, syntax)}
-        names.update(self._imported(syntax))
+        imported, single = self._imported(syntax)
+        same_package = {
+            name: paths
+            for name, paths in self.packages.get(syntax.package, {}).items()
+            if path not in paths
+        }
+        on_demand = self._on_demand(syntax)
+        names = {
+            name: target
+            for name, target in self._unique(on_demand).items()
+            if name not in single and name not in same_package
+        }
+        names.update(
+            {
+                name: target
+                for name, target in self._unique(same_package).items()
+                if name not in single
+            }
+        )
+        names.update(imported)
         for name in syntax.shadowed | set(syntax.definitions):
             names.pop(name, None)
         return names
 
-    def _on_demand(self, syntax: ModuleSyntax) -> dict[str, tuple[str, int | None]]:
+    def _on_demand(self, syntax: ModuleSyntax) -> dict[str, set[str]]:
         candidates: dict[str, set[str]] = defaultdict(set)
         for item in syntax.imports:
             if item.kind == "star":
                 for name, paths in self.packages.get(item.source, {}).items():
                     candidates[name] |= paths
-        return self._unique(candidates)
-
-    def _same_package(self, path: str, syntax: ModuleSyntax) -> dict[str, tuple[str, int | None]]:
-        declared = self.packages.get(syntax.package, {})
-        return self._unique({name: paths for name, paths in declared.items() if path not in paths})
+        return candidates
 
     def _unique(self, candidates: Mapping[str, set[str]]) -> dict[str, tuple[str, int | None]]:
         return {
@@ -212,10 +238,14 @@ class JavaResolver:
             if len(paths) == 1
         }
 
-    def _imported(self, syntax: ModuleSyntax) -> dict[str, tuple[str, int | None]]:
+    def _imported(self, syntax: ModuleSyntax) -> tuple[dict[str, tuple[str, int | None]], set[str]]:
+        """Resolved single-type and static imports, and every simple name a single-type import
+        claims (resolved or not)."""
         names: dict[str, tuple[str, int | None]] = {}
+        single: set[str] = set()
         for item in syntax.imports:
             if item.kind == "type":
+                single.add(item.local)
                 target = self._type(f"{item.source}.{item.member}")
                 if target is not None:
                     names[item.local] = self._located(target, item.local)
@@ -223,7 +253,7 @@ class JavaResolver:
                 owner = self._type(item.source)
                 if owner is not None:
                     names[item.local] = (owner, self.modules[owner].members.get(item.member))
-        return names
+        return names, single
 
     def _located(self, path: str, name: str) -> tuple[str, int | None]:
         return (path, self.modules[path].definitions.get(name))

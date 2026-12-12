@@ -23,13 +23,23 @@ from spokeshave.dependencies.syntax import (
 )
 
 LANGUAGES = ("python",)
-MAX_DEPTH = 8
 MAX_GUARD_DEPTH = 2
 
 _QUERY = """
 (import_statement) @import
 (import_from_statement) @from
 (identifier) @id
+(parameters) @binder
+(lambda_parameters) @binder
+(assignment left: (_) @binder)
+(augmented_assignment left: (_) @binder)
+(named_expression name: (identifier) @binder)
+(for_statement left: (_) @binder)
+(for_in_clause left: (_) @binder)
+(as_pattern_target) @binder
+(function_definition name: (identifier) @binder)
+(class_definition name: (identifier) @binder)
+(global_statement) @binder
 """
 _PARAMETER_PARENTS = frozenset(
     {
@@ -44,10 +54,16 @@ _PARAMETER_PARENTS = frozenset(
 )
 _DEFINITION_PARENTS = frozenset({"function_definition", "class_definition"})
 _BLOCKS = frozenset({"if_statement", "try_statement", "with_statement"})
+_NOT_BOUND = frozenset({"attribute", "subscript", "call", "keyword_argument", "type"})
 
 
 def parse(source: str) -> ModuleSyntax:
-    """Read the imports, top-level definitions and uses of imported names of a Python file."""
+    """Read the imports, top-level definitions and uses of imported names of a Python file.
+
+    Names the file binds itself (parameters, assignments, loop and `with` targets, functions and
+    classes, in any scope) shadow imports of the same name and are dropped file-wide: the graph
+    under-reports rather than over-reports.
+    """
     root = parser("python").parse(source.encode("utf-8")).root_node
     found = captures("python", _QUERY, root)
     imports = [*_imports(found.get("import", [])), *_from_imports(found.get("from", []))]
@@ -55,14 +71,68 @@ def parse(source: str) -> ModuleSyntax:
         (node.start_byte, node.end_byte)
         for node in [*found.get("import", []), *found.get("from", [])]
     )
-    bound = {item.local for item in imports if item.local}
+    shadowed = _bound_names(found.get("binder", []))
+    bound = {item.local for item in imports if item.local} - shadowed
     star = any(item.kind == "star" for item in imports)
     uses = [
         use
         for node in found.get("id", [])
-        if (star or text(node) in bound) and (use := _use(node, spans)) is not None
+        if (name := text(node)) not in shadowed
+        and (star or name in bound)
+        and (use := _use(node, spans)) is not None
     ]
-    return ModuleSyntax(imports=tuple(imports), definitions=_definitions(root), uses=tuple(uses))
+    return ModuleSyntax(
+        imports=tuple(imports),
+        definitions=_definitions(root),
+        uses=tuple(uses),
+        members=_public_names(root),
+        shadowed=frozenset(shadowed),
+    )
+
+
+def _public_names(root: Node) -> dict[str, int]:
+    """The names a literal `__all__ = [...]` at the top level lists (what `import *` takes)."""
+    names: dict[str, int] = {}
+    for statement in root.children:
+        for assignment in statement.children if statement.type == "expression_statement" else []:
+            left = assignment.child_by_field_name("left")
+            right = assignment.child_by_field_name("right")
+            if (
+                assignment.type == "assignment"
+                and text(left) == "__all__"
+                and right is not None
+                and right.type in ("list", "tuple")
+            ):
+                for item in right.children:
+                    if item.type == "string":
+                        value = text(item).strip("'\"")
+                        if value.isidentifier():
+                            names.setdefault(value, line(item))
+    return names
+
+
+def _bound_names(binders: list[Node]) -> set[str]:
+    """Identifiers bound by the given nodes, outside attribute and subscript targets."""
+    names: set[str] = set()
+    for binder in binders:
+        stack = [binder]
+        while stack:
+            node = stack.pop()
+            if node.type == "identifier":
+                names.add(text(node))
+            elif node.type not in _NOT_BOUND:
+                stack.extend(_binding_children(node))
+    return names
+
+
+def _binding_children(node: Node) -> list[Node]:
+    """Children that can hold bound names: for a default parameter only its name, not its value."""
+    if node.type in ("default_parameter", "typed_default_parameter", "keyword_separator"):
+        name = node.child_by_field_name("name")
+        return [name] if name is not None else []
+    if node.type == "typed_parameter":
+        return [child for child in node.children if child.type == "identifier"][:1]
+    return list(node.children)
 
 
 def _imports(statements: list[Node]) -> Iterator[Import]:
@@ -164,7 +234,13 @@ Target = tuple[str, int | None, bool]  # module path, definition line, whether i
 
 
 class PythonResolver:
-    """Resolves Python imports to the repository's modules."""
+    """Resolves Python imports to the repository's modules.
+
+    Module names are taken relative to each source root, and, for files inside a package (a
+    directory with `__init__.py`), relative to the package's root. Loose scripts are reachable
+    only from their siblings, so a script named like a library never captures that library's
+    imports. Resolutions are memoised; re-export chains are followed with a guard against cycles.
+    """
 
     def __init__(self, modules: Mapping[str, ModuleSyntax], source_roots: tuple[str, ...]) -> None:
         self.modules = modules
@@ -173,14 +249,19 @@ class PythonResolver:
             for name in self._names(path, source_roots):
                 self.index[name].add(path)
         self.top_level = {name.split(".")[0] for name in self.index}
+        self._resolved: dict[tuple[str, str], str | None] = {}
+        self._members: dict[tuple[str, str], Target] = {}
+        self._visiting: set[tuple[str, str]] = set()
 
     def _names(self, path: str, source_roots: tuple[str, ...]) -> set[str]:
         file = PurePosixPath(path)
         parts = file.parent.parts if file.stem == "__init__" else (*file.parent.parts, file.stem)
-        package_root = file.parent
-        while package_root != PurePosixPath(".") and self._is_package(package_root):
-            package_root = package_root.parent
-        roots = {package_root, *(PurePosixPath(root) for root in source_roots)}
+        roots = {PurePosixPath(root) for root in source_roots}
+        if self._is_package(file.parent):
+            package_root = file.parent
+            while package_root != PurePosixPath(".") and self._is_package(package_root):
+                package_root = package_root.parent
+            roots.add(package_root)
         names = set()
         for root in roots:
             depth = 0 if root == PurePosixPath(".") else len(root.parts)
@@ -195,6 +276,12 @@ class PythonResolver:
 
     def resolve_module(self, importer: str, source: str) -> str | None:
         """The module file an import of `source` in `importer` loads, when it is unambiguous."""
+        key = (posix_parent(importer), source)
+        if key not in self._resolved:
+            self._resolved[key] = self._resolve(importer, source)
+        return self._resolved[key]
+
+    def _resolve(self, importer: str, source: str) -> str | None:
         if source.startswith("."):
             return self._relative(importer, source)
         directory = PurePosixPath(importer).parent
@@ -202,6 +289,8 @@ class PythonResolver:
             sibling = self._file_of(directory.joinpath(*source.split(".")))
             if sibling is not None:
                 return sibling
+        if source.split(".", maxsplit=1)[0] in sys.stdlib_module_names:
+            return None  # the standard library, not a repository file named like it
         candidates = self.index.get(source, set())
         return next(iter(candidates)) if len(candidates) == 1 else None
 
@@ -224,12 +313,26 @@ class PythonResolver:
         candidates = [candidate.removeprefix("./") for candidate in candidates]
         return next((candidate for candidate in candidates if candidate in self.modules), None)
 
-    def member(self, module: str, name: str, depth: int = 0) -> Target:
-        """Where `name` of a module is defined, following re-exports."""
+    def member(self, module: str, name: str) -> Target:
+        """Where `name` of a module is defined, following re-exports (memoised, cycle-safe)."""
+        key = (module, name)
+        if key in self._members:
+            return self._members[key]
+        if key in self._visiting:
+            return (module, None, False)  # a re-export cycle: stop at this module
+        self._visiting.add(key)
+        try:
+            found = self._member(module, name)
+        finally:
+            self._visiting.discard(key)
+        self._members[key] = found
+        return found
+
+    def _member(self, module: str, name: str) -> Target:
         syntax = self.modules[module]
         if name in syntax.definitions:
             return (module, syntax.definitions[name], False)
-        found = self._reexported(module, name, depth) if depth < MAX_DEPTH else None
+        found = self._reexported(module, name)
         if found is not None:
             return found
         if module.endswith("__init__.py"):
@@ -238,23 +341,28 @@ class PythonResolver:
                 return (sub, None, True)
         return (module, None, False)
 
-    def _reexported(self, module: str, name: str, depth: int) -> Target | None:
+    def _reexported(self, module: str, name: str) -> Target | None:
         """A name a module imports (and so re-exports), directly or through `import *`."""
         imports = self.modules[module].imports
         for item in imports:
             if item.local == name and item.kind in ("import", "dotted"):
-                target = self._binding(module, item, depth + 1)
+                target = self._binding(module, item)
                 if target is not None:
                     return target
         for item in imports:
             star = self.resolve_module(module, item.source) if item.kind == "star" else None
-            if star is not None and star != module:
-                found = self.member(star, name, depth + 1)
+            if star is not None and star != module and self._exports(star, name):
+                found = self.member(star, name)
                 if found[1] is not None:
                     return found
         return None
 
-    def _binding(self, importer: str, item: Import, depth: int = 0) -> Target | None:
+    def _exports(self, module: str, name: str) -> bool:
+        """Whether `from module import *` takes the name: its `__all__`, or any public name."""
+        public = self.modules[module].members
+        return name in public if public else not name.startswith("_")
+
+    def _binding(self, importer: str, item: Import) -> Target | None:
         if item.member is None:
             module = self.resolve_module(importer, item.source)
             return None if module is None else (module, None, True)
@@ -267,13 +375,13 @@ class PythonResolver:
             )
             sub = self.resolve_module(importer, joined)
             return None if sub is None else (sub, None, True)
-        return self.member(module, item.member, depth)
+        return self.member(module, item.member)
 
     def references(self, path: str) -> Iterator[Reference]:
         syntax = self.modules[path]
         bindings: dict[str, list[Import]] = defaultdict(list)
         for item in syntax.imports:
-            if item.kind != "star" and item.local:
+            if item.kind != "star" and item.local and item.local not in syntax.definitions:
                 bindings[item.local].append(item)
         stars = [
             module
@@ -297,12 +405,17 @@ class PythonResolver:
         self, stars: list[str], syntax: ModuleSyntax, use: Use
     ) -> tuple[str, int | None] | None:
         """A name that only a `from m import *` can provide."""
-        if not stars or use.name in syntax.definitions or use.name.startswith("_"):
+        if (
+            not stars
+            or use.name in syntax.definitions
+            or use.name in syntax.shadowed
+            or use.name.startswith("_")
+        ):
             return None
         found = [
             (module, self.modules[module].definitions[use.name])
             for module in stars
-            if use.name in self.modules[module].definitions
+            if use.name in self.modules[module].definitions and self._exports(module, use.name)
         ]
         return found[0] if len(found) == 1 else None
 
@@ -343,8 +456,13 @@ class PythonResolver:
             if (
                 top
                 and top not in sys.stdlib_module_names
-                and top not in self.top_level
                 and self.resolve_module(path, item.source) is None
+                and self.resolve_module(path, top) is None
             ):
                 packages.add(top)
         return packages
+
+
+def posix_parent(path: str) -> str:
+    """The directory of a repository path."""
+    return PurePosixPath(path).parent.as_posix()

@@ -29,6 +29,7 @@ LANGUAGES = ("typescript", "javascript")
 MAX_DEPTH = 8
 # The order TypeScript and bundlers try extensions in.
 EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs")
+_TYPESCRIPT = (".ts", ".tsx", ".mts", ".cts")
 _JS_TO_TS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 
 _QUERY = """
@@ -38,6 +39,14 @@ _QUERY = """
 [(identifier) (shorthand_property_identifier)] @id
 """
 _TYPE_QUERY = "(type_identifier) @id\n"  # TypeScript only: plain JavaScript has no types
+_BINDER_QUERY = """
+(formal_parameters) @binder
+(arrow_function parameter: (identifier) @binder)
+(catch_clause parameter: (_) @binder)
+(for_in_statement left: (_) @binder)
+(variable_declarator name: (_) @declared)
+"""
+_NOT_BINDING_FIELDS = ("value", "type", "right", "default")
 _DECLARATIONS = frozenset(
     {
         "function_declaration",
@@ -74,7 +83,8 @@ def grammar_for(path: str) -> str:
 def parse(grammar: str, source: str) -> ModuleSyntax:
     """Read the imports, exports, top-level definitions and uses of imported names of a file."""
     root = parser(grammar).parse(source.encode("utf-8")).root_node
-    found = captures(grammar, _QUERY + (_TYPE_QUERY if grammar != "javascript" else ""), root)
+    query = _QUERY + _BINDER_QUERY + (_TYPE_QUERY if grammar != "javascript" else "")
+    found = captures(grammar, query, root)
     imports = [
         *_es_imports(found.get("import", [])),
         *_exports(found.get("export", [])),
@@ -83,17 +93,72 @@ def parse(grammar: str, source: str) -> ModuleSyntax:
     statements = [
         (node.start_byte, node.end_byte)
         for node in found.get("import", []) + found.get("export", [])
-        if node.type == "import_statement"
-        or any(child.type in ("export_clause", "*", "namespace_export") for child in node.children)
+        if node.type == "import_statement" or _forwards(node)
     ]
-    bound = {item.local for item in imports if item.local and item.kind == "import"}
+    shadowed, declarations = _bindings(found.get("binder", []), found.get("declared", []))
+    bound = {item.local for item in imports if item.local and item.kind == "import"} - shadowed
     uses = [
         use
         for node in found.get("id", [])
-        if text(node) in bound and (use := _use(node, statements)) is not None
+        if text(node) in bound and (use := _use(node, [*statements, *declarations])) is not None
     ]
     definitions = _definitions(root, imports)
-    return ModuleSyntax(imports=tuple(imports), definitions=definitions, uses=tuple(uses))
+    return ModuleSyntax(
+        imports=tuple(imports),
+        definitions=definitions,
+        uses=tuple(uses),
+        shadowed=frozenset(shadowed),
+    )
+
+
+def _forwards(statement: Node) -> bool:
+    """An export that only forwards names: `export {a}`, `export *` or `export default a`."""
+    children = statement.children
+    return any(child.type in ("export_clause", "*", "namespace_export") for child in children) or (
+        any(child.type == "default" for child in children)
+        and _default_identifier(statement) is not None
+    )
+
+
+def _default_identifier(statement: Node) -> Node | None:
+    value = statement.child_by_field_name("value")
+    return value if value is not None and value.type == "identifier" else None
+
+
+def _bindings(binders: list[Node], declared: list[Node]) -> tuple[set[str], list[tuple[int, int]]]:
+    """Names the file binds besides its imports (parameters, `catch` and loop variables, and
+    declarations other than `require` bindings), and the spans of all declaration sites."""
+    shadowed: set[str] = set()
+    spans = [(node.start_byte, node.end_byte) for node in [*binders, *declared]]
+    for node in binders:
+        shadowed |= _names_in(node)
+    for node in declared:
+        declarator = node.parent
+        value = declarator.child_by_field_name("value") if declarator is not None else None
+        if not _is_require(value):
+            shadowed |= _names_in(node)
+    return shadowed, spans
+
+
+def _is_require(node: Node | None) -> bool:
+    if node is None or node.type != "call_expression":
+        return False
+    return text(node.child_by_field_name("function")) == "require"
+
+
+def _names_in(node: Node) -> set[str]:
+    """Identifiers a binding pattern binds; default values and type annotations are skipped."""
+    names: set[str] = set()
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type in ("identifier", "shorthand_property_identifier_pattern"):
+            names.add(text(current))
+            continue
+        for index, child in enumerate(current.children):
+            if current.field_name_for_child(index) not in _NOT_BINDING_FIELDS:
+                stack.append(child)
+    return names
 
 
 def _source(statement: Node) -> str:
@@ -139,6 +204,11 @@ def _import_require(statement: Node) -> str:
 
 def _exports(statements: list[Node]) -> Iterator[Import]:
     for statement in statements:
+        default = _default_identifier(statement)
+        if default is not None and any(child.type == "default" for child in statement.children):
+            local = text(default)
+            yield Import(local, "", None, line(statement), kind="export", exported="default")
+            continue
         source = _source(statement)
         for child in statement.children:
             if child.type == "*" and source:
@@ -203,7 +273,8 @@ def _definitions(root: Node, imports: list[Import]) -> dict[str, int]:
     for node in root.children:
         declaration = node
         if node.type == "export_statement":
-            if any(child.type == "default" for child in node.children):
+            default = any(child.type == "default" for child in node.children)
+            if default and _default_identifier(node) is None:
                 definitions.setdefault("default", line(node))
             declaration = node.child_by_field_name("declaration") or node
         _declared(declaration, definitions)
@@ -277,35 +348,48 @@ class JavaScriptResolver:
         }
         self.packages = self._workspace_packages()
         self._nearest: dict[str, _Options | None] = {}
+        self._resolved: dict[tuple[str, str], str | None] = {}
+        self._members: dict[tuple[str, str], Target] = {}
+        self._visiting: set[tuple[str, str]] = set()
 
     def _workspace_packages(self) -> dict[str, tuple[str, dict[str, Any]]]:
-        packages = {}
+        """Workspace packages by name; a name that two manifests claim is left out."""
+        claims: dict[str, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
         for path, manifest in self.configs.items():
             if PurePosixPath(path).name == "package.json":
                 name = manifest.get("name")
                 if isinstance(name, str) and name:
-                    packages[name] = (posixpath.dirname(path), manifest)
-        return packages
+                    claims[name].append((posixpath.dirname(path), manifest))
+        self.claimed = set(claims)  # every workspace name, ambiguous ones included
+        return {name: found[0] for name, found in claims.items() if len(found) == 1}
 
     def resolve(self, importer: str, specifier: str) -> str | None:
         """The repository file a specifier refers to, or ``None`` (external or not found)."""
+        key = (posixpath.dirname(importer), specifier)
+        if key not in self._resolved:
+            self._resolved[key] = self._resolve(importer, specifier)
+        return self._resolved[key]
+
+    def _resolve(self, importer: str, specifier: str) -> str | None:
         specifier = specifier.split("?", maxsplit=1)[0]
         if specifier.startswith((".", "/")):
             base = posixpath.normpath(posixpath.join(posixpath.dirname(importer), specifier))
-            return self._file(base)
+            return self._file(base, typescript=importer.endswith(_TYPESCRIPT))
         for candidate in self._aliases(importer, specifier):
             found = self._file(candidate)
             if found is not None:
                 return found
         return self._workspace(specifier)
 
-    def _file(self, base: str) -> str | None:
+    def _file(self, base: str, *, typescript: bool = False) -> str | None:
+        """The module a path names, trying extensions and `index` files. TypeScript resolves
+        `./a.js` to `a.ts` before `a.js`."""
         if base.startswith("../") or base == "..":
             return None
         base = base.removeprefix("./")
-        candidates = [base]
         stem, suffix = posixpath.splitext(base)
-        candidates += [stem + replacement for replacement in _JS_TO_TS.get(suffix, ())]
+        swapped = [stem + replacement for replacement in _JS_TO_TS.get(suffix, ())]
+        candidates = [*swapped, base] if typescript else [base, *swapped]
         candidates += [base + extension for extension in EXTENSIONS]
         candidates += [posixpath.join(base, "index" + extension) for extension in EXTENSIONS]
         return next((candidate for candidate in candidates if candidate in self.modules), None)
@@ -317,7 +401,9 @@ class JavaScriptResolver:
             return
         base_dir, base_url, paths = options
         root = posixpath.normpath(posixpath.join(base_dir, base_url)) if base_url else base_dir
-        for pattern, targets in paths.items():
+        # TypeScript tries an exact pattern first, then the one with the longest prefix.
+        ranked = sorted(paths.items(), key=lambda item: _pattern_rank(item[0]))
+        for pattern, targets in ranked:
             match = _match(pattern, specifier)
             if match is None or not isinstance(targets, list):
                 continue
@@ -358,8 +444,10 @@ class JavaScriptResolver:
                 parent += ".json"
             if parent in self.configs:
                 parent_dir, parent_base, parent_paths = self._options(parent, depth + 1)
+                if not base_url and not paths:  # both inherited: relative to the parent
+                    return (parent_dir, parent_base, parent_paths)
                 if not base_url and parent_base:
-                    return (parent_dir, parent_base, paths or parent_paths)
+                    return (parent_dir, parent_base, paths)
                 if not paths:
                     paths = parent_paths
         return (directory, base_url, paths)
@@ -383,40 +471,49 @@ class JavaScriptResolver:
             posixpath.join(directory, "index")
         )
 
-    def member(self, module: str, name: str, depth: int = 0) -> Target:
-        """Where an exported name of a module is defined, following re-exports."""
+    def member(self, module: str, name: str) -> Target:
+        """Where an exported name of a module is defined, following re-exports (memoised,
+        cycle-safe)."""
+        key = (module, name)
+        if key in self._members:
+            return self._members[key]
+        if key in self._visiting:
+            return (module, None)  # a re-export cycle: stop at this module
+        self._visiting.add(key)
+        try:
+            found = self._member(module, name)
+        finally:
+            self._visiting.discard(key)
+        self._members[key] = found
+        return found
+
+    def _member(self, module: str, name: str) -> Target:
         syntax = self.modules[module]
         if name in syntax.definitions and name != "default":
             return (module, syntax.definitions[name])
-        if depth < MAX_DEPTH:
-            for item in syntax.imports:
-                found = self._exported(module, item, name, depth)
-                if found is not None:
-                    return found
+        for item in syntax.imports:
+            found = self._exported(module, item, name)
+            if found is not None:
+                return found
         if name in syntax.definitions:
             return (module, syntax.definitions[name])
-        if depth < MAX_DEPTH:
-            stars = [
-                found
-                for item in syntax.imports
-                if item.kind == "reexport-star"
-                and (target := self.resolve(module, item.source)) is not None
-                and (found := self.member(target, name, depth + 1))[1] is not None
-            ]
-            if len({found[0] for found in stars}) == 1:
-                return stars[0]
+        stars = [
+            found
+            for item in syntax.imports
+            if item.kind == "reexport-star"
+            and (target := self.resolve(module, item.source)) is not None
+            and (found := self.member(target, name))[1] is not None
+        ]
+        if len({found[0] for found in stars}) == 1:
+            return stars[0]
         return (module, None)
 
-    def _exported(self, module: str, item: Import, name: str, depth: int) -> Target | None:
+    def _exported(self, module: str, item: Import, name: str) -> Target | None:
         if item.kind == "reexport" and item.exported == name:
             target = self.resolve(module, item.source)
             if target is None:
                 return None
-            return (
-                (target, None)
-                if item.member is None
-                else self.member(target, item.member, depth + 1)
-            )
+            return (target, None) if item.member is None else self.member(target, item.member)
         if item.kind == "export" and item.exported == name:
             local = item.local
             syntax = self.modules[module]
@@ -424,16 +521,16 @@ class JavaScriptResolver:
                 return (module, syntax.definitions[local])
             for binding in syntax.imports:
                 if binding.kind == "import" and binding.local == local:
-                    return self._binding(module, binding, depth + 1)
+                    return self._binding(module, binding)
         return None
 
-    def _binding(self, importer: str, item: Import, depth: int = 0) -> Target | None:
+    def _binding(self, importer: str, item: Import) -> Target | None:
         target = self.resolve(importer, item.source)
         if target is None:
             return None
         if item.member is None:
             return (target, None)
-        return self.member(target, item.member, depth)
+        return self.member(target, item.member)
 
     def references(self, path: str) -> Iterator[Reference]:
         syntax = self.modules[path]
@@ -454,6 +551,11 @@ class JavaScriptResolver:
             return self.member(module, use.members[0]) if use.members else (module, None)
         return self._binding(path, item)
 
+    def _is_alias(self, importer: str, specifier: str) -> bool:
+        """A specifier that a `paths` alias covers, even when it resolves to nothing."""
+        patterns = _alias_patterns(self._compiler_options(posixpath.dirname(importer) or "."))
+        return any(_match(pattern, specifier) is not None for pattern in patterns)
+
     def externals(self, path: str) -> set[str]:
         """Packages imported from outside the repository, by package name."""
         packages = set()
@@ -464,11 +566,22 @@ class JavaScriptResolver:
                 or specifier.startswith((".", "/"))
                 or specifier.startswith("node:")
                 or self.resolve(path, specifier) is not None
+                or self._is_alias(path, specifier)
             ):
                 continue
             parts = specifier.split("/")
-            packages.add("/".join(parts[:2]) if specifier.startswith("@") else parts[0])
+            name = "/".join(parts[:2]) if specifier.startswith("@") else parts[0]
+            if name not in self.claimed:
+                packages.add(name)
         return packages
+
+
+def _pattern_rank(pattern: str) -> tuple[bool, int]:
+    return ("*" in pattern, -len(pattern.split("*", 1)[0]))
+
+
+def _alias_patterns(options: _Options | None) -> list[str]:
+    return list(options[2]) if options is not None else []
 
 
 def _match(pattern: str, specifier: str) -> str | None:
@@ -497,7 +610,7 @@ _TRAILING_COMMAS = re.compile(r",(\s*[}\]])")
 
 def _json(data: bytes) -> dict[str, Any]:
     """Parse JSON with comments and trailing commas, as `tsconfig.json` allows."""
-    raw = data.decode("utf-8", "replace")
+    raw = data.decode("utf-8-sig", "replace")
     stripped = _COMMENTS.sub(lambda match: match.group(0) if match.group(0)[0] == '"' else "", raw)
     try:
         value = json.loads(_TRAILING_COMMAS.sub(r"\1", stripped))

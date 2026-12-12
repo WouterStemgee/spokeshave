@@ -75,7 +75,9 @@ left out.
 
 - fully qualified names in code;
 - static on-demand imports (`import static a.B.*`);
-- a simple name that two on-demand imports provide.
+- a simple name that two on-demand imports provide;
+- member types inherited from a supertype: a nested type a class inherits can be taken for a type
+  of the same name in the class's package.
 
 **External dependencies:** the first two parts of imported package names outside the repository and
 the JDK (`java`, `javax`, `jdk`, `sun`).

@@ -154,3 +154,19 @@ def test_ratings_text_explains_what_is_not_measured(
         "component_entanglement   not measured (no dependencies between top-level components)"
         in text
     )
+
+
+def test_deleting_a_highly_coupled_module_fixes_its_finding(git_repo: GitRepo) -> None:
+    repo = git_repo(
+        {**CORE, **_callers(12), "spokeshave.toml": '[project]\nsource_roots = ["src"]\n'}
+    )
+    from conftest import git  # noqa: PLC0415
+
+    git(repo, "rm", "-q", "-r", "src/core", "src/api")
+    write(repo, {"src/app.py": "x = 1\n"})
+
+    config = load_config(repo, environ={})
+    result = run_check(repo, config, load_model(), detect_change(repo, "main", staged=False))
+
+    fixed = [f for f in result.resolved if f.rule == "maintainability/module-coupling"]
+    assert [(f.location.path, f.change) for f in fixed] == [("src/core/util.py", "fixed")]

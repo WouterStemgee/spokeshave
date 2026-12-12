@@ -29,6 +29,8 @@ from spokeshave.dependencies.syntax import (
 LANGUAGES = ("go",)
 _KNOWN_HOSTS = ("github.com/", "gitlab.com/", "bitbucket.org/")
 _MODULE = re.compile(r"^\s*module\s+(\S+)", re.MULTILINE)
+# `require x v1` and the lines of a `require ( ... )` block: a module path and a version.
+_REQUIRE = re.compile(r"^\s*(?:require\s+)?([\w.\-~]+(?:/[\w.\-~]+)+)\s+v\d", re.MULTILINE)
 PACKAGE_SELF = ""  # the `Use.members` marker for a reference within the package
 
 _QUERY = """
@@ -39,7 +41,14 @@ _QUERY = """
 (call_expression function: (identifier) @call)
 (call_expression function: (index_expression operand: (identifier) @call))
 (type_identifier) @type
-(type_parameter_declaration name: (identifier) @parameter)
+(type_parameter_declaration name: (identifier) @local)
+(parameter_declaration name: (identifier) @local)
+(variadic_parameter_declaration name: (identifier) @local)
+(short_var_declaration left: (expression_list (identifier) @local))
+(range_clause left: (expression_list (identifier) @local))
+(var_spec name: (identifier) @spec)
+(const_spec name: (identifier) @spec)
+(type_spec name: (type_identifier) @spec)
 """
 
 
@@ -49,25 +58,49 @@ def parse(source: str) -> ModuleSyntax:
     found = captures("go", _QUERY, root)
     package = text(found["package"][0]) if found.get("package") else ""
     imports = [_import(node) for node in found.get("import", [])]
-    locals_ = {item.local for item in imports if item.local}
+    definitions = _declarations(root)
+    # Names bound inside functions shadow package names and package-level declarations alike.
+    shadowed = {text(node) for node in found.get("local", [])} | {
+        text(node) for node in found.get("spec", []) if not _top_level(node)
+    }
     uses = [
         Use(operand, (text(node.children[-1]),), line(node))
         for node in found.get("selector", [])
-        if (operand := text(node.children[0])) in locals_
+        if (operand := text(node.children[0])) not in shadowed and operand not in definitions
     ]
-    uses += [Use(text(node), (PACKAGE_SELF,), line(node)) for node in found.get("call", [])]
     uses += [
-        Use(text(node), (PACKAGE_SELF,), line(node))
+        Use(name, (PACKAGE_SELF,), line(node))
+        for node in found.get("call", [])
+        if (name := text(node)) not in shadowed
+    ]
+    uses += [
+        Use(name, (PACKAGE_SELF,), line(node))
         for node in found.get("type", [])
-        if node.parent is None or node.parent.type not in ("qualified_type", "type_spec")
+        if (node.parent is None or node.parent.type not in ("qualified_type", "type_spec"))
+        and (name := text(node)) not in shadowed
     ]
     return ModuleSyntax(
         package=package,
         imports=tuple(imports),
-        definitions=_declarations(root),
+        definitions=definitions,
         uses=tuple(uses),
-        shadowed=frozenset(text(node) for node in found.get("parameter", [])),
+        shadowed=frozenset(shadowed),
     )
+
+
+def _top_level(spec: Node) -> bool:
+    """Whether a `var`, `const` or `type` spec is declared at the top level of the file."""
+    node = spec.parent
+    while node is not None and node.type in (
+        "var_declaration",
+        "const_declaration",
+        "type_declaration",
+        "var_spec_list",
+        "const_spec_list",
+        "type_spec_list",
+    ):
+        node = node.parent
+    return node is not None and node.type == "source_file"
 
 
 def _import(node: Node) -> Import:
@@ -109,33 +142,49 @@ class GoResolver:
     ) -> None:
         self.modules = modules
         self.roots: list[tuple[str, str]] = []  # (module path, directory), longest module first
+        self.required: set[str] = set()  # modules the go.mod files require
         for path, data in config_files.items():
             if posixpath.basename(path) == "go.mod":
-                match = _MODULE.search(data.decode("utf-8", "replace"))
+                content = data.decode("utf-8-sig", "replace")
+                match = _MODULE.search(content)
                 if match:
                     self.roots.append((match.group(1), posixpath.dirname(path)))
+                self.required |= set(_REQUIRE.findall(content))
         self.roots.sort(key=lambda root: -len(root[0]))
         self.declared: dict[tuple[str, str], dict[str, set[str]]] = defaultdict(
             lambda: defaultdict(set)
         )
+        self.by_directory: dict[str, list[tuple[str, dict[str, set[str]]]]] = defaultdict(list)
         for path, syntax in modules.items():
             for name in syntax.definitions:
                 self.declared[(posixpath.dirname(path), syntax.package)][name].add(path)
+        for (folder, package), names in self.declared.items():
+            self.by_directory[folder].append((package, names))
 
     def directory(self, import_path: str) -> str | None:
         """The repository directory of an import path, when it belongs to one of its modules."""
         for module, root in self.roots:
             if import_path == module or import_path.startswith(module + "/"):
                 rest = import_path[len(module) + 1 :]
-                return posixpath.join(root, rest) if root and rest else (root or rest or ".")
+                directory = posixpath.join(root, rest) if root and rest else (root or rest or ".")
+                return None if self._in_nested_module(directory, root) else directory
         return None
 
+    def _in_nested_module(self, directory: str, root: str) -> bool:
+        """Whether a directory belongs to a module nested below `root` (with its own go.mod),
+        which the outer module's import paths cannot reach."""
+        for _, other in self.roots:
+            inside_root = not root or other.startswith(root + "/")
+            if (
+                other != root
+                and inside_root
+                and (directory == other or directory.startswith(other + "/"))
+            ):
+                return True
+        return False
+
     def _package(self, directory: str) -> tuple[str, dict[str, set[str]]] | None:
-        packages = [
-            (package, names)
-            for (folder, package), names in self.declared.items()
-            if folder == ("" if directory == "." else directory)
-        ]
+        packages = self.by_directory.get("" if directory == "." else directory, [])
         return packages[0] if len(packages) == 1 else None
 
     def references(self, path: str) -> Iterator[Reference]:
@@ -171,8 +220,19 @@ class GoResolver:
             first = item.source.split("/")[0]
             if "." not in first or self.directory(item.source) is not None:
                 continue
-            if item.source.startswith(_KNOWN_HOSTS):
-                packages.add("/".join(item.source.split("/")[:3]))
-            else:
-                packages.add(item.source)
+            packages.add(self._module_of(item.source))
         return packages
+
+    def _module_of(self, import_path: str) -> str:
+        """The module an external import path belongs to: the longest module the go.mod files
+        require, else the first three parts on well-known hosts, else the path itself."""
+        required = [
+            module
+            for module in self.required
+            if import_path == module or import_path.startswith(module + "/")
+        ]
+        if required:
+            return max(required, key=len)
+        if import_path.startswith(_KNOWN_HOSTS):
+            return "/".join(import_path.split("/")[:3])
+        return import_path

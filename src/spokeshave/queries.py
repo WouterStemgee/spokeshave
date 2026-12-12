@@ -12,6 +12,7 @@ from spokeshave import git
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
+    corrections,
     revision_sources,
     scope_rules,
     source_lines,
@@ -112,8 +113,9 @@ def guardrails_check(
     base_sources = revision_sources(repo, base_commit) if base_commit else {}
     old = base_sources.get(path)
     work_sources = {**base_sources, path: content.encode("utf-8")}
-    base = analyse_sources(base_sources, rules, model, depth)
-    work = analyse_sources(work_sources, rules, model, depth)
+    fixes = corrections(config)
+    base = analyse_sources(base_sources, rules, model, depth, corrections=fixes)
+    work = analyse_sources(work_sources, rules, model, depth, corrections=fixes)
     status = "modified" if old is not None else "added"
     lines = changed_lines(old.decode("utf-8", "replace"), content) if old is not None else None
     change = Change(

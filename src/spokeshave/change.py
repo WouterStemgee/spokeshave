@@ -252,12 +252,25 @@ def compare(
     return result
 
 
+def _deleted_modules(
+    change: Change, base: Snapshot, fan_in: dict[str, int], result: _Comparison
+) -> None:
+    """A deleted module no longer carries its coupling: its finding is fixed."""
+    for item in change.files:
+        before = fan_in.get(item.path) if item.status == "deleted" else None
+        finding = module_finding(base, item.path, before) if before is not None else None
+        if finding is not None and before is not None:
+            result.better.append(_with_change(finding, "fixed", before))
+
+
 def _compare_coupling(change: Change, base: Snapshot, work: Snapshot, result: _Comparison) -> None:
     """Modules whose fan-in crossed a risk category because of the change (SPEC §11.3)."""
     edges = work.model.risk_edges["module_coupling"]
     base_fan_in = base.graph().fan_in()
+    work_fan_in = work.graph().fan_in()
     renamed = {item.path: item.base_path for item in change.files if item.base_path}
-    for path, value in sorted(work.graph().fan_in().items()):
+    _deleted_modules(change, base, base_fan_in, result)
+    for path, value in sorted(work_fan_in.items()):
         base_path = renamed.get(path, path)
         before = base_fan_in.get(base_path)
         risk_before = risk_category(before or 0, edges)

@@ -165,6 +165,10 @@ def is_field(node: Node, parent: Node | None, name: str) -> bool:
 # -- cache -------------------------------------------------------------------------------------
 
 
+# Bump whenever what a parser extracts changes, so cached results from before are not reused.
+SYNTAX_SCHEMA = 2
+
+
 @cache
 def _extractor() -> str:
     grammars = ",".join(
@@ -178,7 +182,7 @@ def _extractor() -> str:
             "tree-sitter-go",
         )
     )
-    return f"spokeshave-{__version__}/{grammars}"
+    return f"spokeshave-{__version__}/syntax-{SYNTAX_SCHEMA}/{grammars}"
 
 
 def cached_syntax(dialect: str, source: str, read: Callable[[str], ModuleSyntax]) -> ModuleSyntax:

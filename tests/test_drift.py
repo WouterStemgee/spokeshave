@@ -16,7 +16,7 @@ CONFIG = '[project]\nsource_roots = ["src"]\n'
 def _module(*calls: tuple[str, str]) -> str:
     imports = "".join(f"from {module} import {name}\n" for module, name in calls)
     body = "".join(f"    {name}()\n" for _, name in calls) or "    pass\n"
-    return f"{imports}\n\ndef work():\n{body}"
+    return f"{imports}\n\ndef entry():\n{body}"  # never imported under its own name
 
 
 BASE = {
@@ -81,7 +81,9 @@ def test_a_dependency_that_closes_a_cycle_is_cyclic(git_repo: GitRepo) -> None:
     write(
         repo,
         {
-            "src/service/logic.py": _module(("api.routes", "work"))
+            "src/service/logic.py": _module(("api.routes", "entry")).replace(
+                "def entry", "def back"
+            )
             + "\n\ndef run():\n    return 1\n"
         },
     )
@@ -95,9 +97,15 @@ def test_reaching_past_a_components_entry_modules_bypasses_its_gateway(git_repo:
         for index in range(4)
     }
     facade = _module(*((f"core.part_{index}", f"part_{index}") for index in range(4)))
-    users = {f"src/user_{index}/use.py": _module(("core.facade", "work")) for index in range(5)}
+    users = {
+        f"src/user_{index}/use.py": _module(("core.facade", "entry")).replace(
+            "def entry", "def use"
+        )
+        for index in range(5)
+    }
     repo = git_repo({**BASE, **core, "src/core/facade.py": facade, **users})
-    write(repo, {"src/user_0/use.py": _module(("core.facade", "work"), ("core.part_2", "part_2"))})
+    changed = _module(("core.facade", "entry"), ("core.part_2", "part_2"))
+    write(repo, {"src/user_0/use.py": changed.replace("def entry", "def use")})
 
     assert [rule for rule, _, _ in _found(_check(repo))] == ["architecture/bypassed-gateway"]
 

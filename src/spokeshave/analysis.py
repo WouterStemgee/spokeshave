@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from spokeshave import git
 from spokeshave.cache import cached_extract
@@ -20,7 +21,7 @@ from spokeshave.components import (
     independence,
 )
 from spokeshave.config import Config
-from spokeshave.dependencies import DependencyGraph, SourceModule, build_graph
+from spokeshave.dependencies import DependencyGraph, Edge, SourceModule, build_graph
 from spokeshave.duplication import (
     CloneClass,
     CodeLines,
@@ -98,6 +99,7 @@ class Snapshot:
     _ratings: MaintainabilityRatings | None = field(default=None, repr=False)
     _system_volume: CodeVolume | None = field(default=None, repr=False)
     _graph: DependencyGraph | None = field(default=None, repr=False)
+    _memo: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def production(self) -> list[AnalysedFile]:
         return [item for item in self.files.values() if item.file.category is Category.PRODUCTION]
@@ -161,11 +163,14 @@ class Snapshot:
 
     def module_loc(self) -> dict[str, int]:
         """LOC of every production module in the dependency graph."""
-        return {
-            path: facts.loc
-            for path in self.graph().modules
-            if (facts := rated_facts(self.files.get(path))) is not None
-        }
+        if "module_loc" not in self._memo:
+            self._memo["module_loc"] = {
+                path: facts.loc
+                for path in self.graph().modules
+                if (facts := rated_facts(self.files.get(path))) is not None
+            }
+        loc: dict[str, int] = self._memo["module_loc"]
+        return loc
 
     def structure(self, paths: set[str] | None = None) -> Structure:
         """Fan-in and LOC of the graph's modules, optionally restricted to some files."""
@@ -176,10 +181,31 @@ class Snapshot:
         return Structure({path: fan_in.get(path, 0) for path in loc}, loc)
 
     def independence(self) -> Independence:
-        return independence(self.graph(), self.component_of, self.module_loc())
+        if "independence" not in self._memo:
+            self._memo["independence"] = independence(
+                self.graph(), self.component_of, self.module_loc()
+            )
+        result: Independence = self._memo["independence"]
+        return result
 
     def entanglement(self) -> Entanglement:
-        return entanglement(communication_lines(self.graph(), self.component_of))
+        if "entanglement" not in self._memo:
+            lines = communication_lines(self.graph(), self.component_of)
+            self._memo["entanglement"] = entanglement(lines)
+        result: Entanglement = self._memo["entanglement"]
+        return result
+
+    def edges_between(self) -> dict[tuple[str, str], list[Edge]]:
+        """Module dependencies grouped by their pair of top-level components."""
+        if "edges_between" not in self._memo:
+            groups: dict[tuple[str, str], list[Edge]] = defaultdict(list)
+            for edge in self.graph().graph_edges():
+                groups[(self.component_of(edge.source), self.component_of(edge.target))].append(
+                    edge
+                )
+            self._memo["edges_between"] = dict(groups)
+        grouped: dict[tuple[str, str], list[Edge]] = self._memo["edges_between"]
+        return grouped
 
     def component_of(self, path: str) -> str:
         """The top-level component of a file (SPEC §4)."""
@@ -222,7 +248,8 @@ def analyse_sources(
         path: sources[path]
         for path, item in files.items()
         if _is_dependency_config(path)
-        and item.file.category not in (Category.EXCLUDED, Category.VENDORED)
+        and item.file.category
+        not in (Category.EXCLUDED, Category.VENDORED, Category.TEST, Category.GENERATED)
     }
     return Snapshot(
         files,
@@ -448,12 +475,7 @@ def entanglement_findings(snapshot: Snapshot) -> list[Finding]:
 
 def _violation_finding(snapshot: Snapshot, violation: Violation, total: int) -> Finding:
     edges = sorted(
-        (
-            edge
-            for edge in snapshot.graph().graph_edges()
-            if snapshot.component_of(edge.source) == violation.source
-            and snapshot.component_of(edge.target) == violation.target
-        ),
+        snapshot.edges_between().get((violation.source, violation.target), []),
         key=lambda edge: (-edge.weight, edge.source, edge.target),
     )
     heaviest = edges[0]

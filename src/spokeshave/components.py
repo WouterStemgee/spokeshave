@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from spokeshave.dependencies.graph import DependencyGraph
@@ -92,50 +92,130 @@ def communication_lines(
 
 
 def entanglement(lines: Mapping[Line, int]) -> Entanglement:
-    """Mark cyclic and transitive communication lines (SPEC §9.1.6)."""
+    """Mark cyclic and transitive communication lines (SPEC §9.1.6).
+
+    Cycles are broken one strongly connected component at a time: removing a line only changes
+    the component it was in, so the marked lines are the same as when the whole graph is searched
+    again after every removal.
+    """
     remaining = dict(lines)
     violations: list[Violation] = []
-    while True:
-        on_cycle = lines_on_cycles(remaining)
-        if not on_cycle:
-            break
-        source, target = min(on_cycle, key=lambda line: (remaining[line], line[0], line[1]))
+    work = [group for group in _components_of(remaining) if len(group) > 1]
+    while work:
+        group = work.pop()
+        inside = {
+            line: weight
+            for line, weight in remaining.items()
+            if line[0] in group and line[1] in group
+        }
+        source, target = min(inside, key=lambda line: (inside[line], line[0], line[1]))
         kind = CYCLIC if (target, source) in lines else INDIRECT_CYCLIC
         violations.append(Violation(source, target, kind, remaining.pop((source, target))))
+        del inside[(source, target)]
+        work += [part for part in _components_of(inside) if len(part) > 1]
+    violations.sort(key=lambda violation: (violation.source, violation.target))
     violations += [
-        Violation(source, target, TRANSITIVE, weight)
-        for (source, target), weight in sorted(remaining.items())
-        if _is_transitive(remaining, source, target)
+        Violation(source, target, TRANSITIVE, remaining[(source, target)])
+        for source, target in _transitive(remaining)
     ]
     return Entanglement(dict(lines), tuple(violations))
 
 
 def lines_on_cycles(lines: Mapping[Line, int]) -> list[Line]:
-    """Lines whose target can reach their source again."""
-    successors: dict[str, set[str]] = defaultdict(set)
-    for source, target in lines:
-        successors[source].add(target)
-    return sorted(line for line in lines if line[0] in _reachable(successors, line[1]))
+    """Lines whose two ends are in the same strongly connected component."""
+    component: dict[str, int] = {}
+    for index, group in enumerate(_components_of(lines)):
+        for node in group:
+            component[node] = index
+    return sorted(line for line in lines if component[line[0]] == component[line[1]])
 
 
-def _reachable(successors: Mapping[str, set[str]], start: str) -> set[str]:
-    seen = {start}
-    frontier = [start]
+def _components_of(lines: Iterable[Line]) -> list[set[str]]:
+    """Strongly connected components (Tarjan's algorithm, iterative)."""
+    successors: dict[str, list[str]] = defaultdict(list)
+    nodes: set[str] = set()
+    for source, target in sorted(lines):
+        successors[source].append(target)
+        nodes |= {source, target}
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    groups: list[set[str]] = []
+    for start in sorted(nodes):
+        if start in index:
+            continue
+        _visit(start, successors, (index, low, stack, on_stack), groups)
+    return groups
+
+
+def _visit(
+    start: str,
+    successors: Mapping[str, list[str]],
+    state: tuple[dict[str, int], dict[str, int], list[str], set[str]],
+    groups: list[set[str]],
+) -> None:
+    index, low, stack, on_stack = state
+    frames = [(start, iter(successors.get(start, ())))]
+    index[start] = low[start] = len(index)
+    stack.append(start)
+    on_stack.add(start)
+    while frames:
+        node, children = frames[-1]
+        child = next(children, None)
+        if child is not None:
+            if child not in index:
+                index[child] = low[child] = len(index)
+                stack.append(child)
+                on_stack.add(child)
+                frames.append((child, iter(successors.get(child, ()))))
+            elif child in on_stack:
+                low[node] = min(low[node], index[child])
+            continue
+        frames.pop()
+        if frames:
+            parent = frames[-1][0]
+            low[parent] = min(low[parent], low[node])
+        if low[node] == index[node]:
+            groups.append(_pop_group(node, stack, on_stack))
+
+
+def _pop_group(root: str, stack: list[str], on_stack: set[str]) -> set[str]:
+    group = set()
+    while True:
+        member = stack.pop()
+        on_stack.discard(member)
+        group.add(member)
+        if member == root:
+            return group
+
+
+def _transitive(lines: Mapping[Line, int]) -> list[Line]:
+    """Lines B → D where D has outgoing lines (components without are libraries) and another
+    path of at least two lines, each heavier than B → D, leads from B to D."""
+    successors: dict[str, list[tuple[int, str]]] = defaultdict(list)
+    for (start, end), weight in lines.items():
+        successors[start].append((weight, end))
+    found = []
+    for (source, target), weight in sorted(lines.items()):
+        if target in successors and _heavier_path(successors, source, target, weight):
+            found.append((source, target))
+    return found
+
+
+def _heavier_path(
+    successors: Mapping[str, list[tuple[int, str]]], source: str, target: str, weight: int
+) -> bool:
+    seen = {source}
+    frontier = [source]
     while frontier:
-        for successor in successors.get(frontier.pop(), set()):
-            if successor not in seen:
-                seen.add(successor)
-                frontier.append(successor)
-    return seen
-
-
-def _is_transitive(lines: Mapping[Line, int], source: str, target: str) -> bool:
-    """Whether another path of at least two lines, each heavier, leads from source to target."""
-    if not any(line[0] == target for line in lines):
-        return False  # a component without outgoing lines is a library
-    weight = lines[(source, target)]
-    heavier: dict[str, set[str]] = defaultdict(set)
-    for (start, end), other in lines.items():
-        if other > weight and (start, end) != (source, target):
-            heavier[start].add(end)
-    return target in _reachable(heavier, source) - {source}
+        node = frontier.pop()
+        for other, end in successors.get(node, ()):
+            if other <= weight or (node, end) == (source, target):
+                continue
+            if end == target:
+                return True
+            if end not in seen:
+                seen.add(end)
+                frontier.append(end)
+    return False

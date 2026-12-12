@@ -352,3 +352,188 @@ def test_fan_in_counts_referencing_statements() -> None:
         }
     )
     assert graph.fan_in() == {"core.py": 3, "a.py": 0, "b.py": 0}
+
+
+# -- review regressions: never over-report, resolve like the language does -------------------
+
+
+def test_python_names_bound_in_the_file_shadow_imports() -> None:
+    graph = _graph(
+        {
+            "pkg/__init__.py": "",
+            "pkg/config.py": "VALUE = 1\n",
+            "pkg/models.py": "class User:\n    pass\n",
+            "pkg/service.py": (
+                "from pkg import config\nfrom pkg.models import User\n\n"
+                "def load(User):\n    return User.name\n\n"
+                "def build():\n    config = {}\n    return config\n"
+            ),
+        }
+    )
+    assert _edges(graph) == {}
+
+
+def test_python_loose_scripts_do_not_capture_library_imports() -> None:
+    graph = _graph(
+        {
+            "src/app/__init__.py": "",
+            "src/app/core.py": (
+                "import secrets\nimport requests\n\nsecrets.token_hex()\nrequests.get('x')\n"
+            ),
+            "scripts/secrets.py": "def token_hex(): ...\n",
+            "examples/requests.py": "def get(url): ...\n",
+        }
+    )
+    assert _edges(graph) == {}
+    assert graph.external["src/app/core.py"] == {"requests"}
+
+
+def test_python_star_imports_respect_all() -> None:
+    graph = _graph(
+        {
+            "pkg/__init__.py": "from .a import *\n",
+            "pkg/a.py": "__all__ = ['public']\n\ndef public(): ...\n\ndef hidden(): ...\n",
+            "pkg/b.py": "from pkg import public\nfrom pkg import hidden\n\npublic()\nhidden()\n",
+        }
+    )
+    assert _lines(graph, "pkg/b.py", "pkg/a.py") == {(4, 3)}
+
+
+def test_typescript_parameters_locals_and_catch_variables_shadow_imports() -> None:
+    graph = _graph(
+        {
+            "src/config.ts": (
+                "export const config = 1;\nexport class User {}\nexport function helper() {}\n"
+            ),
+            "src/a.ts": (
+                "import { config, User, helper } from './config';\n"
+                "function f(config: number, User?: string) { return config; }\n"
+                "const g = (helper) => helper;\n"
+                "function k() { const config = 2; return config; }\n"
+                "try {} catch (User) { User; }\n"
+                "const { a: b } = require('./config');\n"
+            ),
+        }
+    )
+    assert _edges(graph) == {}
+
+
+def test_typescript_inherited_paths_and_longest_prefix() -> None:
+    graph = _graph(
+        {
+            "packages/lib/src/index.ts": "export const lib = 1;\n",
+            "packages/app/src/main.ts": "import { lib } from '@org/lib';\nlib;\n",
+            "src/components/Button.ts": "export const Button = 1;\n",
+            "src/ui/components/Button.ts": "export const Button = 2;\n",
+            "src/main.ts": "import { Button } from '@/components/Button';\nButton;\n",
+        },
+        {
+            "tsconfig.base.json": (
+                '{"compilerOptions": {"paths": {"@org/lib": ["packages/lib/src/index.ts"]}}}'
+            ),
+            "packages/app/tsconfig.json": '{"extends": "../../tsconfig.base.json"}',
+            "tsconfig.json": (
+                '\N{ZERO WIDTH NO-BREAK SPACE}{"compilerOptions": {"paths": {"@/*": ["src/*"], '
+                '"@/components/*": ["src/ui/components/*"]}}}'
+            ),
+        },
+    )
+    assert ("packages/app/src/main.ts", "packages/lib/src/index.ts") in _edges(graph)
+    assert ("src/main.ts", "src/ui/components/Button.ts") in _edges(graph)
+
+
+def test_typescript_default_export_of_an_import_is_a_re_export() -> None:
+    graph = _graph(
+        {
+            "src/x.ts": "export default class X {}\n",
+            "src/facade.ts": "import X from './x';\nexport default X;\n",
+            "src/main.ts": "import X from './facade';\nnew X();\n",
+        }
+    )
+    assert _edges(graph) == {("src/main.ts", "src/x.ts"): 1}
+
+
+def test_ambiguous_workspace_names_resolve_to_nothing_and_are_not_external() -> None:
+    graph = _graph(
+        {
+            "packages/a/src/index.ts": "export const a = 1;\n",
+            "templates/a/src/index.ts": "export const a = 2;\n",
+            "app/main.ts": "import { a } from '@org/a';\na;\n",
+        },
+        {
+            "packages/a/package.json": '{"name": "@org/a"}',
+            "templates/a/package.json": '{"name": "@org/a"}',
+        },
+    )
+    assert _edges(graph) == {}
+    assert not graph.external.get("app/main.ts")
+
+
+def test_java_higher_precedence_names_block_lower_ones() -> None:
+    graph = _graph(
+        {
+            "src/com/acme/model/Entity.java": "package com.acme.model;\npublic class Entity {}\n",
+            "src/com/acme/model/Order.java": (
+                "package com.acme.model;\nimport javax.persistence.Entity;\n"
+                "@Entity\nclass Order {}\n"
+            ),
+            "src/com/acme/ui/Timer.java": "package com.acme.ui;\npublic class Timer {}\n",
+            "src/com/acme/app/Main.java": (
+                "package com.acme.app;\nimport com.acme.ui.*;\nimport javax.swing.Timer;\n"
+                "class Main { Timer t = new Timer(); }\n"
+            ),
+        }
+    )
+    assert _edges(graph) == {}
+
+
+def test_java_locals_shadow_static_imports() -> None:
+    graph = _graph(
+        {
+            "src/com/x/Util.java": (
+                "package com.x;\npublic class Util {\n  public static int MAX = 1;\n}\n"
+            ),
+            "src/com/y/A.java": (
+                "package com.y;\nimport static com.x.Util.MAX;\n"
+                "class A { int f(int MAX) { return MAX; } }\n"
+            ),
+        }
+    )
+    assert _edges(graph) == {}
+
+
+def test_go_selectors_on_plain_imports_and_local_shadowing() -> None:
+    graph = _graph(
+        {
+            "util/util.go": "package util\n\nfunc Do() {}\n\ntype Thing struct{}\n",
+            "main.go": (
+                'package main\n\nimport "example.com/shop/util"\n\n'
+                "func main() {\n\tutil.Do()\n\tvar t util.Thing\n\t_ = t\n"
+                "\thelper := func() {}\n\thelper()\n}\n"
+            ),
+            "helper.go": "package main\n\nfunc helper() {}\n",
+        },
+        {
+            "go.mod": (
+                "\N{ZERO WIDTH NO-BREAK SPACE}module example.com/shop\n\ngo 1.22\n"
+                "require google.golang.org/grpc v1.60.0\n"
+            )
+        },
+    )
+    assert _edges(graph) == {("main.go", "util/util.go"): 2}
+
+
+def test_go_external_modules_come_from_go_mod() -> None:
+    graph = _graph(
+        {"main.go": 'package main\n\nimport "google.golang.org/grpc/codes"\n'},
+        {"go.mod": "module example.com/shop\n\nrequire (\n\tgoogle.golang.org/grpc v1.60.0\n)\n"},
+    )
+    assert graph.external["main.go"] == {"google.golang.org/grpc"}
+
+
+def test_re_export_cycles_terminate() -> None:
+    files = {f"pkg/m{index}.py": f"from pkg.m{(index + 1) % 6} import *\n" for index in range(6)}
+    files["pkg/__init__.py"] = ""
+    files["pkg/user.py"] = "from pkg.m0 import missing\n" + "missing()\n" * 50
+    graph = _graph(files)
+    assert ("pkg/user.py", "pkg/m0.py") in _edges(graph)
