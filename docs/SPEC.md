@@ -1306,10 +1306,12 @@ commits) and print the text report. They always exit 0: git hooks advise and nev
 
 ### 12.11 CI
 
-A GitHub Action (`WouterStemgee/spokeshave@v1`) installs a pinned Spokeshave, runs
-`spokeshave check --out` on pull requests, uploads `report.sarif` to code scanning, and posts or
-updates one pull request comment with `feedback.md`. Its inputs are `models`, `fail-on` and
-`comment` (on by default). Other CI systems run the same command; the documentation has recipes.
+A GitHub Action (`WouterStemgee/spokeshave@v1`; until 1.0, a release tag) installs a pinned
+Spokeshave, runs `spokeshave check --out` on pull requests, uploads `report.sarif` to code
+scanning, and posts or updates one pull request comment with `feedback.md`. Its inputs are
+`models`, `fail-on` and `comment` (on by default). The engine is installed from the action's own
+source, so the version is pinned with the action. Other CI systems run the same command;
+[ci.md](ci.md) has recipes.
 
 ## 13. Command-line interface
 

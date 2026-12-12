@@ -85,7 +85,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      - run: uvx zizmor@1.33.1 --offline --format=github .github/workflows
+      - run: uvx zizmor@1.33.1 --offline --format=github .github/workflows action.yml
 
   dogfood:
     name: Dogfood
