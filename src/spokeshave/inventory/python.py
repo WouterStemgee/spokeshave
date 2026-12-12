@@ -27,7 +27,7 @@ def requirement(path: str, line: str, *, locked: bool = False) -> Dependency | N
     if match is None or re.match(r"^\s*(?:[-#]|[a-z][a-z0-9+.-]*://|git\+)", line):
         return None
     spec = match.group("spec").strip()
-    pinned = re.fullmatch(r"===?\s*([^\s,]+)", spec)
+    pinned = re.fullmatch(r"===?\s*([^\s,*]+)", spec)  # `==4.*` is a range
     version = pinned.group(1) if pinned else (spec or None)
     return Dependency(
         "pypi", pep503(match.group("name")), version, path, locked=locked and bool(pinned)

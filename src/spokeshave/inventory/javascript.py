@@ -38,12 +38,15 @@ def _packages(path: str, packages: Mapping[str, Any]) -> Iterator[Dependency]:
             continue  # a workspace package of this repository
         installed = key.rsplit("node_modules/", 1)[1]
         name = str(entry.get("name") or installed)  # an alias records the real package name
+        # The root's and workspaces' production dependencies, as the lockfile records them.
+        top = installed in roots and key.count("node_modules/") == 1
         yield Dependency(
             "npm",
             name,
             str(entry.get("version") or "") or None,
             path,
-            direct=installed in roots and key.count("node_modules/") == 1,
+            direct=top,
+            root=top,
             locked=True,
             license=license_of(entry.get("license")),
             requires=_names(entry, "dependencies", "optionalDependencies"),
@@ -121,7 +124,22 @@ def _yarn_header(line: str) -> dict[str, Any] | None:
     at = first.find("@", 1)
     if at < 0 or first[at + 1 :].startswith(_INTERNAL):
         return None
-    return {"name": first[:at], "version": None, "requires": []}
+    name, specifier = first[:at], first[at + 1 :]
+    target = specifier.removeprefix("npm:")
+    # `my-lodash@npm:lodash@^4` is an alias; Berry's `express@npm:^4.18.0` is a plain range.
+    real = _aliased(target) if specifier.startswith("npm:") and "@" in target[1:] else name
+    return {
+        "name": real,
+        "installed_as": name if real != name else None,
+        "version": None,
+        "requires": [],
+    }
+
+
+def _aliased(target: str) -> str:
+    """The package name of an alias target such as `lodash@^4` or `@scope/pkg@1.0.0`."""
+    at = target.find("@", 1)
+    return target[:at] if at > 0 else target
 
 
 def _yarn_dependency_name(line: str) -> str:
@@ -140,6 +158,7 @@ def _yarn_entry(path: str, entry: dict[str, Any] | None) -> Iterator[Dependency]
             direct=False,
             locked=True,
             requires=tuple(entry["requires"]),
+            installed_as=entry.get("installed_as"),
         )
 
 
@@ -184,11 +203,26 @@ def _pnpm_importers(path: str, lines: list[tuple[int, str]]) -> Iterator[Depende
             name = unquoted(stripped.rstrip(":"))
         elif production and indent == _FIELD and name and stripped.startswith("version:"):
             version = unquoted(stripped.split(":", 1)[1]).split("(", 1)[0]
-            if not version.startswith(_INTERNAL):
-                yield Dependency("npm", name, version, path, locked=True)
+            if version.startswith(_INTERNAL):
+                continue
+            real = _aliased(version) if not version[:1].isdigit() else name  # `lodash@4.17.21`
+            if real != name:
+                version = version[len(real) + 1 :]
+            installed = name if real != name else None
+            yield Dependency("npm", real, version, path, locked=True, installed_as=installed)
 
 
 _PnpmPackage = tuple[tuple[str, str], list[str], list[str]]
+
+
+def _pnpm_needed(line: str) -> str:
+    """The package a dependency line needs: its name, or the target of an alias
+    (`my-lodash: lodash@4.17.21`)."""
+    name, _, value = line.partition(":")
+    value = unquoted(value.strip())
+    return (
+        _aliased(value) if value and not value[0].isdigit() and "@" in value[1:] else unquoted(name)
+    )
 
 
 def _pnpm_packages(lines: list[tuple[int, str]]) -> Iterator[_PnpmPackage]:
@@ -206,7 +240,7 @@ def _pnpm_packages(lines: list[tuple[int, str]]) -> Iterator[_PnpmPackage]:
         elif indent == 4:  # noqa: PLR2004 - a field of the package
             field = stripped.rstrip(":")
         elif indent == 6 and field in ("dependencies", "optionalDependencies"):  # noqa: PLR2004
-            needed.append(unquoted(stripped.split(":", 1)[0]))
+            needed.append(_pnpm_needed(stripped))
         elif indent == 6 and field == "peerDependencies":  # noqa: PLR2004
             peers.append(unquoted(stripped.split(":", 1)[0]))
     if key is not None:

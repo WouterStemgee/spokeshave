@@ -109,6 +109,8 @@ def composer_lock(path: str, text: str) -> Iterator[Dependency]:
 _GEM = re.compile(r"""^\s*gem\s+['"]([^'"]+)['"](.*)$""")
 _BLOCK = re.compile(r"\bdo\s*(?:\|[^|]*\|)?\s*$")
 _GROUP_BLOCK = re.compile(r"^\s*group\s+(.+?)\s+do\b")
+# Statements that open a block closed by `end` (a modifier `gem "x" if y` does not).
+_STATEMENT = re.compile(r"^\s*(?:if|unless|case|while|until|begin)\b")
 _DEVELOPMENT = frozenset({"development", "test"})
 
 
@@ -122,8 +124,8 @@ def gemfile(path: str, text: str) -> Iterator[Dependency]:
         if group:
             blocks.append(set(re.findall(r":(\w+)", group.group(1))))
             continue
-        if _BLOCK.search(code):
-            blocks.append(None)  # platforms, source, git, install_if, ...
+        if _BLOCK.search(code) or _STATEMENT.match(code):
+            blocks.append(None)  # platforms, source, git, install_if, if, unless, ...
             continue
         if re.match(r"^\s*end\b", code):
             if blocks:
@@ -315,7 +317,15 @@ def mix_exs(path: str, text: str) -> Iterator[Dependency]:
         if re.search(r"\b(?:path|git|github|in_umbrella):", options):
             continue
         version = re.search(r'"([^"]+)"', options)
-        yield Dependency("hex", name, version.group(1) if version else None, path)
+        package = re.search(r"\bhex:\s*:(\w+)", options)  # `{:my_jason, "~> 1.4", hex: :jason}`
+        real = package.group(1) if package else name
+        yield Dependency(
+            "hex",
+            real,
+            version.group(1) if version else None,
+            path,
+            installed_as=name if real != name else None,
+        )
 
 
 _MIX_LOCK = re.compile(r'^\s*"([^"]+)":\s*\{:hex,\s*:(\w+),\s*"([^"]+)"(.*)$')
@@ -327,12 +337,14 @@ def mix_lock(path: str, text: str) -> Iterator[Dependency]:
         match = _MIX_LOCK.match(line)
         if match:
             needed = re.findall(r"\{:(\w+),", match.group(4))
+            installed, package = match.group(1), match.group(2)
             yield Dependency(
                 "hex",
-                match.group(2),
+                package,
                 match.group(3),
                 path,
                 direct=False,
                 locked=True,
                 requires=tuple(needed),
+                installed_as=installed if installed != package else None,
             )

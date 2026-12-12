@@ -51,8 +51,8 @@ class Dependency:
         if not self.version:
             return None
         version = self.version.strip()
-        if self.locked:
-            return version
+        if self.locked:  # only a version: never a URL, a branch or a wildcard
+            return version if exact(version) and "*" not in version else None
         return pinned(self.ecosystem, version)
 
     @property
@@ -81,14 +81,17 @@ _SEMVER_FULL = re.compile(r"v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-
 
 def pinned(ecosystem: str, version: str) -> str | None:
     """The single release a declared version pins, or ``None`` for a range."""
-    if ecosystem == "npm":
-        return version if _SEMVER_FULL.fullmatch(version) else None
+    if ecosystem == "npm":  # `1.2.3` or `=1.2.3`; `1.2`, `1.x` and `^1.2.3` are ranges
+        bare = version.removeprefix("=").strip()
+        return bare if _SEMVER_FULL.fullmatch(bare) else None
     if ecosystem == "cargo":  # `1.2.3` is a caret range; only `=1.2.3` pins
         match = re.fullmatch(r"=\s*(\d+\.\d+\.\d+\S*)", version)
         return match.group(1) if match else None
-    if ecosystem == "nuget":  # `1.2.3` is a minimum; `[1.2.3]` pins
+    if ecosystem == "nuget":  # `[1.2.3]` pins; `1.2.3` is a minimum NuGet resolves to itself
         match = re.fullmatch(r"\[\s*([^,\]\s]+)\s*\]", version)
-        return match.group(1) if match else None
+        if match:
+            return match.group(1)
+        return version if re.fullmatch(r"\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z.-]+)?", version) else None
     if ecosystem == "maven":  # soft requirements are exact; `[1,2)` and `1.x` are ranges
         return version if re.fullmatch(r"\d[\w.\-]*", version) and "x" not in version else None
     return version if _RELEASE.fullmatch(version) and "x" not in version.lower() else None

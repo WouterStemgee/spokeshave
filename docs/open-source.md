@@ -31,7 +31,7 @@ works offline and cannot run install scripts.
 | Rust | `Cargo.toml` | `Cargo.lock` |
 | PHP | `composer.json` | `composer.lock` |
 | Ruby | `Gemfile` | `Gemfile.lock` |
-| .NET | `*.csproj`, `*.fsproj`, `*.vbproj` | `packages.lock.json` |
+| .NET | `*.csproj`, `*.fsproj`, `*.vbproj`, with the `Directory.Build.props` files above them | `packages.lock.json` |
 | Swift | `Package.swift` | `Package.resolved` |
 | Dart | `pubspec.yaml` | `pubspec.lock` |
 | Elixir | `mix.exs` | `mix.lock` |
@@ -51,13 +51,16 @@ works offline and cannot run install scripts.
   only development tools need stay out. A manifest that declares no production dependencies has
   none, whatever its lockfile holds; a gem library's own runtime dependencies (the `PATH` section
   of `Gemfile.lock`) count as direct. Declared dependencies that the lockfile does not have (a
-  nested project it does not cover) count with their declared ranges. Peer dependencies are not
+  nested project it does not cover) count with their declared ranges, unless they are the
+  repository's own packages (workspace members). Peer dependencies are not
   followed: whoever depends on the package provides them.
 - **One package in several manifests** is one dependency that keeps every manifest that declares
   it.
 - **Without a lockfile**, a manifest counts with its declared ranges, and the dependencies get
   `low` management risk in ecosystems that can lock. A range is never looked up as a version: a
-  bare Cargo `1`, an npm `4.17` or a Swift `from:` is a range. A fully pinned requirements file
+  bare Cargo `1`, an npm `4.17` or a Swift `from:` is a range, while npm `1.2.3`, Cargo `=1.2.3`
+  and NuGet `1.2.3` (the version NuGet resolves to) are versions. A locked entry that is not a
+  version, such as a git URL or a branch, is never sent anywhere. A fully pinned requirements file
   counts as locked. A lockfile that exists but cannot be read (malformed, or larger than 32 MiB)
   is noted; its manifest counts with its ranges but is not reported as unlocked.
 - **Transitive dependencies** count only with `open_source.transitive = true`, and then only for

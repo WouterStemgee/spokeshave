@@ -255,7 +255,14 @@ def analyse_sources(
         for path, item in files.items()
         if _is_dependency_config(path) and _config_category(path, sources[path], rules)
     }
-    config_files |= {path: sources[path] for path in requirement_includes(sources)}
+    # Files that requirement files include with `-r`, under the same scope rules: never from
+    # tests, vendored code or excluded paths.
+    texts = {
+        path: content
+        for path, content in sources.items()
+        if path.endswith((".txt", ".in")) and _config_category(path, content, rules)
+    }
+    config_files |= {path: texts[path] for path in requirement_includes(texts)}
     script_heads = {
         path: sources[path][:SCRIPT_HEAD_BYTES]
         for path, item in files.items()

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 from spokeshave import __version__
+from spokeshave import spdx as expressions
 from spokeshave.inventory import Dependency
 
 if TYPE_CHECKING:
@@ -31,10 +32,6 @@ FORMATS = ("cyclonedx-json", "spdx-json")
 _PURL = re.compile(
     r"^pkg:(?P<type>[a-zA-Z][\w.+-]*)/(?P<path>(?:[^?#]*/)?[^@?#/]+|@[^?#/]+/[^@?#/]+)"
     r"(?:@(?P<version>[^?#]+))?"
-)
-_SPDX_EXPRESSION = re.compile(
-    r"^\(?[A-Za-z0-9.+-]+(?::[A-Za-z0-9.+-]+)?\)?"
-    r"(?:\s+(?:AND|OR|WITH)\s+\(?[A-Za-z0-9.+-]+(?::[A-Za-z0-9.+-]+)?\)?)*$"
 )
 
 
@@ -298,7 +295,7 @@ def _vulnerabilities(items: Sequence[Any], references: Sequence[str]) -> list[di
             if advisory.score is not None and advisory.vector:
                 method = _METHODS.get(advisory.vector.split("/", 1)[0], "other")
                 rating |= {"score": advisory.score, "method": method, "vector": advisory.vector}
-            fix = advisory.fix_after(dependency.version or "")
+            fix = advisory.fix_after(dependency.exact_version or "")
             entry: dict[str, Any] = {
                 "bom-ref": f"{advisory.id}/{reference}",
                 "id": advisory.id,
@@ -348,8 +345,8 @@ def _cyclonedx_component(item: Any, reference: str) -> dict[str, Any]:
         component["group"] = group
     if dependency.version:
         component["version"] = dependency.version
-    if dependency.license:
-        component["licenses"] = [_license_entry(dependency.license)]
+    if item.license:  # from the lockfile, else the registry
+        component["licenses"] = [_license_entry(item.license)]
     return component
 
 
@@ -367,8 +364,13 @@ def _release_properties(history: Any) -> list[dict[str, str]]:
     return found
 
 
+def _declared(license_: str) -> str:
+    """An SPDX `licenseDeclared` value: the expression, when it is a valid one."""
+    return license_ if license_ and expressions.is_valid(license_) else "NOASSERTION"
+
+
 def _license_entry(license_: str) -> dict[str, Any]:
-    if _SPDX_EXPRESSION.match(license_.strip()):
+    if expressions.is_valid(license_.strip()):
         return {"expression": license_.strip()}
     return {"license": {"name": license_.strip()}}
 
@@ -403,7 +405,7 @@ def spdx(
     for index, item in enumerate(items, start=1):
         dependency: Dependency = item.dependency
         identifier = f"SPDXRef-Package-{index}"
-        license_ = dependency.license.strip() if dependency.license else ""
+        license_ = item.license.strip() if item.license else ""
         packages.append(
             {
                 "SPDXID": identifier,
@@ -412,7 +414,7 @@ def spdx(
                 "downloadLocation": "NOASSERTION",
                 "filesAnalyzed": False,
                 "licenseConcluded": "NOASSERTION",
-                "licenseDeclared": license_ if _SPDX_EXPRESSION.match(license_) else "NOASSERTION",
+                "licenseDeclared": _declared(license_),
                 "copyrightText": "NOASSERTION",
                 "externalRefs": [
                     {

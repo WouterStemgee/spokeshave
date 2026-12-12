@@ -190,9 +190,32 @@ def license_risk(expression: str | None, policy: LicensePolicy = DEFAULT_POLICY)
 def shown_license(expression: str | None) -> str | None:
     """A license for agents and reports: a valid SPDX expression as it is, anything else quoted
     as third-party text (SPEC §16.5)."""
-    if expression is None or (len(expression) <= _LICENSE_LIMIT and spdx.is_valid(expression)):
+    if expression is None or _license_like(expression):
         return expression
     return quoted(expression)
+
+
+def _license_like(expression: str) -> bool:
+    """A short, valid SPDX expression of identifiers that look like licenses: with a version
+    number, a `LicenseRef-`, or a known name. Prose arranged as an expression is not."""
+    if len(expression) > _LICENSE_LIMIT or not spdx.is_valid(expression):
+        return False
+    return all(_identifier_like(name) for name in spdx.identifiers(expression))
+
+
+def _identifier_like(name: str) -> bool:
+    return (
+        any(char.isdigit() for char in name)
+        or name.startswith(("LicenseRef-", "DocumentRef-"))
+        or name in PERMISSIVE
+        or name in _KNOWN_NAMES
+        or any(name.upper().startswith(prefix.upper()) for prefix, _ in LICENSE_CLASSES)
+    )
+
+
+_KNOWN_NAMES = frozenset(
+    {"Unlicense", "WTFPL", "PostgreSQL", "Ruby", "Vim", "JSON", "Beerware", "NCSA", "curl"}
+)
 
 
 _LICENSE_LIMIT = 300
@@ -477,7 +500,7 @@ def findings(assessments: Iterable[Assessment]) -> list[Finding]:
 
 
 def _vulnerability_finding(dependency: Dependency, advisory: Advisory) -> Finding:
-    fix = advisory.fix_after(dependency.version or "")
+    fix = advisory.fix_after(dependency.exact_version or "")
     remedy = f"fixed in {fix}" if fix else "no fixed version yet"
     return Finding(
         fingerprint=fingerprint(
@@ -504,7 +527,7 @@ def vulnerability_findings(assessments: Iterable[Assessment]) -> list[Finding]:
             continue
         dependency = item.dependency
         for advisory in item.advisories:
-            fix = advisory.fix_after(dependency.version or "")
+            fix = advisory.fix_after(dependency.exact_version or "")
             found.append(
                 Finding(
                     fingerprint=fingerprint(
@@ -688,7 +711,8 @@ class OpenSourceResult:
                     "risks": dict(item.risks),
                     "excluded": sorted(item.excluded),
                     "vulnerabilities": [
-                        advisory.to_dict(item.dependency.version) for advisory in item.advisories
+                        advisory.to_dict(item.dependency.exact_version)
+                        for advisory in item.advisories
                     ],
                     **_release_dict(item.releases),
                 }

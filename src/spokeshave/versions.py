@@ -37,9 +37,12 @@ _QUALIFIERS = {
     "r": 1,
 }
 _TOKEN = re.compile(r"\d+|[a-z]+")
-_RELEASE = (0, 0)  # the neutral qualifier: the release itself
+# A qualifier is (rank, number, word): a word is compared in full only where numbers tie (SemVer
+# pre-release identifiers such as Go pseudo-versions' timestamps and hashes).
+Qualifier = tuple[int, int, str]
+_RELEASE: Qualifier = (0, 0, "")  # the neutral qualifier: the release itself
 
-Key = tuple[tuple[int, ...], tuple[tuple[int, int], ...]]
+Key = tuple[tuple[int, ...], tuple[Qualifier, ...]]
 
 
 # Ecosystems that follow SemVer precedence: anything after `-` is a pre-release, also a number
@@ -83,10 +86,10 @@ class Version:
         right = other.qualifiers + (other._padding(),) * (size - len(other.qualifiers))
         return 0 if left == right else (-1 if left < right else 1)
 
-    def _padding(self) -> tuple[int, int]:
+    def _padding(self) -> Qualifier:
         """What a shorter qualifier list is extended with: the release itself, except that a
         SemVer pre-release with fewer identifiers sorts first (`alpha` < `alpha.1`)."""
-        return (-2, 0) if self.scheme == "semver" and self.qualifiers else _RELEASE
+        return (-2, 0, "") if self.scheme == "semver" and self.qualifiers else _RELEASE
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, Version) and self._compare(other) == 0
@@ -109,7 +112,7 @@ class Version:
     @property
     def stable(self) -> bool:
         """Not a pre-release."""
-        return all(rank >= 0 for rank, _ in self.qualifiers)
+        return all(rank >= 0 for rank, _, _ in self.qualifiers)
 
 
 def _semver_key(text: str) -> Key:
@@ -121,15 +124,9 @@ def _semver_key(text: str) -> Key:
     if not separator:
         return numbers, ()
     identifiers = [
-        (-1, int(part)) if part.isdigit() else (-1, 10**9 + _word_rank(part))
-        for part in pre.split(".")
+        (-1, int(part), "") if part.isdigit() else (-1, 10**18, part) for part in pre.split(".")
     ]
-    return numbers, ((-1, 0), *identifiers)
-
-
-def _word_rank(word: str) -> int:
-    """Pre-release words in ASCII order, after every number (SemVer §11)."""
-    return int.from_bytes(word[:8].ljust(8, "\0").encode("ascii", "replace"), "big")
+    return numbers, ((-1, 0, ""), *identifiers)
 
 
 def _key(text: str, unknown: int = 0) -> Key:
@@ -138,15 +135,15 @@ def _key(text: str, unknown: int = 0) -> Key:
     match = re.match(r"^(\d+(?:\.\d+)*)(.*)$", lowered)
     numbers = tuple(int(part) for part in match.group(1).split(".")) if match else ()
     rest = match.group(2) if match else lowered
-    qualifiers: list[tuple[int, int]] = []
+    qualifiers: list[Qualifier] = []
     for token in _TOKEN.findall(rest):
         if token.isdigit():
             if qualifiers and qualifiers[-1][1] == 0 and qualifiers[-1][0] != 0:
-                qualifiers[-1] = (qualifiers[-1][0], int(token))  # `rc.1`, `beta2`, `post1`
+                qualifiers[-1] = (qualifiers[-1][0], int(token), "")  # `rc.1`, `beta2`, `post1`
             else:
-                qualifiers.append((1, int(token)))  # `1.0-1`: a build after the release
+                qualifiers.append((1, int(token), ""))  # `1.0-1`: a build after the release
         else:
-            qualifiers.append((_QUALIFIERS.get(token, unknown), 0))
+            qualifiers.append((_QUALIFIERS.get(token, unknown), 0, ""))
     return numbers, tuple(qualifiers)
 
 

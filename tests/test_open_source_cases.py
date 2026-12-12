@@ -4,6 +4,7 @@ what counts as measured, untrusted text and the change check (SPEC §9.5, §11.3
 from __future__ import annotations
 
 import json
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -181,7 +182,9 @@ def test_risks_below_the_objectives_are_not_introduced(git_repo: GitRepo) -> Non
             "spokeshave.toml": '[open_source]\nosv_database = "osv"\n',
         }
     )
-    (repo / "osv").mkdir()
+    (repo / "osv" / "npm").mkdir(parents=True)
+    with zipfile.ZipFile(repo / "osv" / "npm" / "all.zip", "w"):
+        pass  # an npm archive without advisories: vulnerabilities are measured, and none
     lock = json.loads(_lock("4.17.20"))
     lock["packages"][""]["dependencies"]["left-pad"] = "0.0.3"
     lock["packages"]["node_modules/left-pad"] = {"version": "0.0.3"}

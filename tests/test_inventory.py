@@ -34,7 +34,12 @@ def test_package_lock_leaves_out_development_and_workspace_packages() -> None:
         "lockfileVersion": 3,
         "packages": {
             "": {"dependencies": {"express": "^4.18.0"}},
-            "node_modules/express": {"version": "4.18.2", "license": "MIT"},
+            "node_modules/express": {
+                "version": "4.18.2",
+                "license": "MIT",
+                "dependencies": {"accepts": "~1.3.8"},
+                "optionalDependencies": {"fsevents": "2.3.3"},
+            },
             "node_modules/accepts": {"version": "1.3.8"},
             "node_modules/jest": {"version": "29.7.0", "dev": True},
             "node_modules/fsevents": {"version": "2.3.3", "devOptional": True},
@@ -52,7 +57,8 @@ def test_package_lock_leaves_out_development_and_workspace_packages() -> None:
         "pkg:npm/fsevents@2.3.3",
         "pkg:npm/zod@3.22.4",
     }
-    assert _direct(files) == {"pkg:npm/express@4.18.2"}
+    # zod is a production dependency of the `packages/shared` workspace: direct too.
+    assert _direct(files) == {"pkg:npm/express@4.18.2", "pkg:npm/zod@3.22.4"}
 
 
 def test_package_lock_version_one() -> None:

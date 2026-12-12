@@ -32,9 +32,17 @@ class SpdxError(ValueError):
     """Not a valid SPDX license expression."""
 
 
+LENGTH_LIMIT = 2000
+DEPTH_LIMIT = 16
+
+
 def parse(text: str) -> Expression:
-    """The expression tree of `text`; raises `SpdxError` when it is malformed."""
+    """The expression tree of `text`; raises `SpdxError` when it is malformed, longer than
+    `LENGTH_LIMIT` or nested deeper than `DEPTH_LIMIT` (it is third-party text)."""
+    if len(text) > LENGTH_LIMIT:
+        raise SpdxError("expression too long")
     tokens = _tokens(text)
+    _check_depth(tokens)
     expression, position = _choice(tokens, 0)
     if position != len(tokens):
         raise SpdxError(f"unexpected {tokens[position]!r}")
@@ -50,12 +58,33 @@ def evaluate(expression: Expression, risk_of: Callable[[str], int]) -> int:
     return min(risks) if isinstance(expression, Choice) else max(risks)
 
 
+def identifiers(text: str) -> list[str]:
+    """The license identifiers of a valid expression, exceptions left out."""
+    found: list[str] = []
+    pending = [parse(text)]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, str):
+            found.append(node.split(" WITH ", 1)[0])
+        else:
+            pending.extend(node.terms)
+    return sorted(found)
+
+
 def is_valid(text: str) -> bool:
     try:
         parse(text)
     except SpdxError:
         return False
     return True
+
+
+def _check_depth(tokens: list[str]) -> None:
+    depth = 0
+    for token in tokens:
+        depth += {"(": 1, ")": -1}.get(token, 0)
+        if depth > DEPTH_LIMIT:
+            raise SpdxError("expression nested too deeply")
 
 
 def _tokens(text: str) -> list[str]:

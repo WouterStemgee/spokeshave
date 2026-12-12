@@ -29,7 +29,8 @@ FILES = {
     "web/package-lock.json": (
         b'{"lockfileVersion": 3, "packages": {"":'
         b' {"dependencies": {"react": "^18.2.0", "@scope/ui": "1.0.0"}},'
-        b' "node_modules/react": {"version": "18.2.0", "license": "MIT"},'
+        b' "node_modules/react": {"version": "18.2.0", "license": "MIT",'
+        b' "dependencies": {"loose-envify": "^1.1.0"}},'
         b' "node_modules/@scope/ui": {"version": "1.0.0"},'
         b' "node_modules/loose-envify": {"version": "1.4.0"},'
         b' "node_modules/vitest": {"version": "1.0.0", "dev": true}}}'

@@ -15,7 +15,7 @@ from urllib.parse import quote
 from spokeshave import cvss
 from spokeshave.findings import quoted
 from spokeshave.inventory import Dependency
-from spokeshave.network import Client
+from spokeshave.network import Client, NetworkError
 from spokeshave.versions import Version, scheme_of
 
 API = "https://api.osv.dev/v1"
@@ -167,13 +167,18 @@ def query(client: Client, dependencies: Iterable[Dependency]) -> dict[str, list[
             f"{API}/querybatch",
             {"queries": [{"package": {"purl": dependency.purl}} for dependency in chunk]},
         )
-        for dependency, result in zip(chunk, (response or {}).get("results") or [], strict=False):
+        results = response.get("results") if isinstance(response, dict) else None
+        if not isinstance(results, list) or len(results) != len(chunk):
+            raise NetworkError("OSV gave an incomplete answer")  # nothing counts as measured
+        for dependency, result in zip(chunk, results, strict=True):
             ids[dependency.purl] = [str(item["id"]) for item in (result or {}).get("vulns") or []]
     for dependency in wanted:
         records = []
         for identifier in ids.get(dependency.purl, []):
             record = client.get(f"{API}/vulns/{quote(identifier, safe='')}")
-            if isinstance(record, dict) and not record.get("withdrawn"):
+            if not isinstance(record, dict):
+                raise NetworkError(f"OSV did not return {identifier}")
+            if not record.get("withdrawn"):
                 records.append(record)
         ecosystem = ECOSYSTEMS[dependency.ecosystem]
         found[dependency.purl] = [
@@ -191,17 +196,26 @@ class OfflineDatabase:
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        self._loaded: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        self._loaded: dict[str, dict[str, list[dict[str, Any]]] | None] = {}
 
-    def _records(self, ecosystem: str) -> dict[str, list[dict[str, Any]]]:
+    def _records(self, ecosystem: str) -> dict[str, list[dict[str, Any]]] | None:
+        """An ecosystem's records by package name; ``None`` without a readable archive, so its
+        packages are not measured."""
         if ecosystem not in self._loaded:
             archives = (
                 self.root / "osv-scanner" / ecosystem / "all.zip",
                 self.root / ecosystem / "all.zip",
             )
             archive = next((item for item in archives if item.is_file()), None)
-            self._loaded[ecosystem] = _read_archive(archive, ecosystem) if archive else {}
+            try:
+                self._loaded[ecosystem] = _read_archive(archive, ecosystem) if archive else None
+            except (OSError, zipfile.BadZipFile):
+                self._loaded[ecosystem] = None
         return self._loaded[ecosystem]
+
+    def missing(self) -> list[str]:
+        """The ecosystems asked for that have no readable archive."""
+        return sorted(name for name, records in self._loaded.items() if records is None)
 
     def query(self, dependencies: Iterable[Dependency]) -> dict[str, list[Advisory]]:
         found: dict[str, list[Advisory]] = {}
@@ -211,9 +225,12 @@ class OfflineDatabase:
                 continue
             ecosystem = ECOSYSTEMS[dependency.ecosystem]
             name = osv_name(dependency)
+            known = self._records(ecosystem)
+            if known is None:
+                continue
             records = {
                 str(record.get("id")): record
-                for record in self._records(ecosystem).get(_key(ecosystem, name), [])
+                for record in known.get(_key(ecosystem, name), [])
                 if not record.get("withdrawn")
                 and any(affects(entry, version) for entry in _affecting(record, ecosystem, name))
             }
@@ -268,8 +285,12 @@ def _in_range(events: list[Mapping[str, Any]], target: Version) -> bool:
     def version(value: object) -> Version:
         return Version(str(value), target.scheme)
 
+    def order(event: Mapping[str, Any]) -> tuple[bool, Version]:
+        start = event.get("introduced") == "0"  # "0" is before every version, pre-releases too
+        return (not start, version("0" if start else _event_value(event)))
+
     hit = False
-    for event in sorted(events, key=lambda event: version(_event_value(event))):
+    for event in sorted(events, key=order):
         if "introduced" in event:
             hit = hit or event["introduced"] == "0" or target >= version(event["introduced"])
         elif ("fixed" in event and target >= version(event["fixed"])) or (

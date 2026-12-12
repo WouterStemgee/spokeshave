@@ -144,7 +144,11 @@ def test_exports_are_deterministic_and_read_back(
         "lockfileVersion": 3,
         "packages": {
             "": {"dependencies": {"express": "^4"}},
-            "node_modules/express": {"version": "4.18.2", "license": "MIT"},
+            "node_modules/express": {
+                "version": "4.18.2",
+                "license": "MIT",
+                "dependencies": {"accepts": "~0.9.0"},
+            },
             "node_modules/accepts": {"version": "0.9.0"},
         },
     }

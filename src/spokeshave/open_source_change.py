@@ -10,6 +10,8 @@ be measured (no network, no OSV database), the verdict is unknown rather than ac
 
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -38,9 +40,8 @@ class OpenSourceChange:
     investigate: list[str] = field(default_factory=list)  # no fix known
     changed: int = 0
     notes: list[str] = field(default_factory=list)
-    unmeasured: list[str] = field(
-        default_factory=list
-    )  # dimensions with an objective, not measured
+    # Dimensions that have an objective but could not be measured.
+    unmeasured: list[str] = field(default_factory=list)
 
 
 def check(repo: Path, config: Config, sides: tuple[Snapshot, Snapshot]) -> OpenSourceChange:
@@ -61,35 +62,46 @@ def check(repo: Path, config: Config, sides: tuple[Snapshot, Snapshot]) -> OpenS
     data = enrich(changed, settings.client, settings.blocklist, settings.osv_database)
     result.notes += data.notes
     assessments = open_source.assess(changed, settings, data)
-    above: set[tuple[str, str]] = set()
     for item in assessments:
-        above |= _judge(item, config, result)
-    result.findings = [
-        replace(finding, change="introduced")
-        for finding in open_source.findings(assessments)
-        if (finding.rule.removeprefix("open-source/"), finding.location.path) in above
-    ]
+        objectives = _judge(item, (config, settings.blocklist), result)
+        result.findings += [
+            replace(finding, change="introduced")
+            for finding in open_source.findings([item])
+            if _introduced(finding, objectives)
+        ]
     return result
 
 
-def _judge(item: Assessment, config: Config, result: OpenSourceChange) -> set[tuple[str, str]]:
-    """Record one dependency's violations; returns the (dimension, path) pairs above objective."""
-    above = set()
+def _introduced(finding: Finding, objectives: dict[str, str]) -> bool:
+    """A finding of a dependency the change added or upgraded counts when its own risk (for a
+    vulnerability, its advisory's severity) is above the objective of its dimension."""
+    dimension = finding.rule.removeprefix("open-source/")
+    return dimension in objectives and _above(finding.severity, objectives[dimension])
+
+
+def _judge(
+    item: Assessment, context: tuple[Config, Sequence[re.Pattern[str]]], result: OpenSourceChange
+) -> dict[str, str]:
+    """Record one dependency's violations; returns the objective of each dimension it breaks."""
+    config, blocklist = context
+    broken: dict[str, str] = {}
+    internal = any(pattern.search(item.dependency.name) for pattern in blocklist)
     for dimension, key in OBJECTIVES.items():
         objective = config.get("objectives", key)
         risk = item.counted(dimension)
         if objective is None:
             continue
         if item.risks[dimension] is None:
-            result.unmeasured.append(dimension)
+            if not internal:  # internal packages are never looked up, by design
+                result.unmeasured.append(dimension)
             continue
         if risk is None or not _above(risk, str(objective)):
             continue
-        above |= {(dimension, path) for path in item.dependency.paths}
+        broken[dimension] = str(objective)
         label = f"{item.dependency.purl} {dimension} {risk}"
         target = result.violations if _fixable(item, dimension, str(objective)) else None
         (target if target is not None else result.investigate).append(label)
-    return above
+    return broken
 
 
 def _above(risk: str, objective: str) -> bool:

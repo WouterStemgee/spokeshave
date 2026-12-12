@@ -85,7 +85,7 @@ def _vulnerability(item: open_source.Assessment, advisory: Advisory) -> dict[str
         "vector": advisory.vector,
         "summary": quoted(advisory.summary),  # third-party text, quoted (SPEC §16.5)
         "affected_version": dependency.version,
-        "fixed_in": advisory.fix_after(dependency.version or ""),
+        "fixed_in": advisory.fix_after(dependency.exact_version or ""),
         "next": _release(history.next if history else None),
         "latest": _release(history.latest if history else None),
         "url": advisory.url,

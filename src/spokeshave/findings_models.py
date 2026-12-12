@@ -179,8 +179,12 @@ def enabled(config: Config, model: str, found: list[Finding]) -> list[Finding]:
 
 
 def _listed(rule: str, entries: list[str]) -> bool:
+    """Whether a rule is listed, by its ID or a family ending in `/`; case is ignored, since
+    advisory IDs appear in either case."""
+    folded = rule.casefold()
     return any(
-        rule == entry or (entry.endswith("/") and rule.startswith(entry)) for entry in entries
+        folded == entry.casefold() or (entry.endswith("/") and folded.startswith(entry.casefold()))
+        for entry in entries
     )
 
 

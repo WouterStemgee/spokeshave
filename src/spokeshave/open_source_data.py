@@ -48,7 +48,10 @@ def enrich(
     wanted = [dependency for dependency in dependencies if eligible(dependency, blocklist)]
     notes: list[str] = []
     advisories = _advisories(wanted, client, osv_database, notes)
-    measured = advisories is not None
+    # Measured only when OSV answered for every package it could: one unanswered ecosystem must
+    # not let a triaged vulnerability count as fixed.
+    asked = [item for item in wanted if item.ecosystem in osv.ECOSYSTEMS]
+    measured = advisories is not None and all(item.purl in advisories for item in asked)
     packages = _packages(wanted, client, notes) if client.enabled else {}
     if not client.enabled:
         notes.append("not run: freshness and activity need network (" + _ALLOW + ")")
@@ -69,7 +72,10 @@ def _advisories(
     nothing counts as measured (a vulnerability is never taken as fixed for want of an answer)."""
     if osv_database is not None:
         if osv_database.is_dir():
-            return osv.OfflineDatabase(osv_database).query(wanted)
+            database = osv.OfflineDatabase(osv_database)
+            found = database.query(wanted)
+            notes += [f"not run: no readable OSV archive for {name}" for name in database.missing()]
+            return found
         notes.append(f"not run: no OSV database at {osv_database}")
         return None
     if not client.enabled:

@@ -13,13 +13,14 @@ left out. A manifest without a readable lockfile counts with its declared ranges
 
 from __future__ import annotations
 
+import json
 import posixpath
 import re
 import tomllib
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from spokeshave.inventory import javascript, jvm, other, python
@@ -72,6 +73,8 @@ PARSERS: dict[str, Parser] = {
 _GRADLE = ("build.gradle", "build.gradle.kts")
 _CATALOG = "libs.versions.toml"
 _PROJECT_FILES = (".csproj", ".fsproj", ".vbproj")
+# MSBuild imports `Directory.Build.props` into every project below its folder.
+_PROPS = "Directory.Build.props"
 _REQUIREMENTS = re.compile(r"(^|/)requirements([\w.-]*|/[\w.-]+)\.(txt|in)$")
 # Requirement files for development rather than production, by a word of their name.
 _NOT_PRODUCTION = frozenset(
@@ -111,7 +114,7 @@ def is_inventory_file(path: str) -> bool:
     return (
         name in PARSERS
         or name in _GRADLE
-        or name == _CATALOG
+        or name in (_CATALOG, _PROPS)
         or name.endswith(_PROJECT_FILES)
         or _requirements_file(path)
     )
@@ -161,7 +164,8 @@ def inventory(files: Mapping[str, bytes]) -> tuple[list[Dependency], list[str]]:
             parsed[path] = list(_parse(path, text, catalogs))
         except _ERRORS as error:
             notes.append(f"skipped {path}: {type(error).__name__}")
-    return _resolved(parsed, unread=wanted - parsed.keys()), notes
+    known = _Known(_with_props(parsed), unread=wanted - parsed.keys(), own=_own_names(texts))
+    return _resolved(known), notes
 
 
 def _compiled(path: str, paths: set[str]) -> bool:
@@ -188,7 +192,7 @@ def _parse(path: str, text: str, catalogs: Mapping[str, jvm.Catalog]) -> Iterabl
         return PARSERS[name](path, text)
     if name in _GRADLE:
         return jvm.gradle(path, text, _nearest(catalogs, path) or {})
-    if name.endswith(_PROJECT_FILES):
+    if name.endswith(_PROJECT_FILES) or name == _PROPS:
         return other.csproj(path, text)
     return python.requirements(path, text)
 
@@ -222,58 +226,154 @@ def _lockfile_of(manifest: str, available: set[str]) -> str | None:
     return None
 
 
-def _resolved(parsed: Mapping[str, list[Dependency]], unread: set[str]) -> list[Dependency]:
+def _with_props(parsed: dict[str, list[Dependency]]) -> dict[str, list[Dependency]]:
+    """Each .NET project with the package references of the `Directory.Build.props` files in its
+    folder and above, as MSBuild imports them. Props files count on their own only when no project
+    is below them."""
+    props = {
+        path: entries for path, entries in parsed.items() if PurePosixPath(path).name == _PROPS
+    }
+    result = {path: entries for path, entries in parsed.items() if path not in props}
+    used: set[str] = set()
+    for path in [path for path in result if path.endswith(_PROJECT_FILES)]:
+        folders = set(_folders(path))
+        imported = [prop for prop in props if str(PurePosixPath(prop).parent) in folders]
+        used.update(imported)
+        result[path] = [*result[path], *(entry for prop in imported for entry in props[prop])]
+    result.update({path: entries for path, entries in props.items() if path not in used})
+    return result
+
+
+@dataclass(frozen=True)
+class _Known:
+    """What the inventory read: dependencies per file, the inventory files it could not read, and
+    the names of the repository's own packages (workspace members)."""
+
+    parsed: Mapping[str, list[Dependency]]
+    unread: set[str]
+    own: frozenset[str]
+
+
+def _resolved(known: _Known) -> list[Dependency]:
     """Every manifest's dependencies through its lockfile. A manifest whose lockfile exists but
     could not be read counts with its declared ranges, but is not reported as unlocked."""
     manifests_of: dict[str, list[str]] = defaultdict(list)
     found: list[Dependency] = []
-    for path, entries in parsed.items():
+    for path, entries in known.parsed.items():
         if PurePosixPath(path).name in _LOCK_NAMES:
             continue
-        lock = _lockfile_of(path, set(parsed) | unread)
-        if lock is None or lock in unread:
+        lock = _lockfile_of(path, set(known.parsed) | known.unread)
+        if lock is None or lock in known.unread:
             found += [replace(entry, lockable=lock is None and entry.lockable) for entry in entries]
         else:
             manifests_of[lock].append(path)
-    for path, entries in parsed.items():
+    for path, entries in known.parsed.items():
         if PurePosixPath(path).name in _LOCK_NAMES:
             manifests = manifests_of.get(path)
-            declared = [entry for manifest in manifests or [] for entry in parsed[manifest]]
-            found += _production(entries, declared if manifests else None)
-            found += _unresolved(entries, declared)
+            declared = [entry for manifest in manifests or [] for entry in known.parsed[manifest]]
+            flat = PurePosixPath(path).name in _FLAT
+            found += _production(entries, declared if manifests else None, flat=flat)
+            found += _unresolved(path, entries, (manifests or [], known))
     return merged(found)
 
 
-def _unresolved(locked: list[Dependency], declared: list[Dependency]) -> list[Dependency]:
-    """Declared dependencies the lockfile does not have (a nested project it does not cover, or
-    a manifest changed since it was locked): they count with their declared ranges."""
-    keys = {entry.key.lower() for entry in locked}  # NuGet names ignore case
-    return [entry for entry in declared if entry.key.lower() not in keys]
+def _unresolved(
+    lock: str, locked: list[Dependency], context: tuple[list[str], _Known]
+) -> list[Dependency]:
+    """Dependencies declared in a nested project that the lockfile above it does not have: the
+    lockfile does not cover that project, so they count with their declared ranges. A manifest in
+    the lockfile's own folder is covered by it, and the repository's own packages never count."""
+    manifests, known = context
+    names = {name.lower() for entry in locked for name in _names(entry)}
+    folder = PurePosixPath(lock).parent
+    return [
+        entry
+        for manifest in manifests
+        if PurePosixPath(manifest).parent != folder
+        for entry in known.parsed[manifest]
+        if not names.intersection(name.lower() for name in _names(entry))
+        and entry.name.lower() not in known.own
+    ]
 
 
-def _production(locked: list[Dependency], declared: list[Dependency] | None) -> list[Dependency]:
+def _names(entry: Dependency) -> set[str]:
+    """The names a lockfile's dependency lists may use for a package: its own, and the one it is
+    installed under (an alias)."""
+    return {entry.name, entry.key}
+
+
+# Lockfiles that do not record which package needs which.
+_FLAT = frozenset(
+    {"gradle.lockfile", "Package.resolved", "pubspec.lock", "pylock.toml", "Pipfile.lock"}
+)
+
+
+def _production(
+    locked: list[Dependency], declared: list[Dependency] | None, *, flat: bool
+) -> list[Dependency]:
     """A lockfile's packages that production needs: reachable from the direct dependencies
     through the lockfile's dependency lists, when it has them. The direct ones are the paired
-    manifests' production dependencies (none at all when they declare none) and the roots the
-    lockfile records itself, or the lockfile's own direct ones when no manifest is readable."""
+    manifests' production dependencies and the roots the lockfile records itself, or the
+    lockfile's own direct ones when no manifest is readable. A lockfile format without dependency
+    lists (`gradle.lockfile`, `Package.resolved`) counts whole: it cannot tell what needs what."""
     if declared is None:
-        roots = {entry.key for entry in locked if entry.direct}
+        roots = {name.lower() for entry in locked if entry.direct for name in _names(entry)}
     else:
-        roots = {entry.key for entry in declared} | {entry.key for entry in locked if entry.root}
-    marked = [replace(entry, direct=entry.key in roots) for entry in locked]
-    if not any(entry.requires for entry in locked):
-        return marked if declared is None or roots else []
-    by_key: dict[str, list[Dependency]] = defaultdict(list)
+        roots = {name.lower() for entry in declared for name in _names(entry)} | {
+            name.lower() for entry in locked if entry.root for name in _names(entry)
+        }
+    marked = [replace(entry, direct=bool(roots & _lowered(entry))) for entry in locked]
+    if flat:
+        return marked
+    by_name: dict[str, list[Dependency]] = defaultdict(list)
     for entry in locked:
-        by_key[entry.key].append(entry)
-    reachable: set[str] = set()
-    pending = [key for key in roots if key in by_key]
+        for name in _lowered(entry):
+            by_name[name].append(entry)
+    reachable: set[int] = set()
+    pending = [entry for root in roots for entry in by_name.get(root, [])]
     while pending:
-        key = pending.pop()
-        if key not in reachable:
-            reachable.add(key)
-            pending += [needed for entry in by_key[key] for needed in entry.requires]
-    return [entry for entry in marked if entry.key in reachable]
+        entry = pending.pop()
+        if id(entry) not in reachable:
+            reachable.add(id(entry))
+            pending += [
+                item for needed in entry.requires for item in by_name.get(needed.lower(), [])
+            ]
+    return [item for item, entry in zip(marked, locked, strict=True) if id(entry) in reachable]
+
+
+def _lowered(entry: Dependency) -> set[str]:
+    return {name.lower() for name in _names(entry)}
+
+
+def _own_names(texts: Mapping[str, str]) -> frozenset[str]:
+    """The names of the repository's own packages, from their manifests: npm `name`, Cargo
+    `[package] name`, Python `[project] name`, Composer `name`, pub `name:`."""
+    names: set[str] = set()
+    for path, text in texts.items():
+        found = _own_name(PurePosixPath(path).name, text)
+        if found:
+            names.add(found.lower())
+    return frozenset(names)
+
+
+def _own_name(file: str, text: str) -> str | None:
+    try:
+        if file in ("package.json", "composer.json"):
+            name = json.loads(text).get("name")
+        elif file == "Cargo.toml":
+            name = tomllib.loads(text).get("package", {}).get("name")
+        elif file == "pyproject.toml":
+            data = tomllib.loads(text)
+            name = data.get("project", {}).get("name") or data.get("tool", {}).get(
+                "poetry", {}
+            ).get("name")
+            name = python.pep503(name) if isinstance(name, str) else None
+        else:
+            match = re.search(r"^name:\s*(\S+)", text, re.M) if file == "pubspec.yaml" else None
+            name = match.group(1) if match else None
+    except (*_ERRORS, AttributeError):
+        return None
+    return name if isinstance(name, str) else None
 
 
 def merged(found: list[Dependency]) -> list[Dependency]:
@@ -286,5 +386,13 @@ def merged(found: list[Dependency]) -> list[Dependency]:
     for entries in groups.values():
         winner = min(entries, key=lambda item: (not item.direct, not item.locked, item.manifest))
         others = sorted({path for entry in entries for path in entry.paths} - {winner.manifest})
-        best.append(replace(winner, also_in=tuple(others)))
+        best.append(
+            replace(
+                winner,
+                also_in=tuple(others),
+                # what every declaration says the package needs, and a license any of them knows
+                requires=tuple(dict.fromkeys(name for entry in entries for name in entry.requires)),
+                license=winner.license or next((e.license for e in entries if e.license), None),
+            )
+        )
     return sorted(best, key=lambda item: (item.ecosystem, item.name, item.version or ""))
