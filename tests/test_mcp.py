@@ -94,6 +94,7 @@ def test_tools_are_listed_with_schemas(git_repo: GitRepo) -> None:
         "architecture_get_worst_dirs",
         "architecture_get_findings",
         "opensource_get_risks",
+        "opensource_get_vulnerabilities",
     ]
     assert all(tool["inputSchema"]["type"] == "object" for tool in tools)
 

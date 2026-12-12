@@ -7,22 +7,28 @@ never `none`.
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import re
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-from spokeshave import sbom
+from spokeshave import git, sbom
 from spokeshave.ai_inventory import Technology, technologies
 from spokeshave.analysis import LIBRARY_CATEGORIES, Snapshot
 from spokeshave.config import OPEN_SOURCE_DIMENSIONS, Config, ConfigError
-from spokeshave.findings import Finding, Location, fingerprint, register
+from spokeshave.findings import Finding, Location, Measure, fingerprint, register
 from spokeshave.findings import Rule as RuleDocumentation
 from spokeshave.globs import matches_any
 from spokeshave.inventory import Dependency, inventory, merged
+from spokeshave.network import Client
+from spokeshave.open_source_data import Enrichment, Releases, enrich, releases
+from spokeshave.osv import Advisory
 from spokeshave.rating import PERCENT, Scale, geometric_mean, rate
+from spokeshave.registries import Package
 
 RISKS = ("none", "low", "medium", "high", "critical")
 
@@ -232,6 +238,14 @@ class Exclusion:
             return False
         return not self.license or (dependency.license or "").casefold() == self.license.casefold()
 
+    def covers_advisory(self, dependency: Dependency, advisory: Advisory) -> bool:
+        """Whether this entry excludes one advisory (by its ID or an alias) for a dependency."""
+        if self.advisory is None or self.advisory not in (advisory.id, *advisory.aliases):
+            return False
+        if self.purl and not _same_package(self.purl, dependency.purl):
+            return False
+        return not self.path or matches_any(dependency.manifest, (self.path,))
+
 
 def _same_package(pattern: str, purl: str) -> bool:
     """A purl with a version matches that version only; without one, every version."""
@@ -249,6 +263,10 @@ class Settings:
     sbom: tuple[Dependency, ...] = ()  # dependencies from imported SBOMs
     sbom_only: bool = False  # `open_source.source = "sbom"`: the SBOMs replace the scan
     notes: tuple[str, ...] = ()
+    client: Client = field(default_factory=lambda: Client(enabled=False))
+    osv_database: Path | None = None
+    blocklist: tuple[re.Pattern[str], ...] = ()
+    reference: datetime = field(default_factory=lambda: datetime.now(UTC))  # HEAD's date
 
 
 def settings_of(config: Config, repo: Path) -> Settings:
@@ -256,6 +274,8 @@ def settings_of(config: Config, repo: Path) -> Settings:
     policy = DEFAULT_POLICY if policy_path == "default" else load_policy(repo / policy_path)
     exclusions = tuple(Exclusion(**entry) for entry in config.get("open_source", "exclude"))
     imported, notes = sbom.imported(repo, [str(item) for item in config.get("open_source", "sbom")])
+    database = str(config.get("open_source", "osv_database") or "")
+    committed = git.committed_at(repo)
     return Settings(
         bool(config.get("open_source", "transitive")),
         policy,
@@ -263,6 +283,10 @@ def settings_of(config: Config, repo: Path) -> Settings:
         tuple(imported),
         config.get("open_source", "source") == "sbom",
         tuple(notes),
+        Client(enabled=bool(config.get("network", "enabled"))),
+        (repo / database).expanduser() if database else None,
+        tuple(re.compile(pattern) for pattern in config.get("open_source", "blocklist")),
+        datetime.fromisoformat(committed) if committed else datetime.now(UTC),
     )
 
 
@@ -274,21 +298,38 @@ class Assessment:
     dependency: Dependency
     risks: Mapping[str, str | None]
     excluded: frozenset[str] = frozenset()
+    advisories: tuple[Advisory, ...] = ()  # those that count: not excluded
+    releases: Releases | None = None
 
     def counted(self, dimension: str) -> str | None:
         """The risk that counts in ratings and findings: ``None`` when unmeasured or excluded."""
         return None if dimension in self.excluded else self.risks[dimension]
 
 
-def assess(dependencies: Iterable[Dependency], settings: Settings = Settings()) -> list[Assessment]:
+def assess(
+    dependencies: Iterable[Dependency],
+    settings: Settings = Settings(),
+    enrichment: Enrichment | None = None,
+) -> list[Assessment]:
     """Risks per dimension. Transitive dependencies count only for vulnerability and license."""
+    enrichment = enrichment or Enrichment()
     assessed = []
     for dependency in dependencies:
+        package = enrichment.packages.get((dependency.ecosystem, dependency.name))
+        history = releases(dependency, package, settings.reference) if dependency.direct else None
+        advisories = tuple(
+            advisory
+            for advisory in enrichment.advisories.get(dependency.purl, ())
+            if not any(entry.covers_advisory(dependency, advisory) for entry in settings.exclusions)
+        )
+        measured = dependency.purl in enrichment.advisories
         risks: dict[str, str | None] = {
-            "vulnerability": None,
-            "license": license_risk(dependency.license, settings.policy),
-            "freshness": None,
-            "activity": None,
+            "vulnerability": _worst(advisory.severity for advisory in advisories)
+            if measured
+            else None,
+            "license": _license(dependency, package, settings.policy),
+            "freshness": history.freshness if history else None,
+            "activity": history.activity if history else None,
             "stability": stability_risk(dependency.version) if dependency.direct else None,
             "management": management_risk(dependency) if dependency.direct else None,
         }
@@ -297,8 +338,23 @@ def assess(dependencies: Iterable[Dependency], settings: Settings = Settings()) 
             for dimension in DIMENSIONS
             if any(entry.covers(dependency, dimension) for entry in settings.exclusions)
         )
-        assessed.append(Assessment(dependency, risks, excluded))
+        assessed.append(Assessment(dependency, risks, excluded, advisories, history))
     return assessed
+
+
+def _worst(levels: Iterable[str]) -> str:
+    return max(levels, key=RISKS.index, default="none")
+
+
+def _license(dependency: Dependency, package: Package | None, policy: LicensePolicy) -> str | None:
+    """The license risk from the lockfile, else from the registry; a registry that reports
+    licenses but has none for this version means a missing license: `high` (SPEC §9.5.2)."""
+    expression = dependency.license
+    if expression is None and package is not None and dependency.version:
+        expression = package.licenses.get(dependency.version)
+        if expression is None and package.reports_licenses and package.released:
+            return policy.unknown
+    return license_risk(expression, policy)
 
 
 # -- unmanaged dependencies --------------------------------------------------------------------
@@ -355,9 +411,15 @@ def findings(assessments: Iterable[Assessment]) -> list[Finding]:
     found = []
     for item in assessments:
         dependency = item.dependency
+        if item.counted("vulnerability") is not None:
+            found += [
+                _vulnerability_finding(dependency, advisory)
+                for advisory in item.advisories
+                if advisory.severity in REPORTED
+            ]
         for dimension in DIMENSIONS:
             risk = item.counted(dimension)
-            if risk in REPORTED:
+            if dimension != "vulnerability" and risk in REPORTED:
                 found.append(
                     Finding(
                         fingerprint=fingerprint(
@@ -375,6 +437,61 @@ def findings(assessments: Iterable[Assessment]) -> list[Finding]:
     return found
 
 
+def _vulnerability_finding(dependency: Dependency, advisory: Advisory) -> Finding:
+    fix = advisory.fix_after(dependency.version or "")
+    remedy = f"fixed in {fix}" if fix else "no fixed version yet"
+    return Finding(
+        fingerprint=fingerprint(
+            "open-source/vulnerability", _without_version(dependency.purl), advisory.id
+        ),
+        rule="open-source/vulnerability",
+        model="open-source",
+        prop="vulnerability",
+        severity=advisory.severity if advisory.severity != "none" else "information",
+        location=Location(dependency.manifest, 1, 1),
+        message=f"{dependency.purl}: {advisory.id} ({advisory.severity}), {remedy}.",
+        risk=advisory.severity,
+    )
+
+
+def vulnerability_findings(assessments: Iterable[Assessment]) -> list[Finding]:
+    """Known vulnerabilities as security findings, from tool `spokeshave-open-source` (SPEC
+    §9.3.1): one per dependency and advisory, with the advisory's CVSS severity. Their CWE is
+    the weakness in this repository, depending on a vulnerable component (CWE-1395); the
+    advisory's own CWEs describe the library and are listed with the vulnerability."""
+    found = []
+    for item in assessments:
+        if item.counted("vulnerability") is None:
+            continue
+        dependency = item.dependency
+        for advisory in item.advisories:
+            fix = advisory.fix_after(dependency.version or "")
+            found.append(
+                Finding(
+                    fingerprint=fingerprint(
+                        VULNERABILITY_RULE, _without_version(dependency.purl), advisory.id
+                    ),
+                    rule=f"{VULNERABILITY_RULE}/{advisory.id.lower()}",
+                    model="security",
+                    prop=None,
+                    severity=advisory.severity if advisory.severity != "none" else "information",
+                    location=Location(dependency.manifest, 1, 1),
+                    message=f"{dependency.purl} has known vulnerability {advisory.id}"
+                    + (f"; fixed in {fix}." if fix else "; no fixed version yet."),
+                    measure=Measure("cvss", advisory.score, 0)
+                    if advisory.score is not None
+                    else None,
+                    cwe=(VULNERABLE_COMPONENT_CWE,),
+                    tool="spokeshave-open-source",
+                )
+            )
+    return found
+
+
+VULNERABILITY_RULE = "security/spokeshave-open-source"
+VULNERABLE_COMPONENT_CWE = 1395  # Dependency on Vulnerable Third-Party Component
+
+
 def _without_version(purl: str) -> str:
     """A package URL without its version (names are percent-encoded, so `@` only precedes it)."""
     head, separator, _ = purl.rpartition("@")
@@ -382,6 +499,27 @@ def _without_version(purl: str) -> str:
 
 
 MANAGEMENT_SCALE = Scale(3.0, 6.0, 9.0, 13.5)
+# Percentages of dependencies beyond each age, rated separately (SPEC §9.5.3).
+AGE_SCALES: dict[str, tuple[tuple[float, Scale], ...]] = {
+    "freshness": (
+        (1.0, Scale(17.1, 34.2, 51.3, 77.0)),
+        (2.0, Scale(9.6, 19.1, 28.7, 43.0)),
+        (3.5, Scale(5.6, 11.1, 16.7, 25.0)),
+        (5.0, Scale(0.0, 0.0, 2.0, 5.0)),
+    ),
+    "activity": (
+        (1.0, Scale(10.7, 21.4, 32.1, 48.2)),
+        (2.0, Scale(6.5, 13.0, 19.5, 29.3)),
+        (4.0, Scale(4.8, 9.6, 14.4, 21.6)),
+        (5.5, Scale(0.0, 0.0, 2.0, 5.0)),
+    ),
+}
+
+
+def _years(history: Releases, dimension: str) -> float | None:
+    return history.freshness_years if dimension == "freshness" else history.activity_years
+
+
 _STEPS = (5.5, 4.5, 3.5, 2.5, 1.5)
 
 
@@ -438,6 +576,19 @@ def ratings(assessments: Sequence[Assessment]) -> Ratings:
         dimensions["license"] = license_rating(measured["license"])
     if measured["vulnerability"]:
         dimensions["vulnerability"] = vulnerability_rating(measured["vulnerability"])
+    for dimension, columns in AGE_SCALES.items():
+        ages = [
+            years
+            for item in assessments
+            if item.counted(dimension) is not None
+            and item.releases is not None
+            and (years := _years(item.releases, dimension)) is not None
+        ]
+        if ages:
+            dimensions[dimension] = min(
+                rate(PERCENT * sum(1 for age in ages if age > floor) / len(ages), scale)
+                for floor, scale in columns
+            )
     if measured["management"]:
         unmanaged_share = (
             PERCENT * measured["management"].count("high") / len(measured["management"])
@@ -481,6 +632,7 @@ class OpenSourceResult:
     ratings: Ratings
     notes: list[str]
     ai: list[Technology] = field(default_factory=list)
+    vulnerabilities_measured: bool = False  # OSV was asked, online or offline
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -495,6 +647,10 @@ class OpenSourceResult:
                     "license": item.dependency.license,
                     "risks": dict(item.risks),
                     "excluded": sorted(item.excluded),
+                    "vulnerabilities": [
+                        advisory.to_dict(item.dependency.version) for advisory in item.advisories
+                    ],
+                    **_release_dict(item.releases),
                 }
                 for item in self.assessments
             ],
@@ -514,12 +670,32 @@ def analyse(snapshot: Snapshot, settings: Settings = Settings()) -> OpenSourceRe
     copies = unmanaged(
         {path: _head_lines(snapshot, path) for path in unmanaged_candidates(snapshot)}
     )
-    assessments = assess([*declared, *copies], settings)
+    data = enrich(declared, settings.client, settings.blocklist, settings.osv_database)
+    assessments = assess([*declared, *copies], settings, data)
     ai = technologies(declared)
-    notes.append(
-        "vulnerability, freshness and activity need data from OSV and deps.dev: not measured"
-    )
-    return OpenSourceResult(assessments, findings(assessments), ratings(assessments), notes, ai)
+    notes += data.notes
+    measured = settings.client.enabled or settings.osv_database is not None
+    result = OpenSourceResult(assessments, findings(assessments), ratings(assessments), notes, ai)
+    return dataclasses.replace(result, vulnerabilities_measured=measured)
+
+
+def _release_dict(history: Releases | None) -> dict[str, object]:
+    if history is None:
+        return {}
+    return {
+        "next": _version_dict(history.next),
+        "latest": _version_dict(history.latest),
+        "freshness_years": _rounded(history.freshness_years),
+        "activity_years": _rounded(history.activity_years),
+    }
+
+
+def _version_dict(entry: tuple[str, str] | None) -> dict[str, str] | None:
+    return {"version": entry[0], "released": entry[1]} if entry else None
+
+
+def _rounded(value: float | None) -> float | None:
+    return None if value is None else round(value, 2)
 
 
 def _head_lines(snapshot: Snapshot, path: str) -> list[str] | None:

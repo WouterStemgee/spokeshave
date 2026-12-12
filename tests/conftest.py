@@ -12,6 +12,11 @@ import pytest
 GitRepo = Callable[[dict[str, str]], Path]
 
 
+def _no_network(method: str, url: str, body: bytes | None) -> None:
+    """Tests never reach the network: they pass their own fetch function."""
+    raise AssertionError(f"a test tried to reach the network: {method} {url}")
+
+
 @pytest.fixture(autouse=True)
 def isolated_environment(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
@@ -22,6 +27,7 @@ def isolated_environment(
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setattr("spokeshave.network._urllib_fetch", _no_network)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 

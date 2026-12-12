@@ -168,7 +168,10 @@ def _repository(args: argparse.Namespace) -> tuple[Path, Config]:
     repo = git.repo_root(Path(args.repo).resolve())
     if repo is None:
         raise UsageError(f"not a git repository: {args.repo}")
-    return repo, load_config(repo)
+    config = load_config(repo)
+    if getattr(args, "network", False):  # `--network`: consent for this run (SPEC §16.2)
+        config.values["network"]["enabled"] = True
+    return repo, config
 
 
 def _model(config: Config) -> Model:

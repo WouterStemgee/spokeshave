@@ -1,0 +1,146 @@
+"""The data open-source health needs from outside the repository (SPEC §9.5.2): advisories from
+OSV and release history from deps.dev or the ecosystem's registry. Only managed dependencies with
+an exact version are looked up, never those matching `open_source.blocklist`."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from spokeshave import osv, registries
+from spokeshave.inventory import Dependency
+from spokeshave.network import Client, NetworkError
+from spokeshave.osv import Advisory
+from spokeshave.registries import Package
+from spokeshave.versions import Version
+
+
+@dataclass(frozen=True)
+class Enrichment:
+    """Advisories per package URL and registry data per (ecosystem, name); a key that is missing
+    means not measured."""
+
+    advisories: Mapping[str, list[Advisory]] = field(default_factory=dict)
+    packages: Mapping[tuple[str, str], Package] = field(default_factory=dict)
+    notes: tuple[str, ...] = ()
+
+
+def eligible(dependency: Dependency, blocklist: Sequence[re.Pattern[str]]) -> bool:
+    """Whether a dependency may be looked up: managed, exact and not an internal package."""
+    return (
+        dependency.managed
+        and bool(dependency.version)
+        and "@" in dependency.purl
+        and not any(pattern.search(dependency.name) for pattern in blocklist)
+    )
+
+
+def enrich(
+    dependencies: Iterable[Dependency],
+    client: Client,
+    blocklist: Sequence[re.Pattern[str]],
+    osv_database: Path | None = None,
+) -> Enrichment:
+    wanted = [dependency for dependency in dependencies if eligible(dependency, blocklist)]
+    notes: list[str] = []
+    advisories = _advisories(wanted, client, osv_database, notes)
+    packages = _packages(wanted, client, notes) if client.enabled else {}
+    if not client.enabled:
+        notes.append("not run: freshness and activity need network (" + _ALLOW + ")")
+        if osv_database is None:
+            notes.append(
+                "not run: vulnerabilities need network or an OSV database (" + _ALLOW + ")"
+            )
+    return Enrichment(advisories, packages, tuple(notes))
+
+
+_ALLOW = "allow it with --network or network.enabled = true"
+
+
+def _advisories(
+    wanted: list[Dependency], client: Client, osv_database: Path | None, notes: list[str]
+) -> dict[str, list[Advisory]]:
+    if osv_database is not None:
+        if osv_database.is_dir():
+            return osv.OfflineDatabase(osv_database).query(wanted)
+        notes.append(f"not run: no OSV database at {osv_database}")
+        return {}
+    if not client.enabled:
+        return {}
+    try:
+        return osv.query(client, wanted)
+    except NetworkError as error:
+        notes.append(f"not run: OSV failed: {error}")
+        return {}
+
+
+def _packages(
+    wanted: list[Dependency], client: Client, notes: list[str]
+) -> dict[tuple[str, str], Package]:
+    packages: dict[tuple[str, str], Package] = {}
+    for dependency in {(item.ecosystem, item.name): item for item in wanted}.values():
+        try:
+            found = registries.package(client, dependency)
+        except NetworkError as error:
+            notes.append(f"not run: release data failed: {error}")
+            return packages
+        if found is not None:
+            packages[(dependency.ecosystem, dependency.name)] = found
+    return packages
+
+
+# -- freshness and activity (SPEC §9.5.2), as of the committer date of HEAD ----------------------
+
+YEAR_DAYS = 365.25
+FRESHNESS_LEVELS = ((3.5, "critical"), (2.0, "high"), (1.0, "medium"), (0.0, "low"))
+ACTIVITY_LEVELS = ((5.5, "critical"), (4.0, "high"), (2.0, "medium"), (1.0, "low"))
+
+
+@dataclass(frozen=True)
+class Releases:
+    """A dependency's position in its release history."""
+
+    freshness: str | None  # risk; None when not measured
+    freshness_years: float | None  # how long a newer release has been available
+    activity: str | None
+    activity_years: float | None  # time since the latest release
+    next: tuple[str, str] | None  # the first newer release and its date
+    latest: tuple[str, str] | None  # the latest release and its date
+    released: str | None = None  # the release date of the version in use
+
+
+def releases(dependency: Dependency, package: Package | None, reference: datetime) -> Releases:
+    """Freshness and activity of one dependency, counting only releases up to `reference`."""
+    if package is None:
+        return Releases(None, None, None, None, None, None)
+    released = {version: when for version, when in package.released.items() if when <= reference}
+    stable = sorted(Version(text) for text in released if Version(text).stable)
+    latest = (stable[-1].text, released[stable[-1].text].date().isoformat()) if stable else None
+    activity, activity_years = _activity(package, released, reference)
+    in_use = released.get(dependency.version or "")
+    date = in_use.date().isoformat() if in_use else None
+    if not dependency.version or not stable:
+        return Releases(None, None, activity, activity_years, None, latest, date)
+    current = Version(dependency.version)
+    later = [version for version in stable if version > current]
+    if not later:
+        return Releases("none", 0.0, activity, activity_years, None, latest, date)
+    first = min(released[version.text] for version in later)
+    years = (reference - first).days / YEAR_DAYS
+    level = next(name for floor, name in FRESHNESS_LEVELS if years > floor or floor == 0.0)
+    following = (later[0].text, released[later[0].text].date().isoformat())
+    return Releases(level, years, activity, activity_years, following, latest, date)
+
+
+def _activity(
+    package: Package, released: Mapping[str, datetime], reference: datetime
+) -> tuple[str | None, float | None]:
+    if not released:
+        return None, None
+    years = (reference - max(released.values())).days / YEAR_DAYS
+    if package.deprecated:
+        return "critical", years
+    return next((name for floor, name in ACTIVITY_LEVELS if years > floor), "none"), years

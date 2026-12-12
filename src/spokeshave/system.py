@@ -8,7 +8,15 @@ from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from spokeshave import __version__, architecture, architecture_rules, git, history, open_source
+from spokeshave import (
+    __version__,
+    architecture,
+    architecture_rules,
+    git,
+    history,
+    open_source,
+    triage,
+)
 from spokeshave import findings_models as findings_models_module
 from spokeshave.analysis import (
     Snapshot,
@@ -34,6 +42,7 @@ from spokeshave.rating import PERCENT
 from spokeshave.report import star_text
 from spokeshave.scope import Category
 from spokeshave.security import FINDINGS_MODELS, OPEN_STATUSES
+from spokeshave.security_models import categorize
 
 
 @dataclass(frozen=True)
@@ -99,6 +108,8 @@ def analyse_repository(
         for name in findings_models
     }
     health = open_source.analyse(snapshot, open_source.settings_of(config, repo))
+    if "security" in models:
+        _add_vulnerabilities(repo, config, models["security"], health)
     rules = architecture_rules_of(config)
     findings = [
         *unit_findings(snapshot),
@@ -171,6 +182,22 @@ def ratings_dict(result: SystemResult) -> dict[str, Any]:
         **{name: findings_model_dict(found) for name, found in result.models.items()},
         "open_source": _open_source_ratings(result.open_source),
     }
+
+
+def _add_vulnerabilities(
+    repo: Path, config: Config, security: ModelFindings, health: OpenSourceResult
+) -> None:
+    """Known vulnerabilities of dependencies join the security findings (SPEC §9.3.1), with
+    their categories and triage status."""
+    found = categorize(
+        open_source.vulnerability_findings(health.assessments), str(config.get("security", "model"))
+    )
+    security.findings = sorted(
+        [*security.findings, *triage.apply(found, triage.read(repo))],
+        key=lambda finding: (finding.location.path, finding.location.start_line, finding.rule),
+    )
+    if health.vulnerabilities_measured:
+        security.analysed.append(f"{open_source.VULNERABILITY_RULE}/")
 
 
 def _open_source_ratings(result: OpenSourceResult | None) -> dict[str, Any] | None:

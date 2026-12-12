@@ -230,7 +230,40 @@ def cyclonedx(
         },
         "components": components,
         "dependencies": [{"ref": "root", "dependsOn": direct}],
+        "vulnerabilities": _vulnerabilities(items),
     }
+
+
+_METHODS = {"CVSS:4.0": "CVSSv4", "CVSS:3.1": "CVSSv31", "CVSS:3.0": "CVSSv3"}
+
+
+def _vulnerabilities(items: Sequence[Any]) -> list[dict[str, Any]]:
+    """CycloneDX vulnerabilities: one per advisory and affected component, with its rating."""
+    found = []
+    for item in items:
+        dependency: Dependency = item.dependency
+        for advisory in item.advisories:
+            rating: dict[str, Any] = {"source": {"name": "OSV"}, "severity": advisory.severity}
+            if advisory.score is not None and advisory.vector:
+                method = _METHODS.get(advisory.vector.split("/", 1)[0], "other")
+                rating |= {"score": advisory.score, "method": method, "vector": advisory.vector}
+            fix = advisory.fix_after(dependency.version or "")
+            entry: dict[str, Any] = {
+                "bom-ref": f"{advisory.id}/{dependency.purl}",
+                "id": advisory.id,
+                "source": {"name": "OSV", "url": advisory.url},
+                "ratings": [rating],
+                "affects": [{"ref": dependency.purl}],
+            }
+            if advisory.cwe:
+                entry["cwes"] = list(advisory.cwe)
+            if advisory.aliases:
+                entry["references"] = [
+                    {"id": alias, "source": {"name": "OSV"}} for alias in advisory.aliases
+                ]
+            entry["recommendation"] = f"Upgrade to {fix}." if fix else "No fixed version yet."
+            found.append(entry)
+    return sorted(found, key=lambda entry: entry["bom-ref"])
 
 
 def _cyclonedx_component(item: Any) -> dict[str, Any]:
@@ -252,6 +285,7 @@ def _cyclonedx_component(item: Any) -> dict[str, Any]:
         "properties": [
             {"name": "spokeshave:transitive", "value": str(not dependency.direct).lower()},
             {"name": "spokeshave:managed", "value": str(dependency.managed).lower()},
+            *_release_properties(item.releases),
             *(
                 {"name": f"spokeshave:risk:{dimension}", "value": risk}
                 for dimension, risk in item.risks.items()
@@ -266,6 +300,20 @@ def _cyclonedx_component(item: Any) -> dict[str, Any]:
     if dependency.license:
         component["licenses"] = [_license_entry(dependency.license)]
     return component
+
+
+def _release_properties(history: Any) -> list[dict[str, str]]:
+    """The release date of the version in use, and the next and latest versions (SPEC §9.5.4)."""
+    if history is None:
+        return []
+    found = []
+    if history.released:
+        found.append({"name": "spokeshave:release_date", "value": history.released})
+    for label, entry in (("next", history.next), ("latest", history.latest)):
+        if entry:
+            found.append({"name": f"spokeshave:{label}_version", "value": entry[0]})
+            found.append({"name": f"spokeshave:{label}_release_date", "value": entry[1]})
+    return found
 
 
 def _license_entry(license_: str) -> dict[str, Any]:
