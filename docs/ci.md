@@ -4,7 +4,7 @@ Spokeshave runs the same change check in CI as in your editor ([SPEC §12.11](SP
 `spokeshave check --out <dir>` writes:
 
 - `feedback.md`, for a pull request comment;
-- `report.sarif`, for code scanning;
+- `report.sarif`, for code scanning (`--sarif-models` limits it to some models);
 - `junit.xml`, for test reports;
 - one `<model>.json` per model.
 
@@ -26,7 +26,7 @@ better, by commit. It then:
 
 1. runs the check;
 2. adds the feedback to the job summary;
-3. uploads `report.sarif` to code scanning;
+3. uploads the security, reliability and open-source findings to code scanning;
 4. keeps one pull request comment up to date.
 
 ```yaml
@@ -58,6 +58,11 @@ jobs:
 | `models` | `maintainability,security` | the models to check |
 | `fail-on` | `objectives` | when the step fails; empty never fails |
 | `comment` | `true` | post or update one pull request comment |
+| `code-scanning-models` | `security,reliability,open-source` | the models whose findings become code scanning alerts; `none` for none |
+
+Maintainability and architecture feedback goes into the comment and the job summary, not into code
+scanning: an alert, and a review thread, for every guideline a change does not meet would bury the
+security alerts. Add `maintainability` to `code-scanning-models` if you want them as alerts too.
 
 On pull requests from forks, `GITHUB_TOKEN` cannot comment or upload SARIF. The action then skips
 those two steps and still reports in the job summary.

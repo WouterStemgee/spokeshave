@@ -89,6 +89,10 @@ def _add_check(commands: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     check.add_argument(
         "--out", type=Path, help="also write feedback.md, <model>.json, junit.xml, report.sarif"
     )
+    check.add_argument(
+        "--sarif-models",
+        help="comma-separated models whose findings go into report.sarif (default: all checked)",
+    )
     check.add_argument("--detail-level", choices=("default", "full"), default="default")
     check.add_argument("--max-findings", type=int)
     check.add_argument(
@@ -158,7 +162,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
     limit = _limit(args, config)
     print(_render_check(result, args.format, limit), end="")
     if args.out:
-        _write_outputs(args.out, result, limit)
+        sarif = _sarif_models(args.sarif_models)
+        _write_outputs(args.out, result, (limit, sarif))
     return EXIT_FAIL_ON if _fail_on_matched(args.fail_on, result) else EXIT_OK
 
 
@@ -168,6 +173,13 @@ def _requested_models(text: str) -> list[str]:
     if unknown:
         raise UsageError(f"unknown model: {', '.join(unknown)}")
     return names
+
+
+def _sarif_models(text: str | None) -> list[str] | None:
+    """The models for report.sarif: all (``None``) by default, none for `none`."""
+    if text is None:
+        return None
+    return [] if text.strip() == "none" else _requested_models(text)
 
 
 def _limit(args: argparse.Namespace, config: Config) -> int:
@@ -188,12 +200,22 @@ def _render_check(result: CheckResult, fmt: str, limit: int) -> str:
     return renderers[fmt]()
 
 
-def _write_outputs(directory: Path, result: CheckResult, limit: int) -> None:
+def _write_outputs(
+    directory: Path, result: CheckResult, options: tuple[int, list[str] | None]
+) -> None:
+    """The CI files; `options` are the feedback's finding limit and the models whose findings go
+    into the SARIF file (``None``: all)."""
+    limit, sarif_models = options
+    in_sarif = [
+        finding
+        for finding in result.findings
+        if sarif_models is None or finding.model in sarif_models
+    ]
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "feedback.md").write_text(report.render_markdown(result, limit), encoding="utf-8")
     (directory / "maintainability.json").write_text(report.render_json(result), encoding="utf-8")
     (directory / "junit.xml").write_text(report.render_junit(result), encoding="utf-8")
-    (directory / "report.sarif").write_text(report.render_sarif(result.findings), encoding="utf-8")
+    (directory / "report.sarif").write_text(report.render_sarif(in_sarif), encoding="utf-8")
 
 
 FAIL_ON_SEVERITIES = ("low", "medium", "high", "critical")

@@ -1309,7 +1309,9 @@ commits) and print the text report. They always exit 0: git hooks advise and nev
 A GitHub Action (`WouterStemgee/spokeshave@v1`; until 1.0, a release tag) installs a pinned
 Spokeshave, runs `spokeshave check --out` on pull requests, uploads `report.sarif` to code
 scanning, and posts or updates one pull request comment with `feedback.md`. Its inputs are
-`models`, `fail-on` and `comment` (on by default). The engine is installed from the action's own
+`models`, `fail-on`, `comment` (on by default) and `code-scanning-models` (by default security,
+reliability and open-source: maintainability and architecture feedback stays in the comment, where
+it does not open an alert for every guideline). The engine is installed from the action's own
 source, so the version is pinned with the action. Other CI systems run the same command;
 [ci.md](ci.md) has recipes.
 
@@ -1318,7 +1320,7 @@ source, so the version is pinned with the action. Other CI systems run the same 
 | Command | Purpose |
 |---|---|
 | `spokeshave init` | Detect languages, source roots, base branch and scope patterns; write `spokeshave.toml`; add local paths to `.gitignore`; mark the triage ledger `merge=union` in `.gitattributes`; `--agents-md` adds standing instructions for agents to `AGENTS.md` (or `CLAUDE.md`). |
-| `spokeshave check` | Change check ([§11](#11-change-check)). Options: `--base`, `--staged`, `--models`, `--format`, `--out <dir>`, `--detail-level default|full`, `--fail-on`, `--max-findings`. |
+| `spokeshave check` | Change check ([§11](#11-change-check)). Options: `--base`, `--staged`, `--models`, `--format`, `--out <dir>`, `--sarif-models` (the models in `report.sarif`; `none` for none), `--detail-level default|full`, `--fail-on`, `--max-findings`. |
 | `spokeshave analyze` | Full analysis of the system; writes `.spokeshave/reports/latest.json`. |
 | `spokeshave ratings` | Ratings of the last analysis (runs one if missing or stale); `--component`, `--technology`. |
 | `spokeshave findings` | List findings: `--model`, `--property`, `--status`, `--severity`, `--group-by`, `--rank weight|prioritized`, `--history <id>`, `--format`. `findings add` records a manual security or reliability finding. |
