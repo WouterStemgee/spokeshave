@@ -57,13 +57,6 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 - Normative unit fixtures for Kotlin, PHP, Ruby, C, C++, Swift, Scala and Dart, so every supported
   language is covered; deviations from Lizard are documented in the fixtures.
 
-### Fixed
-
-- PHP units: a parameter with a default value no longer swallows the next one; the declared
-  parameters are counted (Lizard counted `$a, $b = 1` as one).
-- Scala units end at their own closing brace. Lizard ended them on the next definition's line,
-  adding a line to every method and making neighbouring methods overlap.
-
 ### Changed
 
 - `security.enabled_rules` and `disabled_rules` entries ending in `/` name every rule under them,
@@ -72,6 +65,10 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ### Fixed
 
+- PHP units: a parameter with a default value no longer swallows the next one; the declared
+  parameters are counted (Lizard counted `$a, $b = 1` as one).
+- Scala units end at their own closing brace. Lizard ended them on the next definition's line,
+  adding a line to every method and making neighbouring methods overlap.
 - `spokeshave triage` reports an invalid decision before it asks for a git identity.
 
 ## [0.4.0] - 2026-12-12
