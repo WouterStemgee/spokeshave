@@ -386,3 +386,80 @@ def test_mcp_lists_vulnerabilities_and_the_sbom_carries_them(
     [vulnerability] = document["vulnerabilities"]
     assert vulnerability["ratings"][0]["method"] == "CVSSv31"
     assert vulnerability["affects"] == [{"ref": "pkg:npm/lodash@4.17.20"}]
+
+
+# -- the change check (SPEC §11.3, §11.4) -----------------------------------------------------
+
+
+def _lock(version: str, license_: str = "MIT") -> str:
+    packages = {
+        "": {"dependencies": {"lodash": "^4"}},
+        "node_modules/lodash": {"version": version, "license": license_},
+    }
+    return json.dumps({"lockfileVersion": 3, "packages": packages})
+
+
+def _check(repo: Path):  # type: ignore[no-untyped-def]
+    from spokeshave.change import detect_change, run_check  # noqa: PLC0415
+    from spokeshave.config import load_config  # noqa: PLC0415
+    from spokeshave.model import load_model  # noqa: PLC0415
+
+    config = load_config(repo, environ={})
+    change = detect_change(repo, "main", staged=False)
+    return run_check(repo, config, load_model(), change, models=("open-source",))
+
+
+def test_a_fixable_critical_vulnerability_fails_the_change(
+    git_repo: GitRepo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    critical = {
+        **ADVISORY,
+        "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
+    }
+    monkeypatch.setattr(
+        "spokeshave.network._urllib_fetch",
+        Fake({**ROUTES, ("GET", "https://api.osv.dev/v1/vulns/GHSA-test-0001"): critical}),
+    )
+    repo = git_repo(
+        {
+            "package.json": '{"dependencies": {"lodash": "^4"}}',
+            "package-lock.json": _lock("4.17.21"),
+            "spokeshave.toml": "[network]\nenabled = true\n",
+        }
+    )
+    (repo / "package-lock.json").write_text(_lock("4.17.20"), encoding="utf-8")  # a downgrade
+
+    [verdict] = _check(repo).verdicts
+
+    assert (verdict.model, verdict.failed) == ("open-source", True)
+    assert "pkg:npm/lodash@4.17.20 vulnerability critical" in verdict.detail
+
+
+def test_a_license_violation_needs_investigation_but_does_not_fail(git_repo: GitRepo) -> None:
+    repo = git_repo(
+        {
+            "package.json": '{"dependencies": {"lodash": "^4"}}',
+            "package-lock.json": _lock("4.17.20"),
+            "spokeshave.toml": '[objectives]\nopen_source_max_license_risk = "low"\n',
+        }
+    )
+    (repo / "package-lock.json").write_text(_lock("4.17.21", "AGPL-3.0-only"), encoding="utf-8")
+
+    [verdict] = _check(repo).verdicts
+
+    assert (verdict.status, verdict.failed) == ("worsened", False)
+    assert verdict.detail.startswith("needs investigation")
+
+
+def test_unchanged_dependencies_pass(git_repo: GitRepo) -> None:
+    repo = git_repo(
+        {
+            "package.json": '{"dependencies": {"lodash": "^4"}}',
+            "package-lock.json": _lock("4.17.20"),
+        }
+    )
+    (repo / "README.md").write_text("x\n", encoding="utf-8")
+
+    [verdict] = _check(repo).verdicts
+
+    assert (verdict.status, verdict.failed) == ("achieved", False)
