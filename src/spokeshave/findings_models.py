@@ -35,6 +35,7 @@ from spokeshave.security import (
     masked,
     rating,
 )
+from spokeshave.security_models import categories_of, categorize, scored, source_of
 
 if TYPE_CHECKING:
     from spokeshave.change import Change
@@ -53,6 +54,9 @@ class ModelFindings:
     notes: list[str] = field(default_factory=list)
     scanners: list[str] = field(default_factory=list)
     analysed: list[str] = field(default_factory=list)
+    model_name: str = ""  # the security or reliability model that categorises the findings
+    model_source: str = ""  # where its CWE mapping comes from (SPEC §9.3.2)
+    categories: dict[str, str] = field(default_factory=dict)
 
     @property
     def rating(self) -> float:
@@ -135,7 +139,10 @@ def analyse(
         selected,
         key=lambda finding: (finding.location.path, finding.location.start_line, finding.rule),
     )
-    result.findings = triage.apply(ordered, triage.read(repo))
+    result.findings = triage.apply(_classified(ordered, config, model), triage.read(repo))
+    result.model_name = str(config.get(model, "model"))
+    result.model_source = source_of(result.model_name)
+    result.categories = categories_of(result.model_name)
     return result
 
 
@@ -287,7 +294,15 @@ def change_findings(  # noqa: PLR0913 - the change, both versions and the model
         for finding in deduplicated(_enabled(config, model, base_found))
         if _line_key(finding, base_lines) not in after
     ]
-    return introduced, fixed
+    return _classified(introduced, config, model), _classified(fixed, config, model)
+
+
+def _classified(found: list[Finding], config: Config, model: str) -> list[Finding]:
+    """Categories from the configured model; for security, the CWE benchmark severity."""
+    categorized = categorize(found, str(config.get(model, "model")))
+    if model != "security":
+        return categorized
+    return scored(categorized, str(config.get("project", "deployment")))
 
 
 def _content_lines(content_of: Callable[[str], bytes | None]) -> scanners.LinesOf:

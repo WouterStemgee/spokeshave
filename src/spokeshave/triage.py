@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from spokeshave.findings import SEVERITIES, Finding, quoted
+from spokeshave.security import SECRET_RULE
 
 LEDGER = Path(".spokeshave") / "triage.jsonl"
 LABELS = ("INFORMATION", "LOW", "MEDIUM", "HIGH", "CRITICAL")
@@ -213,10 +214,15 @@ def apply(findings: Iterable[Finding], decisions: Iterable[Decision]) -> list[Fi
 def _apply_one(finding: Finding, decision: Decision | None) -> Finding:
     if decision is None or decision.status == "FIXED":
         return finding
-    severity = finding.severity
-    if decision.impact and decision.exploitability and finding.model in _SCORED_MODELS:
-        severity = derived_severity(decision.impact, decision.exploitability)
-    return replace(finding, status=decision.status, remark=decision.remark, severity=severity)
+    severity, measure = finding.severity, finding.measure
+    impact, exploitability = decision.impact, decision.exploitability
+    scored = finding.model in _SCORED_MODELS and finding.rule != SECRET_RULE  # secrets: critical
+    if impact and exploitability and scored:
+        severity = derived_severity(impact, exploitability)
+        measure = None  # the labels decide now, not the benchmark score
+    return replace(
+        finding, status=decision.status, remark=decision.remark, severity=severity, measure=measure
+    )
 
 
 def inline_acceptance(lines: tuple[str, ...], start_line: int, rule: str) -> str | None:

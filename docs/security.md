@@ -67,13 +67,13 @@ and blank lines.
 | `security/spokeshave/unsafe-deserialization` | 502 | high | Python, Java, Kotlin |
 | `security/spokeshave/debug-enabled` | 489 | medium | Python |
 | `reliability/spokeshave/bare-except` | 396 | low | Python |
-| `reliability/spokeshave/mutable-default-argument` | 1188 | low | Python |
+| `reliability/spokeshave/mutable-default-argument` | 665 | low | Python |
 | `reliability/spokeshave/swallowed-exception` | 390 | low | Python, JavaScript, TypeScript |
 
 `spokeshave explain <rule>` shows a rule's definition and how to fix it.
 
-The severities above are used until findings get their score from the CWE benchmark
-([SPEC §9.3.3](SPEC.md#933-severity), milestone M4, part 2).
+The severities above are the rules' own. Security findings get the severity of their CWE benchmark
+score instead (see below); reliability findings keep them.
 
 A hard-coded credential is flagged only when all of these hold:
 
@@ -115,8 +115,41 @@ The verdict fails when an introduced finding is more severe than `objectives.sec
 (or `reliability_max_severity`), and always fails when a secret is introduced. Secrets are never
 shown, only the rule that matched and where.
 
+## Categories and severity
+
+Findings are categorised by the model in `security.model` (and `reliability.model`) through their
+CWEs. The mappings are built by `scripts/build_security_models.py` from views that MITRE publishes
+in the CWE catalog. A CWE that a view does not list takes the categories of its nearest listed
+ancestors.
+
+| Model | Source |
+|---|---|
+| `owasp-top10-2021` (default) | CWE view 1344 |
+| `owasp-top10-2025` | CWE view 1450 (release candidate 1) |
+| `cwe-top25` | CWE view 1435 (2025); each weakness is its own category |
+| `iso-5055-security` | CWE view 1305, CISQ security measures; each weakness is its own category |
+| `reliability-top10` (default for reliability) | Spokeshave's own categories, mapped from CWE |
+| `iso-5055-reliability` | CWE view 1305, CISQ reliability measures |
+
+`pci-dss-4`, `owasp-asvs-5`, `owasp-asvs-4` and `owasp-lcnc-top10` follow once a published CWE
+mapping exists to build them from.
+
+Before triage, a security finding's severity comes from the **CWE benchmark**: the average CVSS base
+score of the CVEs published in the five years before the model's release that carry the finding's
+CWE and the attack vector of `project.deployment`. With fewer than 20 such CVEs, the CVEs of the
+CWE's nearest ancestors count instead; when no ancestor has enough, the next more exposed attack
+vector's score is used, so less exposure never means a higher severity. Every CWE in the catalog
+has a score. `scripts/build_cwe_benchmark.py` builds it from every yearly NVD feed: 159,768 CVEs
+published from 2021 to 2025 for `spokeshave-2026`, recorded with the feeds' timestamps in the data
+file. Findings show the score as their measure (`cwe_benchmark_cvss`).
+
+- Secrets are always `critical`, also after triage.
+- A tool's `information` result keeps that severity.
+- Reliability findings keep their rule's or tool's severity.
+- After triage, the Impact and Exploitability labels decide, and the measure is dropped.
+
 ## Rating
 
 The rating looks at the highest severity of open findings (`RAW`, `REFINED`, `WILL_FIX`, after
-triage) per category of the security model ([SPEC §9.3.4](SPEC.md#934-security-rating)). Until findings carry
-categories (milestone M4, part 2), they all count as one category.
+triage) per category of the security model ([SPEC §9.3.4](SPEC.md#934-security-rating)). Findings
+without a category count as one more category.

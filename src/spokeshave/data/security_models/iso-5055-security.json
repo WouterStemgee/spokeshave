@@ -1,0 +1,687 @@
+{
+ "model": "iso-5055-security",
+ "source": "MITRE CWE 5.0 (2026-10-28), view 1305",
+ "categories": {
+  "CWE-119": "Improper Restriction of Operations within the Bounds of a Memory Buffer",
+  "CWE-129": "Improper Validation of Array Index",
+  "CWE-134": "Use of Externally-Controlled Format String",
+  "CWE-22": "Improper Limitation of a Pathname to a Restricted Directory",
+  "CWE-252": "Unchecked Return Value",
+  "CWE-404": "Improper Resource Shutdown or Release",
+  "CWE-424": "Improper Protection of Alternate Path",
+  "CWE-434": "Unrestricted Upload of File with Dangerous Type",
+  "CWE-477": "Use of Obsolete Function",
+  "CWE-480": "Use of Incorrect Operator",
+  "CWE-502": "Deserialization of Untrusted Data",
+  "CWE-570": "Expression is Always False",
+  "CWE-571": "Expression is Always True",
+  "CWE-606": "Unchecked Input for Loop Condition",
+  "CWE-611": "Improper Restriction of XML External Entity Reference",
+  "CWE-643": "Improper Neutralization of Data within XPath Expressions",
+  "CWE-652": "Improper Neutralization of Data within XQuery Expressions",
+  "CWE-662": "Improper Synchronization",
+  "CWE-665": "Improper Initialization",
+  "CWE-672": "Operation on a Resource after Expiration or Release",
+  "CWE-681": "Incorrect Conversion between Numeric Types",
+  "CWE-682": "Incorrect Calculation",
+  "CWE-732": "Incorrect Permission Assignment for Critical Resource",
+  "CWE-77": "Improper Neutralization of Special Elements used in a Command",
+  "CWE-778": "Insufficient Logging",
+  "CWE-783": "Operator Precedence Logic Error",
+  "CWE-789": "Memory Allocation with Excessive Size Value",
+  "CWE-79": "Improper Neutralization of Input During Web Page Generation",
+  "CWE-798": "Use of Hard-coded Credentials",
+  "CWE-835": "Loop with Unreachable Exit Condition",
+  "CWE-89": "Improper Neutralization of Special Elements used in an SQL Command",
+  "CWE-90": "Improper Neutralization of Special Elements used in an LDAP Query",
+  "CWE-91": "XML Injection",
+  "CWE-99": "Improper Control of Resource Identifiers"
+ },
+ "cwe": {
+  "22": [
+   "CWE-22"
+  ],
+  "23": [
+   "CWE-22"
+  ],
+  "24": [
+   "CWE-22"
+  ],
+  "25": [
+   "CWE-22"
+  ],
+  "26": [
+   "CWE-22"
+  ],
+  "27": [
+   "CWE-22"
+  ],
+  "28": [
+   "CWE-22"
+  ],
+  "29": [
+   "CWE-22"
+  ],
+  "30": [
+   "CWE-22"
+  ],
+  "31": [
+   "CWE-22"
+  ],
+  "32": [
+   "CWE-22"
+  ],
+  "33": [
+   "CWE-22"
+  ],
+  "34": [
+   "CWE-22"
+  ],
+  "35": [
+   "CWE-22"
+  ],
+  "36": [
+   "CWE-22"
+  ],
+  "37": [
+   "CWE-22"
+  ],
+  "38": [
+   "CWE-22"
+  ],
+  "39": [
+   "CWE-22"
+  ],
+  "40": [
+   "CWE-22"
+  ],
+  "77": [
+   "CWE-77"
+  ],
+  "78": [
+   "CWE-77"
+  ],
+  "79": [
+   "CWE-79"
+  ],
+  "80": [
+   "CWE-79"
+  ],
+  "81": [
+   "CWE-79"
+  ],
+  "82": [
+   "CWE-79"
+  ],
+  "83": [
+   "CWE-79"
+  ],
+  "84": [
+   "CWE-79"
+  ],
+  "85": [
+   "CWE-79"
+  ],
+  "86": [
+   "CWE-79"
+  ],
+  "87": [
+   "CWE-79"
+  ],
+  "88": [
+   "CWE-77"
+  ],
+  "89": [
+   "CWE-89"
+  ],
+  "90": [
+   "CWE-90"
+  ],
+  "91": [
+   "CWE-91"
+  ],
+  "99": [
+   "CWE-99"
+  ],
+  "102": [
+   "CWE-99"
+  ],
+  "119": [
+   "CWE-119"
+  ],
+  "120": [
+   "CWE-119"
+  ],
+  "121": [
+   "CWE-119"
+  ],
+  "122": [
+   "CWE-119"
+  ],
+  "123": [
+   "CWE-119"
+  ],
+  "124": [
+   "CWE-119"
+  ],
+  "125": [
+   "CWE-119"
+  ],
+  "126": [
+   "CWE-119"
+  ],
+  "127": [
+   "CWE-119"
+  ],
+  "128": [
+   "CWE-682"
+  ],
+  "129": [
+   "CWE-129"
+  ],
+  "130": [
+   "CWE-119"
+  ],
+  "131": [
+   "CWE-682"
+  ],
+  "134": [
+   "CWE-134"
+  ],
+  "135": [
+   "CWE-682"
+  ],
+  "190": [
+   "CWE-682"
+  ],
+  "191": [
+   "CWE-682"
+  ],
+  "192": [
+   "CWE-681"
+  ],
+  "193": [
+   "CWE-682"
+  ],
+  "194": [
+   "CWE-681"
+  ],
+  "195": [
+   "CWE-681"
+  ],
+  "196": [
+   "CWE-681"
+  ],
+  "197": [
+   "CWE-681"
+  ],
+  "226": [
+   "CWE-404"
+  ],
+  "244": [
+   "CWE-404"
+  ],
+  "252": [
+   "CWE-252"
+  ],
+  "259": [
+   "CWE-798"
+  ],
+  "276": [
+   "CWE-732"
+  ],
+  "277": [
+   "CWE-732"
+  ],
+  "278": [
+   "CWE-732"
+  ],
+  "279": [
+   "CWE-732"
+  ],
+  "281": [
+   "CWE-732"
+  ],
+  "298": [
+   "CWE-672"
+  ],
+  "299": [
+   "CWE-404"
+  ],
+  "321": [
+   "CWE-798"
+  ],
+  "324": [
+   "CWE-672"
+  ],
+  "362": [
+   "CWE-662"
+  ],
+  "363": [
+   "CWE-662"
+  ],
+  "364": [
+   "CWE-662"
+  ],
+  "366": [
+   "CWE-662"
+  ],
+  "367": [
+   "CWE-662"
+  ],
+  "368": [
+   "CWE-662"
+  ],
+  "369": [
+   "CWE-682"
+  ],
+  "370": [
+   "CWE-404"
+  ],
+  "401": [
+   "CWE-404"
+  ],
+  "404": [
+   "CWE-404"
+  ],
+  "412": [
+   "CWE-662"
+  ],
+  "413": [
+   "CWE-662"
+  ],
+  "414": [
+   "CWE-662"
+  ],
+  "415": [
+   "CWE-672"
+  ],
+  "416": [
+   "CWE-672"
+  ],
+  "421": [
+   "CWE-662"
+  ],
+  "424": [
+   "CWE-424"
+  ],
+  "425": [
+   "CWE-424"
+  ],
+  "432": [
+   "CWE-662"
+  ],
+  "434": [
+   "CWE-434"
+  ],
+  "453": [
+   "CWE-665"
+  ],
+  "454": [
+   "CWE-665"
+  ],
+  "455": [
+   "CWE-665"
+  ],
+  "456": [
+   "CWE-665"
+  ],
+  "457": [
+   "CWE-665"
+  ],
+  "459": [
+   "CWE-404"
+  ],
+  "460": [
+   "CWE-404"
+  ],
+  "462": [
+   "CWE-99"
+  ],
+  "466": [
+   "CWE-119"
+  ],
+  "467": [
+   "CWE-682"
+  ],
+  "468": [
+   "CWE-682"
+  ],
+  "469": [
+   "CWE-682"
+  ],
+  "477": [
+   "CWE-477"
+  ],
+  "479": [
+   "CWE-662"
+  ],
+  "480": [
+   "CWE-480"
+  ],
+  "481": [
+   "CWE-480"
+  ],
+  "482": [
+   "CWE-480"
+  ],
+  "493": [
+   "CWE-732"
+  ],
+  "500": [
+   "CWE-732"
+  ],
+  "502": [
+   "CWE-502"
+  ],
+  "543": [
+   "CWE-662"
+  ],
+  "558": [
+   "CWE-662"
+  ],
+  "564": [
+   "CWE-89"
+  ],
+  "567": [
+   "CWE-662"
+  ],
+  "568": [
+   "CWE-404"
+  ],
+  "570": [
+   "CWE-570"
+  ],
+  "571": [
+   "CWE-571"
+  ],
+  "572": [
+   "CWE-662"
+  ],
+  "574": [
+   "CWE-662"
+  ],
+  "582": [
+   "CWE-732"
+  ],
+  "583": [
+   "CWE-732"
+  ],
+  "590": [
+   "CWE-404"
+  ],
+  "591": [
+   "CWE-662"
+  ],
+  "597": [
+   "CWE-480"
+  ],
+  "606": [
+   "CWE-606"
+  ],
+  "608": [
+   "CWE-732"
+  ],
+  "609": [
+   "CWE-662"
+  ],
+  "611": [
+   "CWE-611"
+  ],
+  "621": [
+   "CWE-99"
+  ],
+  "624": [
+   "CWE-77"
+  ],
+  "627": [
+   "CWE-99"
+  ],
+  "641": [
+   "CWE-99"
+  ],
+  "643": [
+   "CWE-643"
+  ],
+  "652": [
+   "CWE-652"
+  ],
+  "662": [
+   "CWE-662"
+  ],
+  "663": [
+   "CWE-662"
+  ],
+  "665": [
+   "CWE-665"
+  ],
+  "667": [
+   "CWE-662"
+  ],
+  "672": [
+   "CWE-672"
+  ],
+  "680": [
+   "CWE-682"
+  ],
+  "681": [
+   "CWE-681"
+  ],
+  "682": [
+   "CWE-682"
+  ],
+  "689": [
+   "CWE-662"
+  ],
+  "690": [
+   "CWE-252"
+  ],
+  "694": [
+   "CWE-99"
+  ],
+  "732": [
+   "CWE-732"
+  ],
+  "761": [
+   "CWE-404"
+  ],
+  "762": [
+   "CWE-404"
+  ],
+  "763": [
+   "CWE-404"
+  ],
+  "764": [
+   "CWE-662"
+  ],
+  "765": [
+   "CWE-662"
+  ],
+  "766": [
+   "CWE-732"
+  ],
+  "770": [
+   "CWE-665"
+  ],
+  "772": [
+   "CWE-404"
+  ],
+  "774": [
+   "CWE-665"
+  ],
+  "775": [
+   "CWE-404"
+  ],
+  "778": [
+   "CWE-778"
+  ],
+  "783": [
+   "CWE-783"
+  ],
+  "785": [
+   "CWE-119"
+  ],
+  "786": [
+   "CWE-119"
+  ],
+  "787": [
+   "CWE-119"
+  ],
+  "788": [
+   "CWE-119"
+  ],
+  "789": [
+   "CWE-789"
+  ],
+  "798": [
+   "CWE-798"
+  ],
+  "805": [
+   "CWE-119"
+  ],
+  "806": [
+   "CWE-119"
+  ],
+  "820": [
+   "CWE-662"
+  ],
+  "821": [
+   "CWE-662"
+  ],
+  "822": [
+   "CWE-119"
+  ],
+  "823": [
+   "CWE-119"
+  ],
+  "824": [
+   "CWE-119"
+  ],
+  "825": [
+   "CWE-119"
+  ],
+  "828": [
+   "CWE-662"
+  ],
+  "831": [
+   "CWE-662"
+  ],
+  "832": [
+   "CWE-662"
+  ],
+  "833": [
+   "CWE-662"
+  ],
+  "835": [
+   "CWE-835"
+  ],
+  "908": [
+   "CWE-665"
+  ],
+  "909": [
+   "CWE-665"
+  ],
+  "910": [
+   "CWE-672"
+  ],
+  "914": [
+   "CWE-99"
+  ],
+  "917": [
+   "CWE-77"
+  ],
+  "1004": [
+   "CWE-732"
+  ],
+  "1051": [
+   "CWE-665"
+  ],
+  "1052": [
+   "CWE-665"
+  ],
+  "1058": [
+   "CWE-662"
+  ],
+  "1077": [
+   "CWE-480"
+  ],
+  "1088": [
+   "CWE-662"
+  ],
+  "1091": [
+   "CWE-404"
+  ],
+  "1096": [
+   "CWE-662"
+  ],
+  "1188": [
+   "CWE-665"
+  ],
+  "1221": [
+   "CWE-665"
+  ],
+  "1223": [
+   "CWE-662"
+  ],
+  "1232": [
+   "CWE-662"
+  ],
+  "1233": [
+   "CWE-662"
+  ],
+  "1234": [
+   "CWE-662"
+  ],
+  "1239": [
+   "CWE-404"
+  ],
+  "1258": [
+   "CWE-404"
+  ],
+  "1264": [
+   "CWE-662"
+  ],
+  "1265": [
+   "CWE-662"
+  ],
+  "1271": [
+   "CWE-665"
+  ],
+  "1272": [
+   "CWE-404"
+  ],
+  "1279": [
+   "CWE-665"
+  ],
+  "1298": [
+   "CWE-662"
+  ],
+  "1301": [
+   "CWE-404"
+  ],
+  "1325": [
+   "CWE-665"
+  ],
+  "1330": [
+   "CWE-404"
+  ],
+  "1335": [
+   "CWE-682"
+  ],
+  "1339": [
+   "CWE-682"
+  ],
+  "1342": [
+   "CWE-404"
+  ],
+  "1419": [
+   "CWE-665"
+  ],
+  "1427": [
+   "CWE-77"
+  ],
+  "1434": [
+   "CWE-665"
+  ]
+ }
+}
