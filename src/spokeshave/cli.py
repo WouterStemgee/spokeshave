@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sys
 from collections.abc import Callable, Sequence
@@ -16,6 +17,7 @@ from spokeshave import (
     git,
     open_source,
     report,
+    sbom,
 )
 from spokeshave.change import MODELS, CheckResult, detect_change, run_check
 from spokeshave.cli_findings import with_activity
@@ -76,6 +78,9 @@ def build_parser() -> argparse.ArgumentParser:
         "open-source", help="the dependency inventory and its open-source health"
     )
     health.add_argument("--format", choices=("text", "json"), default="text")
+    bom = commands.add_parser("sbom", help="write an SBOM of the dependency inventory")
+    bom.add_argument("--format", choices=sbom.FORMATS, default="cyclonedx-json")
+    bom.add_argument("--output", type=Path, help="write to this file instead of standard output")
     sarif = commands.add_parser(
         "import-sarif", help="import a SARIF file as security or reliability findings"
     )
@@ -369,7 +374,7 @@ def _cmd_open_source(args: argparse.Namespace) -> int:
         return EXIT_OK
     for item in result.assessments:
         risks = ", ".join(
-            f"{dimension} {risk}"
+            f"{dimension} {risk}" + (" (excluded)" if dimension in item.excluded else "")
             for dimension, risk in item.risks.items()
             if risk not in (None, "none")
         )
@@ -380,6 +385,25 @@ def _cmd_open_source(args: argparse.Namespace) -> int:
     print(f"\nOpen-source health: {report.star_text(result.ratings.overall)}")
     for note in result.notes:
         print(f"  {note}")
+    return EXIT_OK
+
+
+def _cmd_sbom(args: argparse.Namespace) -> int:
+    """An SBOM of the whole inventory: transitive dependencies included (SPEC §9.5.4)."""
+    repo, config = _repository(args)
+    snapshot = working_snapshot(repo, config, _model(config))
+    settings = dataclasses.replace(open_source.settings_of(config, repo), transitive=True)
+    result = open_source.analyse(snapshot, settings)
+    revision = git.head(repo)
+    timestamp = git.committed_at(repo) or "1970-01-01T00:00:00Z"
+    write = sbom.spdx if args.format == "spdx-json" else sbom.cyclonedx
+    document = write(result, name=repo.name, revision=revision, timestamp=timestamp)
+    text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+    if args.output is None:
+        sys.stdout.write(text)
+    else:
+        args.output.write_text(text, encoding="utf-8")
+        print(f"wrote {args.output}")
     return EXIT_OK
 
 
@@ -403,5 +427,6 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "doctor": _cmd_doctor,
     "import-sarif": _cmd_import_sarif,
     "open-source": _cmd_open_source,
+    "sbom": _cmd_sbom,
     **cli_architecture.COMMANDS,
 }

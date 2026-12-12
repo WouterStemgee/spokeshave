@@ -14,11 +14,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from spokeshave import sbom
 from spokeshave.analysis import LIBRARY_CATEGORIES, Snapshot
 from spokeshave.config import OPEN_SOURCE_DIMENSIONS, Config, ConfigError
 from spokeshave.findings import Finding, Location, fingerprint
 from spokeshave.globs import matches_any
-from spokeshave.inventory import Dependency, inventory
+from spokeshave.inventory import Dependency, inventory, merged
 from spokeshave.rating import PERCENT, Scale, geometric_mean, rate
 
 RISKS = ("none", "low", "medium", "high", "critical")
@@ -198,18 +199,29 @@ def _same_package(pattern: str, purl: str) -> bool:
 
 @dataclass(frozen=True)
 class Settings:
-    """The `[open_source]` configuration that needs no network."""
+    """The `[open_source]` configuration that needs no network, with imported SBOMs."""
 
     transitive: bool = False
     policy: LicensePolicy = DEFAULT_POLICY
     exclusions: tuple[Exclusion, ...] = ()
+    sbom: tuple[Dependency, ...] = ()  # dependencies from imported SBOMs
+    sbom_only: bool = False  # `open_source.source = "sbom"`: the SBOMs replace the scan
+    notes: tuple[str, ...] = ()
 
 
 def settings_of(config: Config, repo: Path) -> Settings:
     policy_path = str(config.get("open_source", "license_policy"))
     policy = DEFAULT_POLICY if policy_path == "default" else load_policy(repo / policy_path)
     exclusions = tuple(Exclusion(**entry) for entry in config.get("open_source", "exclude"))
-    return Settings(bool(config.get("open_source", "transitive")), policy, exclusions)
+    imported, notes = sbom.imported(repo, [str(item) for item in config.get("open_source", "sbom")])
+    return Settings(
+        bool(config.get("open_source", "transitive")),
+        policy,
+        exclusions,
+        tuple(imported),
+        config.get("open_source", "source") == "sbom",
+        tuple(notes),
+    )
 
 
 @dataclass(frozen=True)
@@ -448,8 +460,11 @@ class OpenSourceResult:
 
 
 def analyse(snapshot: Snapshot, settings: Settings = Settings()) -> OpenSourceResult:
-    """Open-source health of a snapshot, without network access."""
-    declared, notes = inventory(snapshot.config_files)
+    """Open-source health of a snapshot, without network access: the scanned inventory merged
+    with imported SBOMs (or the SBOMs alone), plus unmanaged copies, which are always scanned."""
+    scanned, notes = ([], []) if settings.sbom_only else inventory(snapshot.config_files)
+    declared = merged([*scanned, *settings.sbom])
+    notes = [*settings.notes, *notes]
     if not settings.transitive:
         declared = [dependency for dependency in declared if dependency.direct]
     copies = unmanaged(

@@ -24,7 +24,7 @@ from pathlib import PurePosixPath
 from spokeshave.inventory import javascript, jvm, other, python
 from spokeshave.inventory.core import Dependency, Parser
 
-__all__ = ["LOCKFILES", "Dependency", "inventory", "is_inventory_file"]
+__all__ = ["LOCKFILES", "Dependency", "inventory", "is_inventory_file", "merged"]
 
 PARSERS: dict[str, Parser] = {
     "package.json": javascript.package_json,
@@ -191,7 +191,7 @@ def _resolved(parsed: Mapping[str, list[Dependency]]) -> list[Dependency]:
             continue
         declared = [entry for manifest in manifests_of.get(path, []) for entry in parsed[manifest]]
         found += _production(entries, declared)
-    return _merged(found)
+    return merged(found)
 
 
 def _production(locked: list[Dependency], declared: list[Dependency]) -> list[Dependency]:
@@ -216,7 +216,7 @@ def _production(locked: list[Dependency], declared: list[Dependency]) -> list[De
     return [entry for entry in marked if entry.name in reachable]
 
 
-def _merged(found: list[Dependency]) -> list[Dependency]:
+def merged(found: list[Dependency]) -> list[Dependency]:
     """One entry per package and version: the direct declaration wins, then the locked one."""
     best: dict[tuple[str, str, str | None], Dependency] = {}
     for dependency in found:
