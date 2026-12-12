@@ -47,7 +47,10 @@ class Decision:
 def validate(decision: Decision, model: str) -> None:
     """Raise ``TriageError`` when a decision breaks a triage rule."""
     if model not in _ALLOWED:
-        raise TriageError(f"{model} findings have no status; record dependency decisions elsewhere")
+        raise TriageError(
+            f"{model} findings have no status; exclude an accepted risk in "
+            "open_source.exclude, with a reason"
+        )
     if decision.status not in _ALLOWED[model]:
         allowed = ", ".join(_ALLOWED[model])
         raise TriageError(f"status {decision.status} is not valid for {model} (use {allowed})")

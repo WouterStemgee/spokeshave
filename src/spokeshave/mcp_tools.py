@@ -17,6 +17,7 @@ from spokeshave.findings import Finding, severity_rank
 from spokeshave.languages import language_for
 from spokeshave.mcp import Tool, ToolError
 from spokeshave.mcp_architecture import architecture_tools
+from spokeshave.mcp_open_source import open_source_tools
 from spokeshave.model import Model, load_model
 from spokeshave.queries import (
     component_ratings,
@@ -91,6 +92,7 @@ def tools_for(repo: Path, client: Callable[[], str] = lambda: "mcp") -> list[Too
         _findings_model_tool(context, "security"),
         _findings_model_tool(context, "reliability"),
         *architecture_tools(repo),
+        *open_source_tools(repo),
     ]
     return [replace(tool, handler=_stamped(repo, tool.handler)) for tool in tools]
 

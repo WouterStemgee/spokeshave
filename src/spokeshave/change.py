@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from spokeshave import architecture_rules, drift, findings_models, git, scanners
+from spokeshave import architecture_rules, drift, findings_models, git, open_source_change, scanners
 from spokeshave.analysis import (
     Snapshot,
     analyse_sources,
@@ -31,7 +31,7 @@ from spokeshave.security import FINDINGS_MODELS, SECRET_RULE, above
 from spokeshave.units import Unit
 
 MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
-AVAILABLE_MODELS = ("maintainability", "architecture", "security", "reliability")
+AVAILABLE_MODELS = ("maintainability", "architecture", "security", "reliability", "open-source")
 GROWTH = 1.25
 SIMILARITY = 0.7
 MAINTAINABILITY_PROPERTIES = (*UNIT_PROPERTIES, "duplication", "module_coupling")
@@ -133,7 +133,7 @@ def snapshots(
 
 
 def _disk_reader(repo: Path) -> Callable[[str], bytes | None]:
-    return lambda path: read_file(repo / path)
+    return lambda path: read_file(repo / path, path)
 
 
 def _index_reader(repo: Path) -> Callable[[str], bytes | None]:
@@ -185,6 +185,8 @@ def run_check(
     for name in FINDINGS_MODELS:
         if name in models:
             _check_findings_model((repo, config, change), (base, work), name, result)
+    if "open-source" in models:
+        _check_open_source(repo, config, (base, work), result)
     return result
 
 
@@ -226,6 +228,32 @@ def _work_content(repo: Path, change: Change) -> Callable[[str], bytes | None] |
         head = change.head
         return lambda path: git.show_file(repo, head, path)
     return _index_reader(repo) if change.staged else None
+
+
+def _check_open_source(
+    repo: Path, config: Config, sides: tuple[Snapshot, Snapshot], result: CheckResult
+) -> None:
+    """Added or upgraded dependencies against the objectives (SPEC §11.3, §11.4): the verdict
+    fails only on a violation that a newer version fixes."""
+    judged = open_source_change.check(repo, config, sides)
+    result.findings += judged.findings
+    result.notes += judged.notes
+    unmeasured = sorted(set(judged.unmeasured))
+    if judged.violations:
+        detail = f"{len(judged.violations)} fixable: " + "; ".join(judged.violations)
+    elif judged.investigate:
+        detail = "needs investigation (no fix known): " + "; ".join(judged.investigate)
+    elif unmeasured:
+        detail = f"{judged.changed} added or upgraded dependency(ies); not measured: " + ", ".join(
+            unmeasured
+        )
+    else:
+        detail = f"{judged.changed} added or upgraded dependency(ies), none above the objectives"
+    if judged.violations or judged.investigate:
+        status = "worsened"
+    else:
+        status = "unknown" if unmeasured else "achieved"
+    result.verdicts.append(Verdict("open-source", status, bool(judged.violations), detail))
 
 
 def _check_architecture(

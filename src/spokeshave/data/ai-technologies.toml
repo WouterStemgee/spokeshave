@@ -1,0 +1,281 @@
+# AI technologies that Spokeshave recognises in the dependency inventory (SPEC §9.5.5).
+# Each package is `<package URL type>:<name>`; `*` matches any characters. Names are compared
+# without case. Curated and versioned with Spokeshave: additions are welcome as pull requests.
+version = 1
+
+[categories]
+generative-ai = "Generative AI SDKs"
+machine-learning = "Machine-learning libraries"
+agent-frameworks = "Agent frameworks"
+ai-protocols = "AI protocols"
+ai-infrastructure = "AI infrastructure clients"
+
+# -- Generative AI SDKs -------------------------------------------------------------------------
+
+[[technology]]
+name = "OpenAI SDK"
+category = "generative-ai"
+packages = ["pypi:openai", "npm:openai", "maven:com.openai:openai-java*", "golang:github.com/openai/openai-go*", "nuget:OpenAI", "gem:openai", "composer:openai-php/client"]
+
+[[technology]]
+name = "Anthropic SDK"
+category = "generative-ai"
+packages = ["pypi:anthropic", "npm:@anthropic-ai/sdk", "maven:com.anthropic:anthropic-java*", "golang:github.com/anthropics/anthropic-sdk-go*", "nuget:Anthropic*", "gem:anthropic"]
+
+[[technology]]
+name = "Google Gen AI SDK"
+category = "generative-ai"
+packages = ["pypi:google-genai", "pypi:google-generativeai", "npm:@google/genai", "npm:@google/generative-ai", "golang:google.golang.org/genai", "maven:com.google.genai:google-genai"]
+
+[[technology]]
+name = "Google Vertex AI SDK"
+category = "generative-ai"
+packages = ["pypi:google-cloud-aiplatform", "pypi:vertexai", "npm:@google-cloud/vertexai", "maven:com.google.cloud:google-cloud-vertexai"]
+
+[[technology]]
+name = "Azure OpenAI and Azure AI Inference"
+category = "generative-ai"
+packages = ["pypi:azure-ai-inference", "pypi:azure-ai-openai", "npm:@azure/openai", "npm:@azure-rest/ai-inference", "nuget:Azure.AI.OpenAI", "nuget:Azure.AI.Inference", "maven:com.azure:azure-ai-openai"]
+
+[[technology]]
+name = "Amazon Bedrock"
+category = "generative-ai"
+packages = ["npm:@aws-sdk/client-bedrock*", "maven:software.amazon.awssdk:bedrock*", "nuget:AWSSDK.Bedrock*", "golang:github.com/aws/aws-sdk-go-v2/service/bedrock*"]
+
+[[technology]]
+name = "Mistral AI SDK"
+category = "generative-ai"
+packages = ["pypi:mistralai", "npm:@mistralai/mistralai"]
+
+[[technology]]
+name = "Cohere SDK"
+category = "generative-ai"
+packages = ["pypi:cohere", "npm:cohere-ai"]
+
+[[technology]]
+name = "Groq SDK"
+category = "generative-ai"
+packages = ["pypi:groq", "npm:groq-sdk"]
+
+[[technology]]
+name = "Ollama client"
+category = "generative-ai"
+packages = ["pypi:ollama", "npm:ollama"]
+
+[[technology]]
+name = "Hugging Face Hub and Inference"
+category = "generative-ai"
+packages = ["pypi:huggingface-hub", "npm:@huggingface/inference", "npm:@huggingface/hub"]
+
+[[technology]]
+name = "Vercel AI SDK"
+category = "generative-ai"
+packages = ["npm:ai", "npm:@ai-sdk/*"]
+
+[[technology]]
+name = "LiteLLM"
+category = "generative-ai"
+packages = ["pypi:litellm"]
+
+# -- Machine-learning libraries -----------------------------------------------------------------
+
+[[technology]]
+name = "PyTorch"
+category = "machine-learning"
+packages = ["pypi:torch", "pypi:torchvision", "pypi:torchaudio", "pypi:lightning", "pypi:pytorch-lightning"]
+
+[[technology]]
+name = "TensorFlow and Keras"
+category = "machine-learning"
+packages = ["pypi:tensorflow", "pypi:tensorflow-cpu", "pypi:keras", "npm:@tensorflow/tfjs*", "maven:org.tensorflow:*"]
+
+[[technology]]
+name = "JAX"
+category = "machine-learning"
+packages = ["pypi:jax", "pypi:flax"]
+
+[[technology]]
+name = "scikit-learn"
+category = "machine-learning"
+packages = ["pypi:scikit-learn"]
+
+[[technology]]
+name = "Gradient boosting"
+category = "machine-learning"
+packages = ["pypi:xgboost", "pypi:lightgbm", "pypi:catboost", "maven:ml.dmlc:xgboost4j*"]
+
+[[technology]]
+name = "Hugging Face Transformers"
+category = "machine-learning"
+packages = ["pypi:transformers", "pypi:sentence-transformers", "pypi:diffusers", "pypi:accelerate", "pypi:peft", "pypi:datasets", "pypi:tokenizers", "npm:@huggingface/transformers", "npm:@xenova/transformers"]
+
+[[technology]]
+name = "ONNX Runtime"
+category = "machine-learning"
+packages = ["pypi:onnxruntime*", "pypi:onnx", "npm:onnxruntime-*", "nuget:Microsoft.ML.OnnxRuntime*", "maven:com.microsoft.onnxruntime:*"]
+
+[[technology]]
+name = "Natural language processing"
+category = "machine-learning"
+packages = ["pypi:spacy", "pypi:nltk", "pypi:gensim"]
+
+[[technology]]
+name = "ML.NET"
+category = "machine-learning"
+packages = ["nuget:Microsoft.ML", "nuget:Microsoft.ML.*"]
+
+[[technology]]
+name = "Deeplearning4j"
+category = "machine-learning"
+packages = ["maven:org.deeplearning4j:*", "maven:org.nd4j:*"]
+
+# -- Agent frameworks ---------------------------------------------------------------------------
+
+[[technology]]
+name = "LangChain"
+category = "agent-frameworks"
+packages = ["pypi:langchain", "pypi:langchain-*", "npm:langchain", "npm:@langchain/*"]
+
+[[technology]]
+name = "LangGraph"
+category = "agent-frameworks"
+packages = ["pypi:langgraph", "pypi:langgraph-*", "npm:@langchain/langgraph*"]
+
+[[technology]]
+name = "LlamaIndex"
+category = "agent-frameworks"
+packages = ["pypi:llama-index", "pypi:llama-index-*", "npm:llamaindex", "npm:@llamaindex/*"]
+
+[[technology]]
+name = "Semantic Kernel"
+category = "agent-frameworks"
+packages = ["pypi:semantic-kernel", "nuget:Microsoft.SemanticKernel*", "maven:com.microsoft.semantic-kernel:*"]
+
+[[technology]]
+name = "AutoGen"
+category = "agent-frameworks"
+packages = ["pypi:pyautogen", "pypi:autogen-agentchat", "pypi:autogen-core", "pypi:ag2"]
+
+[[technology]]
+name = "CrewAI"
+category = "agent-frameworks"
+packages = ["pypi:crewai", "pypi:crewai-tools"]
+
+[[technology]]
+name = "Haystack"
+category = "agent-frameworks"
+packages = ["pypi:haystack-ai", "pypi:farm-haystack"]
+
+[[technology]]
+name = "DSPy"
+category = "agent-frameworks"
+packages = ["pypi:dspy", "pypi:dspy-ai"]
+
+[[technology]]
+name = "Pydantic AI"
+category = "agent-frameworks"
+packages = ["pypi:pydantic-ai", "pypi:pydantic-ai-slim"]
+
+[[technology]]
+name = "OpenAI Agents SDK"
+category = "agent-frameworks"
+packages = ["pypi:openai-agents", "npm:@openai/agents*"]
+
+[[technology]]
+name = "Claude Agent SDK"
+category = "agent-frameworks"
+packages = ["pypi:claude-agent-sdk", "npm:@anthropic-ai/claude-agent-sdk"]
+
+[[technology]]
+name = "Google Agent Development Kit"
+category = "agent-frameworks"
+packages = ["pypi:google-adk", "npm:@google/adk"]
+
+[[technology]]
+name = "smolagents"
+category = "agent-frameworks"
+packages = ["pypi:smolagents"]
+
+[[technology]]
+name = "Mastra"
+category = "agent-frameworks"
+packages = ["npm:@mastra/*", "npm:mastra"]
+
+[[technology]]
+name = "LangChain4j"
+category = "agent-frameworks"
+packages = ["maven:dev.langchain4j:*"]
+
+[[technology]]
+name = "Spring AI"
+category = "agent-frameworks"
+packages = ["maven:org.springframework.ai:*"]
+
+# -- AI protocols -------------------------------------------------------------------------------
+
+[[technology]]
+name = "Model Context Protocol SDK"
+category = "ai-protocols"
+packages = ["pypi:mcp", "pypi:fastmcp", "npm:@modelcontextprotocol/*", "npm:fastmcp", "golang:github.com/modelcontextprotocol/go-sdk*", "golang:github.com/mark3labs/mcp-go*", "maven:io.modelcontextprotocol.sdk:*", "nuget:ModelContextProtocol*", "cargo:rmcp"]
+
+[[technology]]
+name = "Agent2Agent (A2A) SDK"
+category = "ai-protocols"
+packages = ["pypi:a2a-sdk", "npm:@a2a-js/sdk", "maven:io.github.a2asdk:*", "golang:github.com/a2aproject/a2a-go*"]
+
+# -- AI infrastructure clients ------------------------------------------------------------------
+
+[[technology]]
+name = "Pinecone"
+category = "ai-infrastructure"
+packages = ["pypi:pinecone", "pypi:pinecone-client", "npm:@pinecone-database/pinecone"]
+
+[[technology]]
+name = "Weaviate"
+category = "ai-infrastructure"
+packages = ["pypi:weaviate-client", "npm:weaviate-client", "npm:weaviate-ts-client"]
+
+[[technology]]
+name = "Qdrant"
+category = "ai-infrastructure"
+packages = ["pypi:qdrant-client", "npm:@qdrant/js-client-rest", "cargo:qdrant-client"]
+
+[[technology]]
+name = "Chroma"
+category = "ai-infrastructure"
+packages = ["pypi:chromadb", "pypi:chromadb-client", "npm:chromadb"]
+
+[[technology]]
+name = "Milvus"
+category = "ai-infrastructure"
+packages = ["pypi:pymilvus", "npm:@zilliz/milvus2-sdk-node"]
+
+[[technology]]
+name = "pgvector"
+category = "ai-infrastructure"
+packages = ["pypi:pgvector", "npm:pgvector", "maven:com.pgvector:pgvector", "gem:pgvector"]
+
+[[technology]]
+name = "FAISS"
+category = "ai-infrastructure"
+packages = ["pypi:faiss-cpu", "pypi:faiss-gpu"]
+
+[[technology]]
+name = "LanceDB"
+category = "ai-infrastructure"
+packages = ["pypi:lancedb", "npm:@lancedb/lancedb"]
+
+[[technology]]
+name = "Model serving"
+category = "ai-infrastructure"
+packages = ["pypi:vllm", "pypi:sglang", "pypi:tritonclient", "pypi:bentoml", "pypi:text-generation"]
+
+[[technology]]
+name = "ML experiment tracking"
+category = "ai-infrastructure"
+packages = ["pypi:mlflow", "pypi:mlflow-skinny", "pypi:wandb"]
+
+[[technology]]
+name = "LLM observability"
+category = "ai-infrastructure"
+packages = ["pypi:langsmith", "npm:langsmith", "pypi:langfuse", "npm:langfuse", "pypi:arize-phoenix", "pypi:openlit"]

@@ -96,7 +96,8 @@ at other files git knows, such as Dockerfiles and infrastructure code. Secrets a
 every file git knows, minus `security.exclude`.
 
 Disable rules with `security.disabled_rules`. List rules in `security.enabled_rules` to keep only
-those. Rules are filtered before findings of different tools are merged, so disabling one tool's
+those. An entry ending in `/` names every rule under it: `security/spokeshave-open-source/` for
+every known vulnerability of a dependency. Rules are filtered before findings of different tools are merged, so disabling one tool's
 rule never hides another tool's finding. Only findings of different tools merge; when one of them
 is a secret, the merged finding is `security/secret`.
 

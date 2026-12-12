@@ -93,6 +93,8 @@ def test_tools_are_listed_with_schemas(git_repo: GitRepo) -> None:
         "architecture_get_external_deps",
         "architecture_get_worst_dirs",
         "architecture_get_findings",
+        "opensource_get_risks",
+        "opensource_get_vulnerabilities",
     ]
     assert all(tool["inputSchema"]["type"] == "object" for tool in tools)
 
@@ -368,8 +370,8 @@ def test_check_changes_runs_only_the_requested_models(git_repo: GitRepo) -> None
 
     report = _call(repo, "check_changes", {"models": ["open-source"]})["structuredContent"]
 
-    assert report["findings"] == []
-    assert "not run: open-source arrives in a later release" in report["notes"]
+    assert report["findings"] == []  # no maintainability findings: that model was not asked for
+    assert [verdict["model"] for verdict in report["verdicts"]] == ["open-source"]
 
 
 def test_guardrails_keeps_a_clone_anchored_at_an_earlier_file(git_repo: GitRepo) -> None:

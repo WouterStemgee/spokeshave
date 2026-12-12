@@ -11,6 +11,8 @@ from spokeshave.rating import Risk
 
 SCHEMA_VERSION = 1
 SEVERITIES = ("information", "low", "medium", "high", "critical")
+# Open-source health findings have no triage status: decisions live in exclusions (SPEC §10.4).
+UNTRIAGED_MODEL = "open-source"
 _SEVERITY_OF_RISK = {Risk.MODERATE: "low", Risk.HIGH: "medium", Risk.VERY_HIGH: "high"}
 
 
@@ -210,7 +212,7 @@ class Finding:
             "property": self.prop,
             "severity": self.severity,
             "risk": self.risk,
-            "status": self.status,
+            "status": None if self.model == UNTRIAGED_MODEL else self.status,
             "location": _location_dict(self.location),
             "related_locations": [_location_dict(location) for location in self.related],
             "measure": _measure_dict(self.measure),

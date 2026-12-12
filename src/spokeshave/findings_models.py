@@ -137,7 +137,7 @@ def analyse(
     found += [finding for finding in imported if _imported_in_scope(snapshot, config, finding)]
     result.notes += notes
     # Manual findings are a reviewer's own: never merged with a tool's, never switched off.
-    selected = deduplicated(_enabled(config, model, found)) + manual.findings(
+    selected = deduplicated(enabled(config, model, found)) + manual.findings(
         manual.read(repo), model, lines_of
     )
     result.analysed.append(f"{model}/manual")
@@ -165,16 +165,27 @@ def _engine(scanner: str) -> str:
     return "opengrep" if scanner == "semgrep" else scanner
 
 
-def _enabled(config: Config, model: str, found: list[Finding]) -> list[Finding]:
+def enabled(config: Config, model: str, found: list[Finding]) -> list[Finding]:
     """Findings of the enabled rules; filtered before deduplication, so a disabled rule never
-    takes another tool's finding with it."""
-    enabled = list(config.get(model, "enabled_rules"))
-    disabled = set(config.get(model, "disabled_rules"))
+    takes another tool's finding with it. An entry ending in `/` names every rule under it
+    (`security/spokeshave-open-source/` for every advisory)."""
+    allowed = list(config.get(model, "enabled_rules"))
+    disabled = list(config.get(model, "disabled_rules"))
     return [
         finding
         for finding in found
-        if finding.rule not in disabled and (not enabled or finding.rule in enabled)
+        if not _listed(finding.rule, disabled) and (not allowed or _listed(finding.rule, allowed))
     ]
+
+
+def _listed(rule: str, entries: list[str]) -> bool:
+    """Whether a rule is listed, by its ID or a family ending in `/`; case is ignored, since
+    advisory IDs appear in either case."""
+    folded = rule.casefold()
+    return any(
+        folded == entry.casefold() or (entry.endswith("/") and folded.startswith(entry.casefold()))
+        for entry in entries
+    )
 
 
 def imported_findings(
@@ -285,7 +296,7 @@ def change_findings(  # noqa: PLR0913 - the change, both versions and the model
     after = Counter(_line_key(finding, work_lines) for finding in work_found)
     introduced = [
         replace(finding, change="introduced")
-        for finding in deduplicated(_enabled(config, model, work_found))
+        for finding in deduplicated(enabled(config, model, work_found))
         if change.touches(
             finding.location.path, finding.location.start_line, finding.location.end_line
         )
@@ -294,12 +305,12 @@ def change_findings(  # noqa: PLR0913 - the change, both versions and the model
     seen = {finding.fingerprint for finding in introduced}
     introduced += [
         replace(finding, change="introduced")
-        for finding in deduplicated(_enabled(config, model, committed))
+        for finding in deduplicated(enabled(config, model, committed))
         if finding.fingerprint not in seen
     ]
     fixed = [
         replace(finding, change="fixed")
-        for finding in deduplicated(_enabled(config, model, base_found))
+        for finding in deduplicated(enabled(config, model, base_found))
         if _line_key(finding, base_lines) not in after
     ]
     return _classified(introduced, config, model), _classified(fixed, config, model)

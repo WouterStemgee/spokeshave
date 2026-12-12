@@ -65,8 +65,12 @@ Codex and MCP recipes for other agents):
 /plugin install spokeshave@spokeshave
 ```
 
-The maintainability model covers the unit properties and duplication today; architecture, security
-and open-source health follow in the next milestones.
+Spokeshave measures maintainability, architecture, security, reliability and open-source health.
+
+Open-source health reads about 30 manifest and lockfile formats offline. From them it gives
+license, stability and management risks, an SBOM, and an AI technology inventory. With your
+consent (`--network`), or with an offline OSV database, it adds known vulnerabilities, freshness
+and activity ([docs/open-source.md](docs/open-source.md)).
 
 ## How it works
 

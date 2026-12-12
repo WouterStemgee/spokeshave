@@ -10,6 +10,34 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ### Added
 
+- Open-source health, offline part (milestone M5, part 1):
+  - a dependency inventory from about 30 manifest and lockfile formats across npm, pnpm, Yarn,
+    Bower, LibMan, Python, Maven, Gradle, Ivy, sbt, Go, Cargo, Composer, RubyGems, NuGet, SwiftPM,
+    pub and Hex. Only production dependencies count, and transitive ones are found by walking the
+    lockfile's graph from the direct ones;
+  - unmanaged dependencies: `.jar` and `.dll` files and JavaScript libraries copied into the
+    repository;
+  - license, stability and management risks with ratings; license policies
+    (`open_source.license_policy`) and exclusions with reasons (`open_source.exclude`);
+  - `spokeshave open-source`, `findings --model open-source`, and the MCP tool
+    `opensource_get_risks`;
+  - SBOM export (`spokeshave sbom`, CycloneDX 1.6 or SPDX 2.3 JSON, with risk and rating
+    properties) and import (`.spokeshave/sbom/`, `open_source.sbom`, `open_source.source`);
+  - the AI technology inventory.
+  See `docs/open-source.md`.
+- Open-source health, network part (milestone M5, part 2):
+  - vulnerabilities from OSV, online or from an offline OSV database (`open_source.osv_database`),
+    with fixed, next and latest versions; they also appear among the security findings
+    (`security/spokeshave-open-source/<advisory>`);
+  - freshness and activity from deps.dev and the Packagist, pub and Hex registries, measured to
+    the committer date of `HEAD`, with their ratings; licenses from the registries;
+  - network access only with consent (`--network`, `network.enabled`), to a fixed list of hosts,
+    with a 24-hour cache, never for packages matching `open_source.blocklist`;
+  - a CVSS 3.x and 4.0 base-score calculator, matching every score in NVD's 2020 to 2025 feeds;
+  - open-source health in the change check: fails on fixable violations of the objectives;
+  - the MCP tool `opensource_get_vulnerabilities`, the `dependency-researcher` agent, and the
+    open-source part of `triage-findings`;
+  - SBOM export with vulnerabilities, release dates and next and latest versions.
 - Manual security and reliability findings (`spokeshave findings add`), kept in
   `.spokeshave/findings.jsonl` with the reviewer's Impact and Exploitability labels.
 - Finding activity (`new`, `recurring`, `resolved`) in the JSON output of `spokeshave findings`,
@@ -29,12 +57,19 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 - Normative unit fixtures for Kotlin, PHP, Ruby, C, C++, Swift, Scala and Dart, so every supported
   language is covered; deviations from Lizard are documented in the fixtures.
 
+### Changed
+
+- `security.enabled_rules` and `disabled_rules` entries ending in `/` name every rule under them,
+  for example `security/spokeshave-open-source/`; the lists also apply to dependency
+  vulnerabilities.
+
 ### Fixed
 
 - PHP units: a parameter with a default value no longer swallows the next one; the declared
   parameters are counted (Lizard counted `$a, $b = 1` as one).
 - Scala units end at their own closing brace. Lizard ended them on the next definition's line,
   adding a line to every method and making neighbouring methods overlap.
+- `spokeshave triage` reports an invalid decision before it asks for a git identity.
 
 ## [0.4.0] - 2026-12-12
 

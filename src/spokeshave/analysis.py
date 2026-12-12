@@ -30,6 +30,7 @@ from spokeshave.duplication import (
     detect,
 )
 from spokeshave.findings import Finding, Location, Measure, fingerprint, severity_for_risk
+from spokeshave.inventory import is_inventory_file, requirement_includes
 from spokeshave.maintainability import (
     METRIC_OF,
     CodeVolume,
@@ -43,6 +44,8 @@ from spokeshave.model import UNIT_PROPERTIES, Model
 from spokeshave.rating import Risk, risk_category
 from spokeshave.scope import (
     MAX_FILE_BYTES,
+    MAX_INVENTORY_BYTES,
+    TOO_LARGE,
     Category,
     ClassifiedFile,
     ScopeRules,
@@ -96,6 +99,9 @@ class Snapshot:
     source_roots: tuple[str, ...] = (".",)
     config_files: dict[str, bytes] = field(default_factory=dict, repr=False)
     corrections: Corrections = field(default_factory=Corrections)
+    # The first bytes of JavaScript files outside the code scope, where copied libraries are
+    # recognised by their header comment (SPEC §9.5.1).
+    script_heads: dict[str, bytes] = field(default_factory=dict, repr=False)
     _ratings: MaintainabilityRatings | None = field(default=None, repr=False)
     _system_volume: CodeVolume | None = field(default=None, repr=False)
     _graph: DependencyGraph | None = field(default=None, repr=False)
@@ -247,9 +253,20 @@ def analyse_sources(
     config_files = {
         path: sources[path]
         for path, item in files.items()
-        if _is_dependency_config(path)
-        and item.file.category
-        not in (Category.EXCLUDED, Category.VENDORED, Category.TEST, Category.GENERATED)
+        if _is_dependency_config(path) and _config_category(path, sources[path], rules)
+    }
+    # Files that requirement files include with `-r`, under the same scope rules: never from
+    # tests, vendored code or excluded paths.
+    in_scope = {
+        path: sources[path]
+        for path, item in files.items()
+        if item.file.category not in (Category.EXCLUDED, Category.VENDORED, Category.TEST)
+    }
+    config_files |= {path: in_scope[path] for path in requirement_includes(in_scope)}
+    script_heads = {
+        path: sources[path][:SCRIPT_HEAD_BYTES]
+        for path, item in files.items()
+        if path.endswith(".js") and item.file.category in LIBRARY_CATEGORIES
     }
     return Snapshot(
         files,
@@ -259,16 +276,37 @@ def analyse_sources(
         rules.source_roots,
         config_files,
         corrections or Corrections(),
+        script_heads=script_heads,
     )
+
+
+SCRIPT_HEAD_BYTES = 1024
+# Where a copied third-party file can be: not excluded, generated or test code.
+LIBRARY_CATEGORIES = (Category.PRODUCTION, Category.VENDORED, Category.NON_CODE)
 
 
 _DEPENDENCY_CONFIGS = frozenset({"package.json", "tsconfig.json", "jsconfig.json", "go.mod"})
 
 
+def _config_category(path: str, content: bytes, rules: ScopeRules) -> bool:
+    """Whether a configuration file belongs to the system: not vendored, a test or excluded by
+    scope. A lockfile's "generated" header and its size do not exclude it; an unread one is
+    passed on so the inventory can say it was skipped."""
+    if content == TOO_LARGE:
+        return is_inventory_file(path)
+    category = classify(path, content[:4096], rules).category
+    return category not in (Category.EXCLUDED, Category.VENDORED, Category.TEST)
+
+
 def _is_dependency_config(path: str) -> bool:
-    """Files the resolvers read: workspace manifests, compiler path aliases and Go modules."""
+    """Files the resolvers and the dependency inventory read: manifests, lockfiles, compiler path
+    aliases and Go modules."""
     name = PurePosixPath(path).name
-    return name in _DEPENDENCY_CONFIGS or (name.startswith("tsconfig.") and name.endswith(".json"))
+    return (
+        name in _DEPENDENCY_CONFIGS
+        or (name.startswith("tsconfig.") and name.endswith(".json"))
+        or is_inventory_file(path)
+    )
 
 
 def corrections(config: Config) -> Corrections:
@@ -330,25 +368,28 @@ def _volume(items: list[AnalysedFile], duplication: DuplicationResult) -> CodeVo
     return CodeVolume(tuple(units), dict(loc), dict(redundant))
 
 
-# Stands in for a file larger than MAX_FILE_BYTES, which is never read. The NUL byte makes it
-# binary, so it is classified as excluded (SPEC §6.2).
-TOO_LARGE = b"\0"
+def size_limit(path: str) -> int:
+    """The largest file that is read: dependency inventory files, which are data, may be
+    larger than source files."""
+    return MAX_INVENTORY_BYTES if is_inventory_file(path) else MAX_FILE_BYTES
 
 
-def read_file(file: Path) -> bytes | None:
-    """A working-tree file's content as git would store it, without reading oversized files."""
+def read_file(file: Path, path: str | None = None) -> bytes | None:
+    """A working-tree file's content as git would store it, without reading oversized files.
+    `path` is its repository path, which decides the size limit (the file name otherwise)."""
     if file.is_symlink():
         return os.readlink(file).encode()  # git stores the link target
     if not file.is_file():
         return None
-    return TOO_LARGE if file.stat().st_size > MAX_FILE_BYTES else file.read_bytes()
+    limit = size_limit(path or file.name)
+    return TOO_LARGE if file.stat().st_size > limit else file.read_bytes()
 
 
 def working_tree_sources(repo: Path) -> dict[str, bytes]:
     """Read every tracked and untracked, non-ignored file of the working tree."""
     sources: dict[str, bytes] = {}
     for path in git.list_files(repo):
-        content = read_file(repo / path)
+        content = read_file(repo / path, path)
         if content is not None:
             sources[path] = content
     return sources
@@ -357,9 +398,9 @@ def working_tree_sources(repo: Path) -> dict[str, bytes]:
 def revision_sources(repo: Path, rev: str) -> dict[str, bytes]:
     """Read every file of a commit without checking it out; oversized files are not read."""
     sizes = git.list_tree(repo, rev)
-    small = [path for path, size in sizes.items() if size <= MAX_FILE_BYTES]
+    small = [path for path, size in sizes.items() if size <= size_limit(path)]
     blobs = git.read_blobs(repo, rev, small)
-    oversized = {path: TOO_LARGE for path, size in sizes.items() if size > MAX_FILE_BYTES}
+    oversized = {path: TOO_LARGE for path, size in sizes.items() if size > size_limit(path)}
     return {**oversized, **blobs}
 
 

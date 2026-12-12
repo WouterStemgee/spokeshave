@@ -7,6 +7,7 @@ import io
 import os
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -17,7 +18,7 @@ from spokeshave.mcp import repository_server, serve
 from spokeshave.model import load_model
 from spokeshave.queries import record_fixed, triaged
 from spokeshave.system import analyse_repository
-from spokeshave.triage import LABELS, Decision, TriageError, now, record
+from spokeshave.triage import LABELS, Decision, TriageError, now, record, validate
 
 if TYPE_CHECKING:
     Subparsers = argparse._SubParsersAction[argparse.ArgumentParser]
@@ -85,6 +86,17 @@ def _read_stdin() -> str:
         return ""  # no readable stdin (for example a closed pipe): treat as an empty payload
 
 
+def _actor(repo: Path) -> str:
+    """The git author identity the ledger records as a decision's author."""
+    try:
+        return git.author_identity(repo)
+    except git.GitError as error:
+        raise CommandError(
+            "git has no author identity; set user.name and user.email, which the ledger "
+            "records as the decision's author"
+        ) from error
+
+
 def _cmd_triage(args: argparse.Namespace) -> int:
     repo = _repo(args)
     config = load_config(repo)
@@ -95,18 +107,11 @@ def _cmd_triage(args: argparse.Namespace) -> int:
     finding = findings.get(args.finding_id)
     if finding is None:
         raise CommandError(f"no current finding with id {args.finding_id}")
-    try:
-        actor = git.author_identity(repo)
-    except git.GitError as error:
-        raise CommandError(
-            "git has no author identity; set user.name and user.email, which the ledger "
-            "records as the decision's author"
-        ) from error
     decision = Decision(
         fingerprint=finding.fingerprint,
         rule=finding.rule,
         status=args.status,
-        actor=actor,
+        actor="",
         timestamp=now(),
         remark=args.remark,
         evidence=args.evidence,
@@ -114,7 +119,8 @@ def _cmd_triage(args: argparse.Namespace) -> int:
         exploitability=args.exploitability,
     )
     try:
-        record(repo, decision, finding.model)
+        validate(decision, finding.model)  # a wrong decision is reported before a missing identity
+        record(repo, replace(decision, actor=_actor(repo)), finding.model)
     except TriageError as error:
         raise CommandError(str(error)) from error
     where = f"{finding.location.path}:{finding.location.start_line}"

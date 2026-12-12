@@ -9,6 +9,11 @@ from spokeshave.globs import matches_any
 from spokeshave.languages import COMMON_TEST_GLOBS, Language, language_for, language_named
 
 MAX_FILE_BYTES = 1024 * 1024
+# Dependency lockfiles of large workspaces pass 1 MiB; they are data, read up to this size.
+MAX_INVENTORY_BYTES = 32 * 1024 * 1024
+# Stands in for a file larger than its limit, which is never read. The NUL byte makes it binary,
+# so it is classified as excluded (SPEC §6.2).
+TOO_LARGE = b"\0"
 
 DEFAULT_EXCLUDES: tuple[str, ...] = (
     ".git/",

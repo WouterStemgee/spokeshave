@@ -8,12 +8,17 @@ This plugin connects your coding agent to [Spokeshave](../../README.md), which r
 - **MCP server.** Exposes `guardrails_quality_check`, `check_changes`, `maintainability_get_ratings`,
   `maintainability_get_findings`, `get_finding`, `update_finding`, and the architecture tools
   `architecture_get_internal`, `architecture_get_external_deps`, `architecture_get_worst_dirs` and
-  `architecture_get_findings`.
+  `architecture_get_findings`, and the open-source tools `opensource_get_risks` and
+  `opensource_get_vulnerabilities`.
 - **Skills.** `setup`, `change-feedback`, `diagnose`, `autofix`, `triage-findings`,
   `explore-architecture` and `architecture-drift`.
-- **Agent** (Claude Code). `architecture-explorer` answers questions about code structure from the
-  dependency graph. Codex has no plugin agents; its prompt nudge points at the
-  `explore-architecture` skill instead.
+- **Agents** (Claude Code).
+  - `architecture-explorer` answers questions about code structure from the dependency graph.
+  - `dependency-researcher` researches fixed versions, upgrade size and alternatives for one
+    dependency from public sources, without seeing the repository.
+
+  Codex has no plugin agents; its prompt nudge points at the `explore-architecture` skill
+  instead.
 
 The plugin needs the engine, installed once with [uv](https://docs.astral.sh/uv/):
 
