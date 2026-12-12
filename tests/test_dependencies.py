@@ -25,6 +25,7 @@ _LANGUAGES = {
     "kt": "kotlin",
     "cs": "csharp",
     "rs": "rust",
+    "php": "php",
     "go": "go",
     "rb": "ruby",
 }
@@ -805,3 +806,59 @@ def test_rust_crate_names_come_from_the_repository(
     assert [(edge["source"], edge["target"]) for edge in edges] == [
         ("app/src/main.rs", "core/src/lib.rs")
     ]
+
+
+# -- PHP ---------------------------------------------------------------------------------------
+
+
+def test_php_namespaces_imports_aliases_and_functions() -> None:
+    graph = _graph(
+        {
+            "src/Models/User.php": "<?php\nnamespace App\\Models;\n\nclass User {}\n",
+            "src/Models/Post.php": "<?php\nnamespace App\\Models;\n\nfinal class Post {}\n",
+            "src/Support/helpers.php": (
+                "<?php\nnamespace App\\Support;\n\nfunction fmt($x) { return $x; }\n"
+            ),
+            "src/Http/Base.php": "<?php\nnamespace App\\Http;\n\nabstract class Base {}\n",
+            "src/Http/Controller.php": (
+                "<?php\n"
+                "namespace App\\Http;\n\n"
+                "use App\\Models\\{User, Post as P};\n"
+                "use function App\\Support\\fmt;\n"
+                "use Illuminate\\Support\\Collection;\n\n"
+                "class Controller extends Base\n{\n"
+                "    public function show(): User\n    {\n"
+                "        fmt(new P());\n"
+                "        return \\App\\Models\\User::first();\n"
+                "    }\n"
+                "}\n"
+            ),
+        }
+    )
+
+    assert _edges(graph) == {
+        ("src/Http/Controller.php", "src/Http/Base.php"): 1,
+        ("src/Http/Controller.php", "src/Models/User.php"): 2,
+        ("src/Http/Controller.php", "src/Models/Post.php"): 1,
+        ("src/Http/Controller.php", "src/Support/helpers.php"): 1,
+    }
+    assert graph.external["src/Http/Controller.php"] == {"Illuminate\\Support"}
+
+
+def test_php_unqualified_names_stay_in_their_namespace() -> None:
+    graph = _graph(
+        {
+            "src/A/Thing.php": "<?php\nnamespace A;\n\nclass Thing {}\n",
+            "src/B/Thing.php": "<?php\nnamespace B;\n\nclass Thing {}\n",
+            "src/B/Use.php": (
+                "<?php\nnamespace B;\n\nfunction make() { return new Thing(); }\n"
+                "function other() { return strlen('x'); }\n"
+            ),
+            "src/Dup1.php": "<?php\nnamespace C;\n\nclass Twice {}\n",
+            "src/Dup2.php": "<?php\nnamespace C;\n\nclass Twice {}\n",
+            "src/C/User.php": "<?php\nnamespace C;\n\nfunction f() { return new twice(); }\n",
+        }
+    )
+
+    # `Thing` in namespace B is B\Thing; `Twice` is declared twice (case-insensitively matched).
+    assert _edges(graph) == {("src/B/Use.php", "src/B/Thing.php"): 1}
