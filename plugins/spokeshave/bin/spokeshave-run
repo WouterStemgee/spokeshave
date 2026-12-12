@@ -5,7 +5,7 @@
 #   3. otherwise, only with SPOKESHAVE_PLUGIN_DOWNLOAD=1, the plugin's version fetched through uvx.
 # Hooks must never break the agent: when no engine can run, a hook prints a one-line notice and
 # exits 0.
-SPOKESHAVE_PLUGIN_VERSION="0.4.0"
+SPOKESHAVE_PLUGIN_VERSION="0.5.0"
 SOURCE="spokeshave @ git+https://github.com/WouterStemgee/spokeshave@v${SPOKESHAVE_PLUGIN_VERSION}"
 INSTALL="uv tool install git+https://github.com/WouterStemgee/spokeshave@v${SPOKESHAVE_PLUGIN_VERSION}"
 
