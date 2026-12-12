@@ -246,3 +246,73 @@ def test_an_overview_lists_repositories_and_the_libraries_they_share(
     assert "| pkg:npm/lodash | billing 4.17.21, shop 4.17.20 |" in text
     assert "## Systems with critical or high findings" in text
     assert "| shop | 1 |" in text
+
+
+# -- prioritised findings (SPEC §9.6.4) ---------------------------------------------------------
+
+
+def _ranked(repo: object, capsys: pytest.CaptureFixture[str]) -> list[str]:
+    arguments = ["-C", str(repo), "findings", "--rank", "prioritized", "--format", "json"]
+    assert main(arguments) == EXIT_OK
+    return [
+        f"{item['model']}:{item['location']['path']}"
+        for item in json.loads(capsys.readouterr().out)
+    ]
+
+
+UNSAFE = "import pickle\n\n\ndef load(blob):\n    return pickle.loads(blob)\n"
+FRAGILE = (
+    "def read(path):\n    try:\n        return open(path).read()"
+    "\n    except:\n        return None\n"
+)
+
+
+def test_prioritised_findings_follow_the_tiers(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = git_repo(
+        {
+            "src/complex.py": _branchy("tangled", 30),
+            "src/fragile.py": FRAGILE,
+            "src/unsafe.py": UNSAFE,
+            "tests/test_unsafe.py": UNSAFE,
+        }
+    )
+
+    ranked = _ranked(repo, capsys)
+
+    assert ranked.index("security:src/unsafe.py") < ranked.index("reliability:src/fragile.py")
+    assert ranked.index("reliability:src/fragile.py") < ranked.index(
+        "maintainability:src/complex.py"
+    )
+    assert ranked[-1] == "security:tests/test_unsafe.py"  # test files come last
+
+
+def test_met_objectives_lower_a_model_and_changed_files_rise(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    objectives = '[objectives]\nsecurity_max_severity = "{}"\nreliability_max_severity = "none"\n'
+    repo = git_repo(
+        {
+            "src/fragile.py": FRAGILE,
+            "src/old.py": UNSAFE,
+            "spokeshave.toml": objectives.format("medium"),
+        }
+    )
+    git(repo, "checkout", "-q", "-b", "feature")
+    write(
+        repo,
+        {
+            "src/new.py": UNSAFE.replace("def load(", "def load_again("),
+            "src/fragile.py": "\n" + FRAGILE,
+        },
+    )
+
+    unmet = _ranked(repo, capsys)
+    write(repo, {"spokeshave.toml": objectives.format("critical")})
+    met = _ranked(repo, capsys)
+
+    # Security not met: both security findings first, the changed file on top.
+    assert unmet == ["security:src/new.py", "security:src/old.py", "reliability:src/fragile.py"]
+    # Security met: it shares a tier with reliability, where changed files come first.
+    assert met == ["security:src/new.py", "reliability:src/fragile.py", "security:src/old.py"]

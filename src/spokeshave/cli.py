@@ -28,6 +28,8 @@ from spokeshave.findings import RULES, UNTRIAGED_MODEL, Finding, severity_rank
 from spokeshave.findings_models import store_sarif
 from spokeshave.grouping import fixed_before
 from spokeshave.model import Model, ModelError, load_model
+from spokeshave.objectives import evaluate
+from spokeshave.prioritise import context_of, prioritised
 from spokeshave.queries import record_fixed, triaged
 from spokeshave.sarif import SarifError
 from spokeshave.security import FINDINGS_MODELS
@@ -137,6 +139,12 @@ def _add_findings(
         "--status", help="comma-separated statuses to show (default: all except FIXED)"
     )
     findings.add_argument("--history", metavar="ID", help="print the triage history of a finding")
+    findings.add_argument(
+        "--rank",
+        choices=("default", "prioritized"),
+        default="default",
+        help="prioritized: all models in one order of what to do next (SPEC §9.6.4)",
+    )
     return findings
 
 
@@ -314,9 +322,14 @@ def _cmd_findings(args: argparse.Namespace) -> int:
         trail = [quoted_decision(decision) for decision in history(read(repo), args.history)]
         print(json.dumps(trail, indent=2, sort_keys=True, ensure_ascii=False))
         return EXIT_OK
-    findings = _selected_findings(
-        args, triaged(repo, analyse_repository(repo, config, _model(config)))
-    )
+    result = analyse_repository(repo, config, _model(config))
+    found = triaged(repo, result)
+    if args.rank == "prioritized":
+        met = [name for name, item in evaluate(config, result).items() if item["status"] == "met"]
+        months = int(config.get("architecture", "history_months"))
+        base = config.get("project", "base") or None
+        found = prioritised(found, result.snapshot, context_of(repo, met, base, months))
+    findings = _selected_findings(args, found)
     if args.group_by and args.format == "sarif":
         raise cli_agent.CommandError("--group-by gives text or JSON; SARIF has no groups")
     if args.group_by:
