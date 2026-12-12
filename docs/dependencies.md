@@ -147,9 +147,32 @@ the JDK and the Kotlin standard library (`kotlin.*`; `kotlinx.*` libraries are e
 **External dependencies:** module paths outside the repository and the standard library; for
 `github.com`, `gitlab.com` and `bitbucket.org` the first three path parts.
 
+## Rust
+
+**Resolved:**
+
+- Each file is a module of the crate of the nearest `Cargo.toml` (its `[package]` or `[lib]`
+  name). `src/lib.rs` and `src/main.rs` are the crate root, `src/a.rs` and `src/a/mod.rs` are
+  `a`, `src/a/b.rs` is `a::b`. Files under `src/bin/` are crates of their own.
+- `use` declarations, with `{...}` lists, `as` aliases and `*` globs; paths in code
+  (`crate::db::connect()`, `Settings::load()`, `super::super::boot()`); types; and capitalised
+  names used as values (unit structs, enum variants, constants).
+- `crate::`, `self::`, `super::`, child modules, and the other crates of the workspace by name.
+  Re-exports (`pub use`) are followed to the defining module. Inline modules belong to their file.
+- Parameters and `let` bindings shadow imported functions of the same name.
+
+**Not resolved:**
+
+- macros and what they expand to;
+- method calls on values (`value.method()`) and trait methods called through a type;
+- modules declared with a `#[path]` attribute.
+
+**External dependencies:** crate names in `use` declarations that are not in the repository and
+not part of the standard library (`std`, `core`, `alloc`, `proc_macro`, `test`).
+
 ## Other languages
 
-Rust, PHP, Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
+PHP, Ruby, C, C++, Swift and Scala have unit extractors but no resolver yet.
 Their production modules are listed as `partial`: they count for unit properties and duplication but
 not for module coupling, component independence or component entanglement, and `spokeshave ratings`
 names them.

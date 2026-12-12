@@ -1,8 +1,8 @@
 """Dependency extraction: from source files to the dependency graph (SPEC §8, §9.2.1).
 
-Languages with a resolver are Python, TypeScript, JavaScript, Java, Kotlin, C# and Go. Production
-modules in other languages are listed as `partial`: they are measured for units and duplication but
-not for the properties that need the graph.
+Languages with a resolver are Python, TypeScript, JavaScript, Java, Kotlin, C#, Go and Rust.
+Production modules in other languages are listed as `partial`: they are measured for units and
+duplication but not for the properties that need the graph.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from spokeshave.config import ConfigError
-from spokeshave.dependencies import csharp, golang, java, javascript, kotlin, python
+from spokeshave.dependencies import csharp, golang, java, javascript, kotlin, python, rust
 from spokeshave.dependencies.graph import (
     CODE_CALL,
     DependencyGraph,
@@ -29,6 +29,7 @@ RESOLVED_LANGUAGES = frozenset(
         *kotlin.LANGUAGES,
         *csharp.LANGUAGES,
         *golang.LANGUAGES,
+        *rust.LANGUAGES,
     }
 )
 
@@ -55,20 +56,24 @@ class _Resolver(Protocol):
 def read_syntax(module: SourceModule) -> ModuleSyntax:
     """The dependency facts of one module, cached by content."""
     language = module.language
-    if language in python.LANGUAGES:
-        return cached_syntax("python", module.text, python.parse)
     if language in javascript.LANGUAGES:
         grammar = javascript.grammar_for(module.path)
         return cached_syntax(grammar, module.text, lambda text: javascript.parse(grammar, text))
-    if language in java.LANGUAGES:
-        return cached_syntax("java", module.text, java.parse)
-    if language in kotlin.LANGUAGES:
-        return cached_syntax("kotlin", module.text, kotlin.parse)
-    if language in csharp.LANGUAGES:
-        return cached_syntax("csharp", module.text, csharp.parse)
-    if language in golang.LANGUAGES:
-        return cached_syntax("go", module.text, golang.parse)
+    for dialect, reader in _READERS:
+        if language in reader.LANGUAGES:
+            return cached_syntax(dialect, module.text, reader.parse)
     raise ValueError(f"no dependency resolver for {language}")
+
+
+# The cache dialect and the reader of each language with a single grammar.
+_READERS = (
+    ("python", python),
+    ("java", java),
+    ("kotlin", kotlin),
+    ("csharp", csharp),
+    ("rust", rust),
+    ("go", golang),
+)
 
 
 def build_graph(
@@ -87,6 +92,7 @@ def build_graph(
         "jvm": {},
         "csharp": {},
         "go": {},
+        "rust": {},
     }
     for module in modules:
         if module.language not in RESOLVED_LANGUAGES:
@@ -104,6 +110,7 @@ def build_graph(
         (groups["jvm"], lambda: java.JavaResolver(groups["jvm"])),
         (groups["csharp"], lambda: csharp.CSharpResolver(groups["csharp"])),
         (groups["go"], lambda: golang.GoResolver(groups["go"], config_files)),
+        (groups["rust"], lambda: rust.RustResolver(groups["rust"], config_files)),
     ]
     for syntaxes, make in resolvers:
         if not syntaxes:

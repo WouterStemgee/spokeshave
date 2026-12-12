@@ -285,7 +285,9 @@ SCRIPT_HEAD_BYTES = 1024
 LIBRARY_CATEGORIES = (Category.PRODUCTION, Category.VENDORED, Category.NON_CODE)
 
 
-_DEPENDENCY_CONFIGS = frozenset({"package.json", "tsconfig.json", "jsconfig.json", "go.mod"})
+_DEPENDENCY_CONFIGS = frozenset(
+    {"package.json", "tsconfig.json", "jsconfig.json", "go.mod", "Cargo.toml"}
+)
 
 
 def _config_category(path: str, content: bytes, rules: ScopeRules) -> bool:
