@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from spokeshave import sbom
+from spokeshave.ai_inventory import Technology, technologies
 from spokeshave.analysis import LIBRARY_CATEGORIES, Snapshot
 from spokeshave.config import OPEN_SOURCE_DIMENSIONS, Config, ConfigError
 from spokeshave.findings import Finding, Location, fingerprint
@@ -438,6 +439,7 @@ class OpenSourceResult:
     findings: list[Finding]
     ratings: Ratings
     notes: list[str]
+    ai: list[Technology] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -455,6 +457,7 @@ class OpenSourceResult:
                 }
                 for item in self.assessments
             ],
+            "ai_technologies": [technology.to_dict() for technology in self.ai],
             "notes": self.notes,
         }
 
@@ -471,10 +474,11 @@ def analyse(snapshot: Snapshot, settings: Settings = Settings()) -> OpenSourceRe
         {path: _head_lines(snapshot, path) for path in unmanaged_candidates(snapshot)}
     )
     assessments = assess([*declared, *copies], settings)
+    ai = technologies(declared)
     notes.append(
         "vulnerability, freshness and activity need data from OSV and deps.dev: not measured"
     )
-    return OpenSourceResult(assessments, findings(assessments), ratings(assessments), notes)
+    return OpenSourceResult(assessments, findings(assessments), ratings(assessments), notes, ai)
 
 
 def _head_lines(snapshot: Snapshot, path: str) -> list[str] | None:

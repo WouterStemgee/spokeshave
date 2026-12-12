@@ -11,6 +11,7 @@ from pathlib import Path
 
 from spokeshave import (
     __version__,
+    ai_inventory,
     cli_agent,
     cli_architecture,
     cli_findings,
@@ -385,7 +386,21 @@ def _cmd_open_source(args: argparse.Namespace) -> int:
     print(f"\nOpen-source health: {report.star_text(result.ratings.overall)}")
     for note in result.notes:
         print(f"  {note}")
+    _print_ai(result.ai)
     return EXIT_OK
+
+
+def _print_ai(found: list[ai_inventory.Technology]) -> None:
+    """The AI technology inventory, per category (SPEC §9.5.5)."""
+    if not found:
+        return
+    print("\nAI technologies:")
+    for key, title in ai_inventory.categories().items():
+        members = [technology for technology in found if technology.category == key]
+        if members:
+            print(f"  {title}")
+        for technology in members:
+            print(f"    {technology.name}  ({', '.join(technology.manifests)})")
 
 
 def _cmd_sbom(args: argparse.Namespace) -> int:
