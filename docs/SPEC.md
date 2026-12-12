@@ -544,21 +544,25 @@ or adjacency.
 
 #### 9.2.3 Data stores
 
-Spokeshave detects **data entities** from source text, without connecting to anything. Comments
-are ignored; each entity has a name, the table it maps to, and a data store.
+Spokeshave detects **data entities** from source text, without connecting to anything. Text in
+comments and string literals never declares an entity; each entity has a name, the table it maps
+to, and a data store.
 
 | Framework | Declaration | Table | Store |
 |---|---|---|---|
-| JPA (Java, Kotlin) | an `@Entity` class | `@Table(name)`, else the class name | `@Table(schema)` |
-| Django | a class deriving `models.Model` or another model of the repository, not abstract or proxy | `Meta.db_table`, else `<app label>_<model name>` | — |
-| SQLAlchemy | a class with `__tablename__`, a `db.Model` class, a `Table(...)` object | `__tablename__` or the `Table` name, else the class name in snake case | the `schema` table argument |
-| SQLModel | a `SQLModel` class with `table=True` | `__tablename__`, else the class name in lower case | — |
-| Entity Framework (C#) | each `DbSet<T>` property of a `DbContext` declares `T` | `[Table]` on `T`, else the property name | the context class |
+| JPA (Java, Kotlin) | an `@Entity` class | `@Table(name)`, else `@Entity(name)`, else the class name | `@Table(schema)` |
+| Django | in a file that imports Django, a top-level class deriving `models.Model` or another model of the repository, whose own `Meta` is not abstract or proxy | `Meta.db_table`, else `<app label>_<model name>` | — |
+| SQLAlchemy | a top-level class with its own `__tablename__`, a `db.Model` class; in a file that imports SQLAlchemy, a `Table("name", metadata, ...)` | `__tablename__` or the `Table` name, else the class name in snake case | the `schema` table argument |
+| SQLModel | in a file that imports SQLModel, a top-level class with `table=True` | `__tablename__`, else the class name in lower case | — |
+| Entity Framework (C#) | each `DbSet<T>` property in the body of a class deriving a `DbContext` (such as `IdentityDbContext<TUser>`) declares `T` | `[Table]` on `T`, else the property name | the context class |
 | TypeORM, MikroORM | an `@Entity()` class | the decorator's name, else the class name in snake case | the decorator's `schema` |
 | Prisma | a `model` in a `.prisma` file | `@@map`, else the model name | `@@schema` |
 | SQL | `CREATE TABLE` or `CREATE VIEW` in a `.sql` file | the name | its schema qualifier |
 
-Without a store, an entity is in the store `default`. An entity's key is `<store>/<name>`.
+Without a store, an entity is in the store `default`. An entity's key is `<store>/<name>` (with
+the declaring file and line added when two entities would share it). A table that a `.sql` file
+creates and that another declaration already maps in the same store, ignoring case and
+underscores, is that entity (a migration of an ORM model, a table created again).
 `architecture.merge_data_stores` (`[{ name = "main", stores = ["default", "ShopContext"] }]`)
 merges stores under a new name.
 
@@ -568,9 +572,15 @@ A module gets a `DATA_ACCESS` edge to an entity when:
   ([§9.2.1](#921-dependency-graph)); a module that declares entities of the same store does not
   access them by referring to them, since relations between entity classes are schema, not access
   (for Entity Framework this includes the context that declares the `DbSet`);
-- it calls a Prisma client model (`<client>.<model>.findMany(...)` and the other model methods);
+- it calls a Prisma model method (`findMany` and the others) on a Prisma client: a variable
+  named `prisma`, `db`, `tx` or `client`, or one created or typed as a `PrismaClient`;
 - a string literal in it is an SQL statement Spokeshave recognises (`SELECT … FROM`,
-  `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, with their `JOIN`s) on the entity's table. Tables
+  `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, with their `JOIN`s) on the entity's table. A
+  statement counts when its keywords are in upper case, or in lower case with what a sentence
+  would not have: a `*`, comma or parenthesis in the selected columns, a `WHERE`, `JOIN`,
+  `ORDER BY`, `GROUP BY` or `LIMIT` clause, `VALUES` or a column list after `INSERT INTO`, an `=`
+  after `UPDATE … SET`, or a `WHERE` after `DELETE FROM`. Quoted values in the statement are not
+  read, and a name followed by `(` is a function, not a table. Tables
   are matched ignoring case and underscores; when the statement names a schema, entities of that
 store are preferred, then those of `default`. A
   table that matches no entity becomes an SQL entity of its own; a table that matches several is

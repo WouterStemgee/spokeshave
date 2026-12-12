@@ -13,7 +13,7 @@ from spokeshave.analysis import Corrections, Snapshot, analyse_sources
 from spokeshave.architecture import Evidence, Settings, analyse
 from spokeshave.cli import main
 from spokeshave.config import ConfigError, load_config
-from spokeshave.datastores import statement_tables
+from spokeshave.datastores import DataModel, statement_tables
 from spokeshave.layout import Layout
 from spokeshave.model import load_model
 from spokeshave.scope import ScopeRules
@@ -228,3 +228,164 @@ def test_the_graph_export_and_ratings_show_entities(
     assert "jobs/sync.py,bank/Account,DATA_ACCESS,1,false" in rows
     stores = {store["name"]: store for store in ratings["architecture"]["data_stores"]}
     assert stores["bank"]["data_coupling"] == 1.5
+
+
+# -- review regressions ------------------------------------------------------------------------
+
+
+def _model(files: dict[str, str]) -> DataModel:
+    sources = {path: text.encode() for path, text in files.items()}
+    return analyse_sources(sources, ScopeRules(source_roots=("src",)), load_model()).data_model()
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        "Delete from cart",
+        "Select one from the list",
+        "select one from the list",
+        "delete from cart",
+        "Update the order set",
+        "SELECT * FROM [dbo].[Order Details]",
+        "select * from generate_series(1, 10)",
+    ],
+)
+def test_sentences_and_functions_are_no_tables(literal: str) -> None:
+    assert statement_tables(literal) == []
+
+
+def test_join_inside_a_quoted_value_is_no_table() -> None:
+    literal = "SELECT id FROM users WHERE name = 'join groups'"
+    assert statement_tables(literal) == [(None, "users")]
+
+
+def test_declarations_in_strings_and_comments_declare_nothing() -> None:
+    model = _model(
+        {
+            "src/a/Doc.java": (
+                'package a;\n\npublic class Doc {\n    String s = "@Entity class Fake";\n}\n'
+            ),
+            "src/b/doc.py": 'class User:\n    """__tablename__ = "users" """\n',
+            "src/c/doc.ts": 'export const s = "@Entity() class Fake {}";\nexport class Real {}\n',
+            "src/d/schema.sql": "/* CREATE TABLE legacy_orders (id int); */\n",
+        }
+    )
+    assert model.entities == {}
+
+
+def test_a_table_call_without_sqlalchemy_metadata_is_no_table() -> None:
+    model = _model(
+        {
+            "src/a/view.py": 'from rich.table import Table\n\nSUMMARY = Table("Name", "Value")\n',
+            "src/b/db.py": (
+                "import sqlalchemy as sa\n\nmetadata = sa.MetaData()\n"
+                'events = sa.Table("events", metadata)\nrows = sa.Table("x", "y")\n'
+            ),
+        }
+    )
+    assert list(model.entities) == ["default/events"]
+
+
+def test_prisma_access_needs_a_prisma_client() -> None:
+    model = _model(
+        {
+            "src/prisma/schema.PRISMA": "model User {\n  id Int @id\n}\n",
+            "src/a/ok.ts": (
+                "export const f = (prisma: any) => prisma.user.findMany();\n"
+                "export class S {\n  constructor(private prisma: any) {}\n"
+                "  g() { return this.prisma.user.count(); }\n}\n"
+            ),
+            "src/b/no.ts": (
+                "export function f(store: any, window: any) {\n"
+                "  // prisma.user.findMany()\n"
+                "  store.user.update({});\n  return window.session.count();\n}\n"
+            ),
+        }
+    )
+    assert list(model.entities) == ["default/User"]
+    assert model.accessed_by() == {"src/a/ok.ts": {"default/User"}}
+
+
+def test_a_table_declared_again_in_sql_is_the_same_entity() -> None:
+    model = _model(
+        {
+            "src/prisma/schema.prisma": "model User {\n  id Int @id\n}\n",
+            "src/prisma/migrations/1/migration.sql": 'CREATE TABLE "User" (id int);\n',
+            "src/db/V1__init.sql": "CREATE TABLE audit (id int);\n",
+            "src/db/V7__again.sql": "CREATE TABLE audit (id int);\n",
+            "src/r/report.py": (
+                "def f(c):\n    c.execute('SELECT * FROM \"User\"')\n"
+                '    c.execute("SELECT * FROM audit")\n'
+            ),
+        }
+    )
+    assert sorted(model.entities) == ["default/User", "default/audit"]
+    assert model.accessed_by() == {"src/r/report.py": {"default/User", "default/audit"}}
+
+
+def test_django_meta_inheritance_and_methods_do_not_confuse_models() -> None:
+    model = _model(
+        {
+            "src/shop/models.py": (
+                "from django.db import models\n\n\n"
+                "class BaseModel(models.Model):\n    class Meta:\n        abstract = True\n\n\n"
+                "class Order(BaseModel):\n    class Meta(BaseModel.Meta):\n"
+                "        db_table = 'orders'\n\n"
+                "    def archive(self):\n        proxy = True\n        return proxy\n"
+            ),
+            "src/ml/net.py": (
+                '"""Unlike django, this is Keras."""\nfrom keras import models\n\n\n'
+                "class Net(models.Model):\n    pass\n"
+            ),
+            "src/r/q.py": 'def f(c):\n    return c.execute("SELECT * FROM orders")\n',
+        }
+    )
+    assert {key: entity.table for key, entity in model.entities.items()} == {
+        "default/Order": "orders"
+    }
+    assert model.accessed_by() == {"src/r/q.py": {"default/Order"}}
+
+
+def test_python_tables_are_top_level_classes_with_their_own_tablename() -> None:
+    model = _model(
+        {
+            "src/db/models.py": (
+                "from sqlmodel import SQLModel\n\n\nclass HeroBase(SQLModel):\n    name: str\n\n\n"
+                "class Hero(HeroBase, table=True):\n    id: int\n\n\n"
+                "class Outer:\n    class Inner(Base):\n        __tablename__ = 'inner'\n"
+            ),
+        }
+    )
+    assert {key: entity.table for key, entity in model.entities.items()} == {"default/Hero": "hero"}
+
+
+def test_only_a_db_context_declares_entities() -> None:
+    model = _model(
+        {
+            "src/Data/Contexts.cs": (
+                "public class AppContext : IdentityDbContext<AppUser>\n{\n"
+                "    public DbSet<Order> Orders { get; set; }\n}\n\n"
+                "public class Cache\n{\n    public DbSet<Basket> Baskets { get; set; }\n}\n"
+            ),
+        }
+    )
+    assert list(model.entities) == ["AppContext/Order"]
+
+
+def test_jpa_names_come_from_the_table_then_the_entity() -> None:
+    model = _model(
+        {
+            "src/a/Customer.java": (
+                "package a;\n\n@Entity\n"
+                '@Table(indexes = @Index(name = "idx_email", columnList = "email"))\n'
+                "public class Customer {}\n"
+            ),
+            "src/a/Purchase.java": (
+                'package a;\n\n@Entity(name = "PurchaseOrder")\npublic class Purchase {}\n'
+            ),
+        }
+    )
+    assert {key: entity.table for key, entity in model.entities.items()} == {
+        "default/Customer": "Customer",
+        "default/Purchase": "PurchaseOrder",
+    }

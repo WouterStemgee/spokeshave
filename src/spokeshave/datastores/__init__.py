@@ -13,26 +13,21 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 from spokeshave.datastores import entities as found
-from spokeshave.datastores.entities import DEFAULT_STORE, Definitions, Entity, split_name
+from spokeshave.datastores.entities import DEFAULT_STORE, Entity, split_name
 from spokeshave.datastores.source import Source, read
 from spokeshave.dependencies import SourceModule, read_syntax
 from spokeshave.dependencies.graph import DATA_ACCESS, DependencyGraph, Edge
 
 __all__ = ["DataCoupling", "DataModel", "Entity", "data_coupling", "detect", "export"]
 
-_ORM_MARKERS = re.compile(
-    r"Entity\b|__tablename__|\bTable\(|SQLModel|db\.Model|models\.Model|DbSet\s*<|django"
+_SQL_HINT = re.compile(
+    r"(?i)\bselect\b[^;]{0,400}?\bfrom\b|\binsert\s+into\b|\bupdate\s+\S+\s+set\b|\bdelete\s+from\b"
 )
-_SQL_HINT = re.compile(r"(?i)\b(?:select|insert|update|delete)\b")
-_PRISMA_CALL = re.compile(
-    r"\.(\w+)\s*\.\s*(?:findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|create|"
-    r"createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|"
-    r"deleteMany|count|aggregate|groupBy)\s*\("
-)
+_PRISMA_HINT = re.compile(r"(?i)prisma")
 
 
 @dataclass
@@ -57,6 +52,25 @@ class DataModel:
         return dict(result)
 
 
+class _Definitions(Mapping[str, Mapping[str, int]]):
+    """The definitions the dependency resolver records per module, read on first use."""
+
+    def __init__(self, modules: Iterable[SourceModule]) -> None:
+        self.modules = {module.path: module for module in modules}
+        self.read: dict[str, Mapping[str, int]] = {}
+
+    def __getitem__(self, path: str) -> Mapping[str, int]:
+        if path not in self.read:
+            self.read[path] = read_syntax(self.modules[path]).definitions
+        return self.read[path]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(sorted(self.modules))
+
+    def __len__(self) -> int:
+        return len(self.modules)
+
+
 def detect(
     modules: Iterable[SourceModule],
     schema_files: Mapping[str, str],
@@ -66,24 +80,42 @@ def detect(
     """Detect entities and their accesses in production modules and schema files."""
     chosen = [module for module in modules if module.path in graph.modules]
     sources = {module.path: read(module) for module in chosen if _worth_reading(module)}
-    definitions = {module.path: read_syntax(module).definitions for module in chosen}
     model = DataModel()
-    for entity in _declared(list(sources.values()), schema_files, definitions):
+    for entity in _declared(list(sources.values()), schema_files, chosen):
         _keep(model, entity)
     _class_access(model, graph)
-    _prisma_access(model, chosen)
+    _prisma_access(model, [read(module) for module in chosen if _prisma_client(module)])
     _sql_access(model, list(sources.values()))
     model.stores = _merged(model.entities, merges)
     return model
 
 
+_MARKERS = ("Entity", "__tablename__", "Table(", "SQLModel", "db.Model", "models.Model", "DbSet")
+_SQL_WORDS = (("select", " from "), ("insert into",), ("update", " set "), ("delete from",))
+
+
 def _worth_reading(module: SourceModule) -> bool:
-    return bool(_ORM_MARKERS.search(module.text) or _SQL_HINT.search(module.text))
+    """Whether a module may declare an entity or hold SQL: cheap substring tests first."""
+    if any(marker in module.text for marker in _MARKERS) or "django" in module.text:
+        return True
+    lower = module.text.lower()
+    return any(all(word in lower for word in words) for words in _SQL_WORDS) and bool(
+        _SQL_HINT.search(module.text)
+    )
+
+
+def _prisma_client(module: SourceModule) -> bool:
+    return module.language in ("typescript", "javascript") and bool(
+        _PRISMA_HINT.search(module.text)
+    )
 
 
 def _declared(
-    sources: list[Source], schema_files: Mapping[str, str], definitions: Definitions
+    sources: list[Source], schema_files: Mapping[str, str], modules: list[SourceModule]
 ) -> list[Entity]:
+    """Every declaration: code first, then Prisma schemas, then SQL files, so that a table an
+    ORM declares is not declared again by its migration."""
+    definitions = _Definitions(modules)
     declared = [
         entity
         for source in sources
@@ -93,26 +125,33 @@ def _declared(
     python = [source for source in sources if source.language == "python"]
     csharp = [source for source in sources if source.language == "csharp"]
     declared += found.django_models(python, definitions)
-    declared += found.entity_framework(csharp, definitions)
+    declared += found.entity_framework(
+        csharp, _Definitions(module for module in modules if module.language == "csharp")
+    )
     for path, text in sorted(schema_files.items()):
-        reader = found.prisma if path.endswith(".prisma") else found.sql_file
+        reader = found.prisma if path.lower().endswith(".prisma") else found.sql_file
         declared += reader(path, text)
-    return sorted(declared, key=lambda entity: (entity.path, entity.line, entity.name))
+    return sorted(declared, key=lambda e: (e.framework == "sql", e.path, e.line, e.name))
 
 
 def _keep(model: DataModel, entity: Entity) -> None:
-    """Keep an entity under a unique key: the first of a store and name keeps the plain key."""
+    """Keep an entity under a unique key. A table a `.sql` file creates that another declaration
+    already maps in the same store is that entity, not a new one."""
+    if entity.framework == "sql" and any(
+        existing.store == entity.store and normalised(existing.table) == normalised(entity.table)
+        for existing in model.entities.values()
+    ):
+        return
     key = entity.key
     if key in model.entities:
         if _same(model.entities[key], entity):
             return
-        key = f"{key} ({entity.path})"
+        key = f"{key} ({entity.path}:{entity.line})"
     model.entities[key] = entity
 
 
 def _same(first: Entity, second: Entity) -> bool:
-    """The same entity declared twice, as the same table in the same file (a `DbSet` in two
-    contexts of one file, a table created again)."""
+    """The same entity declared twice in one file (a `DbSet` in two contexts of one file)."""
     return (first.path, first.table, first.framework) == (
         second.path,
         second.table,
@@ -146,51 +185,96 @@ def _declaring_stores(model: DataModel) -> dict[str, set[str]]:
     return stores
 
 
-def _prisma_access(model: DataModel, modules: list[SourceModule]) -> None:
-    clients = {
+_PRISMA_METHODS = (
+    "findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|create|createMany|"
+    "createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany|count|"
+    "aggregate|groupBy"
+)
+_PRISMA_CALL = re.compile(
+    rf"\b(?:this\.)?(?P<client>\w+)\s*\.\s*(?P<model>\w+)\s*\.\s*(?:{_PRISMA_METHODS})\s*\("
+)
+_PRISMA_CLIENTS = re.compile(
+    r"\b(\w+)\s*(?::\s*PrismaClient\b[^=;]*)?=\s*new\s+PrismaClient\b|\b(\w+)\s*:\s*PrismaClient\b"
+)
+_CLIENT_NAMES = frozenset({"prisma", "db", "tx", "client"})
+
+
+def _prisma_access(model: DataModel, sources: list[Source]) -> None:
+    """Calls of a Prisma model method on a Prisma client: a variable called `prisma`, `db`,
+    `tx` or `client`, or one created or typed as a `PrismaClient`."""
+    models = {
         entity.name[:1].lower() + entity.name[1:]: key
         for key, entity in model.entities.items()
         if entity.framework == "prisma"
     }
-    if not clients:
-        return
-    for module in modules:
-        if module.language not in ("typescript", "javascript"):
-            continue
-        for call in _PRISMA_CALL.finditer(module.text):
-            if call.group(1) in clients:
-                line = module.text.count("\n", 0, call.start()) + 1
-                model.add_access(module.path, clients[call.group(1)], line)
+    for source in sources if models else []:
+        clients = _CLIENT_NAMES | {
+            name
+            for match in _PRISMA_CLIENTS.finditer(source.bare)
+            for name in match.groups()
+            if name
+        }
+        for call in _PRISMA_CALL.finditer(source.bare):
+            if call.group("client") in clients and call.group("model") in models:
+                line = source.bare.count("\n", 0, call.start()) + 1
+                model.add_access(source.path, models[call.group("model")], line)
 
 
-_NAME = r"([\w$.\"`\[\]]+)"
-_COLUMNS = r"(?:\*|[\w$.\"`\[\]()*]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w$.\"`\[\]()*]+(?:\s+as\s+\w+)?)*)"
+_PART = r"(?:\[[^\]]*\]|\"[^\"]*\"|`[^`]*`|[\w$]+)"
+_NAME = rf"(?P<table>{_PART}(?:\.{_PART})?)"
+_COLUMN = r"[\w$.\"`\[\]*]+(?:\([^()]*\))?(?:\s+as\s+\w+)?"
+_COLUMNS = rf"(?P<columns>\*|{_COLUMN}(?:\s*,\s*{_COLUMN})*)"
 _STATEMENTS = (
-    re.compile(rf"^\s*select\s+(?:distinct\s+)?{_COLUMNS}\s+from\s+{_NAME}", re.I | re.S),
-    re.compile(rf"^\s*insert\s+(?:or\s+\w+\s+)?into\s+{_NAME}", re.I),
-    re.compile(rf"^\s*update\s+{_NAME}\s+set\b", re.I),
-    re.compile(rf"^\s*delete\s+from\s+{_NAME}", re.I),
+    re.compile(
+        rf"^\s*(?P<verb>select)\s+(?:distinct\s+)?{_COLUMNS}\s+(?P<word>from)\s+{_NAME}(?![\w$.])(?!\s*\()",
+        re.I | re.S,
+    ),
+    re.compile(rf"^\s*(?P<verb>insert)\s+(?:or\s+\w+\s+)?(?P<word>into)\s+{_NAME}", re.I),
+    re.compile(rf"^\s*(?P<verb>update)\s+{_NAME}\s+(?P<word>set)\b", re.I),
+    re.compile(rf"^\s*(?P<verb>delete)\s+(?P<word>from)\s+{_NAME}", re.I),
 )
-_JOIN = re.compile(rf"\bjoin\s+{_NAME}", re.I)
+_JOIN = re.compile(rf"\b(?P<word>join)\s+{_NAME}(?![\w$.])(?!\s*\()", re.I)
+# What makes a lower-case statement SQL rather than a sentence: a clause after its table.
+_CLAUSES = {
+    "select": re.compile(r"\b(?:where|join|order\s+by|group\s+by|limit)\b"),
+    "insert": re.compile(r"^\s*\w*\s*(?:\(|values\b|select\b)"),
+    "update": re.compile(r"="),
+    "delete": re.compile(r"\bwhere\b"),
+}
 _SYSTEM_SCHEMAS = frozenset({"information_schema", "pg_catalog", "sys", "sqlite_master"})
 _NOT_TABLES = frozenset({"dual", "select", "lateral", "unnest", "values"})
 
 
 def statement_tables(literal: str) -> list[tuple[str | None, str]]:
     """The tables an SQL statement in a string literal names: the statement's own table and
-    the tables it joins. Empty when the literal is no SQL statement Spokeshave recognises."""
-    statement = next((match for pattern in _STATEMENTS if (match := pattern.search(literal))), None)
-    if statement is None:
+    the tables it joins. Empty when the literal is no SQL statement Spokeshave recognises: its
+    keywords are in upper case, or in lower case with a clause that a sentence would not have."""
+    text = re.sub(r"'(?:[^']|'')*'", "''", literal)  # quoted values are not SQL
+    statement = next((match for pattern in _STATEMENTS if (match := pattern.search(text))), None)
+    if statement is None or not _is_sql(statement, text):
         return []
-    names = [statement.group(1), *(join.group(1) for join in _JOIN.finditer(literal))]
+    case = str.isupper if statement.group("verb").isupper() else str.islower
+    joins = [join.group("table") for join in _JOIN.finditer(text) if case(join.group("word"))]
     tables = []
-    for schema, table in (split_name(name) for name in names):
+    for schema, table in (split_name(name) for name in [statement.group("table"), *joins]):
         if table is None or table.lower() in _NOT_TABLES:
             continue
         if (schema or "").lower() in _SYSTEM_SCHEMAS or table.lower() in _SYSTEM_SCHEMAS:
             continue
         tables.append((schema, table))
     return tables
+
+
+def _is_sql(statement: re.Match[str], text: str) -> bool:
+    words = statement.group("verb") + statement.group("word")
+    if words.isupper():
+        return True
+    if not words.islower():
+        return False
+    verb = statement.group("verb")
+    if verb == "select" and re.search(r"[*,(]", statement.group("columns")):
+        return True
+    return bool(_CLAUSES[verb].search(text[statement.end() :]))
 
 
 def _sql_access(model: DataModel, sources: list[Source]) -> None:
