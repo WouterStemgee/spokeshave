@@ -10,6 +10,21 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ### Added
 
+- Open-source health, offline part (milestone M5, part 1):
+  - a dependency inventory from about 30 manifest and lockfile formats across npm, pnpm, Yarn,
+    Bower, LibMan, Python, Maven, Gradle, Ivy, sbt, Go, Cargo, Composer, RubyGems, NuGet, SwiftPM,
+    pub and Hex. Only production dependencies count, and transitive ones are found by walking the
+    lockfile's graph from the direct ones;
+  - unmanaged dependencies: `.jar` and `.dll` files and JavaScript libraries copied into the
+    repository;
+  - license, stability and management risks with ratings; license policies
+    (`open_source.license_policy`) and exclusions with reasons (`open_source.exclude`);
+  - `spokeshave open-source`, `findings --model open-source`, and the MCP tool
+    `opensource_get_risks`;
+  - SBOM export (`spokeshave sbom`, CycloneDX 1.6 or SPDX 2.3 JSON, with risk and rating
+    properties) and import (`.spokeshave/sbom/`, `open_source.sbom`, `open_source.source`);
+  - the AI technology inventory.
+  See `docs/open-source.md`.
 - Manual security and reliability findings (`spokeshave findings add`), kept in
   `.spokeshave/findings.jsonl` with the reviewer's Impact and Exploitability labels.
 - Finding activity (`new`, `recurring`, `resolved`) in the JSON output of `spokeshave findings`,

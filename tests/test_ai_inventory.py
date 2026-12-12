@@ -47,7 +47,7 @@ def test_packages_are_matched(ecosystem: str, name: str, expected: str) -> None:
     assert found.name == expected
 
 
-def test_look_alikes_are_not_matched() -> None:
+def test_similar_names_are_not_matched() -> None:
     assert technologies([Dependency("npm", "ai-helper", "1.0.0", "package.json")]) == []
     assert technologies([Dependency("pypi", "openai-whisper-cli", "1.0", "requirements.txt")]) == []
 

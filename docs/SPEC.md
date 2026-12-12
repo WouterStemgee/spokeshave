@@ -795,6 +795,11 @@ libraries with a recognisable header, `.jar` and `.dll` files) that no manifest 
 
 Every dependency is identified by its [package URL](https://github.com/package-url/purl-spec).
 
+Version 0.5 ships the offline part: the inventory, the license, stability and management
+dimensions, exclusions, license policies, SBOM import and export, and the AI technology inventory
+([open-source.md](open-source.md)). Vulnerability, freshness and activity follow with network
+access.
+
 #### 9.5.2 Risk dimensions
 
 Each dependency gets a risk level (`none`, `low`, `medium`, `high`, `critical`) per dimension:
@@ -1423,7 +1428,7 @@ disabled_rules = []
 source = "all"                   # all | sbom
 sbom = []                        # SBOM files to import, besides .spokeshave/sbom/
 transitive = false
-license_policy = "default"       # or a path to a policy file
+license_policy = "default"       # or a path to a policy file (see open-source.md)
 blocklist = []                   # regexes of internal package names, never sent anywhere
 exclude = []                     # [{ purl = "pkg:npm/left-pad", dimension = "activity", reason = "…" }]
 osv_database = ""                # path to an offline OSV database
