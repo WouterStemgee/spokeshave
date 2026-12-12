@@ -140,7 +140,8 @@ def test_stability(version: str | None, risk: str | None) -> None:
 def test_management() -> None:
     assert management_risk(Dependency("npm", "a", "1.0.0", "p", locked=True)) == "none"
     assert management_risk(Dependency("npm", "a", "^1", "p")) == "low"
-    assert management_risk(Dependency("maven", "g:a", "1", "p")) == "none"  # no lockfile in Maven
+    maven = Dependency("maven", "g:a", "1", "pom.xml", lockable=False)
+    assert management_risk(maven) == "none"  # Maven has no lockfile
     assert management_risk(Dependency("generic", "x", None, "lib/x.jar", managed=False)) == "high"
 
 

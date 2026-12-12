@@ -30,7 +30,7 @@ from spokeshave.duplication import (
     detect,
 )
 from spokeshave.findings import Finding, Location, Measure, fingerprint, severity_for_risk
-from spokeshave.inventory import parser_for
+from spokeshave.inventory import is_inventory_file
 from spokeshave.maintainability import (
     METRIC_OF,
     CodeVolume,
@@ -273,7 +273,7 @@ def _is_dependency_config(path: str) -> bool:
     return (
         name in _DEPENDENCY_CONFIGS
         or (name.startswith("tsconfig.") and name.endswith(".json"))
-        or parser_for(path) is not None
+        or is_inventory_file(path)
     )
 
 

@@ -18,7 +18,7 @@ from spokeshave.analysis import Snapshot
 from spokeshave.config import OPEN_SOURCE_DIMENSIONS, Config, ConfigError
 from spokeshave.findings import Finding, Location, fingerprint
 from spokeshave.globs import matches_any
-from spokeshave.inventory import LOCKING_ECOSYSTEMS, Dependency, inventory
+from spokeshave.inventory import Dependency, inventory
 from spokeshave.rating import PERCENT, Scale, geometric_mean, rate
 from spokeshave.scope import Category
 
@@ -163,7 +163,7 @@ def stability_risk(version: str | None) -> str | None:
 def management_risk(dependency: Dependency) -> str:
     if not dependency.managed:
         return "high"
-    if dependency.ecosystem in LOCKING_ECOSYSTEMS and not dependency.locked:
+    if dependency.lockable and not dependency.locked:
         return "low"
     return "none"
 
