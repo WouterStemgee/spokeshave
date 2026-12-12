@@ -93,6 +93,21 @@ def test_check_out_directory(git_repo: GitRepo, tmp_path: Path) -> None:
     ]
 
 
+def test_sarif_models_limit_the_sarif_file(git_repo: GitRepo, tmp_path: Path) -> None:
+    repo = git_repo({"app.py": "def ok():\n    return 1\n"})
+    write(repo, {"app.py": COMPLEX})
+
+    def results(*extra: str) -> int:
+        out = tmp_path / "-".join(extra or ("all",))
+        assert main(["-C", str(repo), "check", "--out", str(out), *extra]) == EXIT_OK
+        runs = json.loads((out / "report.sarif").read_text(encoding="utf-8"))["runs"]
+        return sum(len(run.get("results", [])) for run in runs)
+
+    assert results() > 0
+    assert results("--sarif-models", "security") == 0
+    assert results("--sarif-models", "none") == 0
+
+
 def test_analyze_ratings_and_findings(
     git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
 ) -> None:

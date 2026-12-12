@@ -22,6 +22,12 @@ inputs:
   comment:
     description: Post or update one pull request comment with the feedback.
     default: "true"
+  code-scanning-models:
+    description: >
+      Comma-separated models whose findings are uploaded to code scanning. Maintainability and
+      architecture feedback is in the comment and the job summary; uploading it too would open an
+      alert, and a review thread, for every guideline a change does not meet.
+    default: security,reliability,open-source
 
 outputs:
   failed:
@@ -63,13 +69,14 @@ runs:
         BASE_REF: ${{ github.base_ref }}
         MODELS: ${{ inputs.models }}
         FAIL_ON: ${{ inputs.fail-on }}
+        SARIF_MODELS: ${{ inputs.code-scanning-models }}
         OUT: ${{ runner.temp }}/spokeshave
       run: |
         base=()
         if [ -n "$BASE_REF" ]; then base=(--base "origin/$BASE_REF"); fi
         set +e
         spokeshave check "${base[@]}" --models "$MODELS" --fail-on "$FAIL_ON" \
-          --format github --out "$OUT"
+          --sarif-models "${SARIF_MODELS:-none}" --format github --out "$OUT"
         status=$?
         set -e
         if [ "$status" -gt 1 ]; then
