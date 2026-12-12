@@ -11,6 +11,8 @@ from typing import Any
 import lizard
 from lizard_languages import CLikeReader, get_reader_for
 
+from spokeshave import unit_corrections
+
 _RECEIVERS = frozenset({"self", "cls", "this"})
 
 
@@ -92,6 +94,8 @@ def extract(path: str, text: str, reader_path: str | None = None) -> SourceFacts
         _unit(function, _qualified(function, source, style))
         for function in builder.fileinfo.function_list
     ]
+    if style in unit_corrections.CORRECTED:
+        units = unit_corrections.corrected(units, unit_corrections.source(text, style, lines))
     return SourceFacts(
         loc=len(lines), code_lines=lines, units=tuple(sorted(units, key=_unit_order))
     )

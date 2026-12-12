@@ -70,3 +70,77 @@ def test_go_methods_are_qualified_with_their_receiver() -> None:
 def test_reader_follows_the_language_not_the_extension() -> None:
     text = "export const f = (a: number) => a > 1 ? 1 : 2;\n"
     assert [unit.name for unit in extract("a.mts", text, "source.ts").units] == ["f"]
+
+
+def test_php_parameters_are_the_declared_variables() -> None:
+    """A default value neither swallows the next parameter nor adds the `$` text it quotes."""
+    code = "<?php\nfunction f($text = '$name', $b = \"{$x}\", int ...$rest) {\n  return 1;\n}\n"
+    assert [unit.parameters for unit in extract("a.php", code).units] == [3]
+
+
+def test_scala_methods_end_at_their_own_brace() -> None:
+    """Braces in strings, character literals and (nested) block comments do not count, and a
+    nested method's lines are not the enclosing method's, except the line it starts on."""
+    code = (
+        "object A {\n"
+        "  def outer(x: Int): Int = {\n"
+        "    def inner(y: Int): Int = {\n"
+        "      y * 2\n"
+        "    }\n"
+        '    val s = """\n'
+        "      }\n"
+        '    """\n'
+        "    val c = '}'\n"
+        "    inner(x) + 1\n"
+        "  }\n"
+        "\n"
+        "  def next(z: Int): Int = {\n"
+        "    z\n"
+        "  }\n"
+        "}\n"
+    )
+    units = {unit.name: unit for unit in extract("A.scala", code).units}
+    assert (units["outer"].end_line, units["outer"].loc) == (11, 8)
+    assert (units["inner"].start_line, units["inner"].end_line, units["inner"].loc) == (3, 5, 3)
+    assert (units["next"].start_line, units["next"].end_line) == (13, 15)
+
+
+@pytest.mark.parametrize(
+    ("signature", "count"),
+    [
+        ("function f($a = <<<'EOT'\nhello $name\nEOT, $b = 1)", 2),  # nowdoc text is not code
+        ("function g($é, $b,)", 2),  # non-ASCII names; a trailing comma
+        ("function h(array $o = ['a' => 1, 'b' => 2], ?int ...$rest)", 2),
+        ("function k()", 0),
+    ],
+)
+def test_php_parameter_lists(signature: str, count: int) -> None:
+    code = f"<?php\n{signature} {{\n  return 1;\n}}\n"
+
+    assert [unit.parameters for unit in extract("a.php", code).units] == [count]
+
+
+def test_scala_expression_bodies_end_before_the_next_definition() -> None:
+    code = (
+        "object A {\n"
+        "  def f(c: Boolean): Int = if (c) {\n"
+        "    1\n"
+        "  } else {\n"
+        "    2\n"
+        "  }\n"
+        "\n"
+        "  def p(x: Int) {\n"
+        "    println(x)\n"
+        "  }\n"
+        "  def m(x: Int) = x match {\n"
+        '    case 1 => "a"\n'
+        '    case _ => "b"\n'
+        "  }\n"
+        "  def h(f: Int => Int): Int => Int = { y =>\n"
+        "    f(y)\n"
+        "  }\n"
+        "}\n"
+    )
+    ends = {unit.name: (unit.start_line, unit.end_line) for unit in extract("A.scala", code).units}
+
+    assert ends == {"f": (2, 6), "p": (8, 10), "m": (11, 14), "h": (15, 17)}
