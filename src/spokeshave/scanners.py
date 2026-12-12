@@ -75,11 +75,14 @@ def scan(target: Target, config: Config, model: str) -> ScanResult:
     result = ScanResult()
     adapters = _SECURITY if model == "security" else _RELIABILITY
     for name, adapter in adapters:
-        if not _enabled(config, model, name):
+        if not _enabled(config, model, name) or not _applicable(config, model, name):
             continue
         executable = _tool(config, name)
+        if name == "semgrep" and _tool(config, "opengrep") is not None:
+            continue  # one engine: Opengrep when both are installed
         if executable is None:
-            result.notes.append(f"not run: {name} is not installed")
+            if name != "opengrep" or _tool(config, "semgrep") is None:
+                result.notes.append(f"not run: {name} is not installed")
             continue
         try:
             result.findings += adapter(executable, target, config)
@@ -87,6 +90,11 @@ def scan(target: Target, config: Config, model: str) -> ScanResult:
         except (OSError, subprocess.SubprocessError, SarifError, ValueError) as error:
             result.notes.append(f"not run: {name} failed: {type(error).__name__}")
     return result
+
+
+def _applicable(config: Config, model: str, name: str) -> bool:
+    """Opengrep and Semgrep only run the user's rule files; the built-in rules run in-process."""
+    return name not in ("opengrep", "semgrep") or bool(config.get(model, "rules"))
 
 
 @contextmanager
@@ -154,8 +162,6 @@ def _opengrep(
     executable: str, target: Target, config: Config, *, model: str = "security"
 ) -> list[Finding]:
     rules = [str(item) for item in config.get(model, "rules")]
-    if not rules:
-        return []  # the built-in rules run in-process; Opengrep only runs the user's rule files
     arguments = [
         executable,
         "scan",
