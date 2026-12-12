@@ -166,10 +166,27 @@ def test_the_architecture_explorer_agent_ships_with_the_nudge() -> None:
     assert "mcp__plugin_spokeshave_spokeshave__architecture_get_internal" in tools.group(1)
 
 
+def _plugin_version() -> tuple[int, int, int]:
+    launcher = (PLUGIN / "bin" / "spokeshave-run").read_text(encoding="utf-8")
+    found = re.search(r'SPOKESHAVE_PLUGIN_VERSION="(\d+)\.(\d+)\.(\d+)"', launcher)
+    assert found is not None
+    major, minor, patch = (int(part) for part in found.groups())
+    return major, minor, patch
+
+
+_MAJOR, _MINOR, _PATCH = _plugin_version()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the launcher is a POSIX shell script")
 @pytest.mark.parametrize(
     ("installed", "used"),
-    [("0.2.0", True), ("0.2.5", True), ("0.9.0", True), ("0.1.9", False), ("1.0.0", False)],
+    [
+        (f"{_MAJOR}.{_MINOR}.{_PATCH}", True),
+        (f"{_MAJOR}.{_MINOR}.{_PATCH + 5}", True),
+        (f"{_MAJOR}.{_MINOR + 6}.0", True),
+        (f"{_MAJOR}.{max(_MINOR - 1, 0)}.{_PATCH + 9 if _MINOR == 0 else 9}", _MINOR == 0),
+        (f"{_MAJOR + 1}.0.0", False),
+    ],
 )
 def test_launcher_accepts_compatible_installed_engines(
     tmp_path: Path, installed: str, used: bool
