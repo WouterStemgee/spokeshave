@@ -225,9 +225,20 @@ class Finding:
             "classification": {
                 "cwe": [f"CWE-{number}" for number in self.cwe],
                 "categories": list(self.categories),
+                "references": [
+                    reference for number in self.cwe for reference in _cwe_references(number)
+                ],
             },
             "remark": quoted(self.remark),
         }
+
+
+def _cwe_references(cwe: int) -> list[str]:
+    """MITRE's definition of a CWE and its OpenCRE record (SPEC §9.3.2)."""
+    return [
+        f"https://cwe.mitre.org/data/definitions/{cwe}.html",
+        f"https://www.opencre.org/rest/v1/standard/CWE?sectionID={cwe}",
+    ]
 
 
 def _location_dict(location: Location) -> dict[str, Any]:

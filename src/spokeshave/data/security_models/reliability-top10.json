@@ -1,0 +1,1420 @@
+{
+ "model": "reliability-top10",
+ "source": "Spokeshave's own, on MITRE CWE 5.0 (2026-10-28)",
+ "categories": {
+  "arithmetic": "Arithmetic",
+  "concurrency-and-synchronization": "Concurrency and synchronization",
+  "dead-irrelevant-and-obsolete-code": "Dead, irrelevant and obsolete code",
+  "error-handling": "Error handling",
+  "hard-coded-configuration": "Hard-coded configuration",
+  "inter-process-communication": "Inter-process communication",
+  "logic-and-data-flow": "Logic and data flow",
+  "memory-allocation-and-release": "Memory allocation and release",
+  "pointers": "Pointers",
+  "resource-management": "Resource management"
+ },
+ "cwe": {
+  "7": [
+   "error-handling"
+  ],
+  "8": [
+   "resource-management"
+  ],
+  "12": [
+   "error-handling"
+  ],
+  "13": [
+   "resource-management"
+  ],
+  "15": [
+   "resource-management"
+  ],
+  "22": [
+   "resource-management"
+  ],
+  "23": [
+   "resource-management"
+  ],
+  "24": [
+   "resource-management"
+  ],
+  "25": [
+   "resource-management"
+  ],
+  "26": [
+   "resource-management"
+  ],
+  "27": [
+   "resource-management"
+  ],
+  "28": [
+   "resource-management"
+  ],
+  "29": [
+   "resource-management"
+  ],
+  "30": [
+   "resource-management"
+  ],
+  "31": [
+   "resource-management"
+  ],
+  "32": [
+   "resource-management"
+  ],
+  "33": [
+   "resource-management"
+  ],
+  "34": [
+   "resource-management"
+  ],
+  "35": [
+   "resource-management"
+  ],
+  "36": [
+   "resource-management"
+  ],
+  "37": [
+   "resource-management"
+  ],
+  "38": [
+   "resource-management"
+  ],
+  "39": [
+   "resource-management"
+  ],
+  "40": [
+   "resource-management"
+  ],
+  "41": [
+   "resource-management"
+  ],
+  "42": [
+   "resource-management"
+  ],
+  "43": [
+   "resource-management"
+  ],
+  "44": [
+   "resource-management"
+  ],
+  "45": [
+   "resource-management"
+  ],
+  "46": [
+   "resource-management"
+  ],
+  "47": [
+   "resource-management"
+  ],
+  "48": [
+   "resource-management"
+  ],
+  "49": [
+   "resource-management"
+  ],
+  "50": [
+   "resource-management"
+  ],
+  "51": [
+   "resource-management"
+  ],
+  "52": [
+   "resource-management"
+  ],
+  "53": [
+   "resource-management"
+  ],
+  "54": [
+   "resource-management"
+  ],
+  "55": [
+   "resource-management"
+  ],
+  "56": [
+   "resource-management"
+  ],
+  "57": [
+   "resource-management"
+  ],
+  "58": [
+   "resource-management"
+  ],
+  "59": [
+   "resource-management"
+  ],
+  "61": [
+   "resource-management"
+  ],
+  "62": [
+   "resource-management"
+  ],
+  "64": [
+   "resource-management"
+  ],
+  "65": [
+   "resource-management"
+  ],
+  "66": [
+   "resource-management"
+  ],
+  "67": [
+   "resource-management"
+  ],
+  "69": [
+   "resource-management"
+  ],
+  "72": [
+   "resource-management"
+  ],
+  "73": [
+   "resource-management"
+  ],
+  "94": [
+   "resource-management"
+  ],
+  "95": [
+   "resource-management"
+  ],
+  "96": [
+   "resource-management"
+  ],
+  "97": [
+   "resource-management"
+  ],
+  "98": [
+   "resource-management"
+  ],
+  "107": [
+   "dead-irrelevant-and-obsolete-code"
+  ],
+  "110": [
+   "dead-irrelevant-and-obsolete-code"
+  ],
+  "114": [
+   "resource-management"
+  ],
+  "118": [
+   "resource-management"
+  ],
+  "119": [
+   "resource-management"
+  ],
+  "120": [
+   "resource-management"
+  ],
+  "121": [
+   "resource-management"
+  ],
+  "122": [
+   "resource-management"
+  ],
+  "123": [
+   "resource-management"
+  ],
+  "124": [
+   "resource-management"
+  ],
+  "125": [
+   "resource-management"
+  ],
+  "126": [
+   "resource-management"
+  ],
+  "127": [
+   "resource-management"
+  ],
+  "128": [
+   "arithmetic"
+  ],
+  "130": [
+   "error-handling"
+  ],
+  "131": [
+   "arithmetic"
+  ],
+  "134": [
+   "resource-management"
+  ],
+  "135": [
+   "arithmetic"
+  ],
+  "166": [
+   "error-handling"
+  ],
+  "167": [
+   "error-handling"
+  ],
+  "168": [
+   "error-handling"
+  ],
+  "178": [
+   "resource-management"
+  ],
+  "190": [
+   "arithmetic"
+  ],
+  "191": [
+   "arithmetic"
+  ],
+  "192": [
+   "arithmetic"
+  ],
+  "193": [
+   "arithmetic"
+  ],
+  "194": [
+   "arithmetic"
+  ],
+  "195": [
+   "arithmetic"
+  ],
+  "196": [
+   "arithmetic"
+  ],
+  "197": [
+   "arithmetic"
+  ],
+  "200": [
+   "resource-management"
+  ],
+  "201": [
+   "resource-management"
+  ],
+  "203": [
+   "resource-management"
+  ],
+  "204": [
+   "resource-management"
+  ],
+  "205": [
+   "resource-management"
+  ],
+  "206": [
+   "resource-management"
+  ],
+  "207": [
+   "resource-management"
+  ],
+  "208": [
+   "resource-management"
+  ],
+  "209": [
+   "error-handling"
+  ],
+  "210": [
+   "error-handling"
+  ],
+  "211": [
+   "error-handling"
+  ],
+  "212": [
+   "resource-management"
+  ],
+  "213": [
+   "resource-management"
+  ],
+  "214": [
+   "resource-management"
+  ],
+  "215": [
+   "resource-management"
+  ],
+  "219": [
+   "resource-management"
+  ],
+  "220": [
+   "resource-management"
+  ],
+  "221": [
+   "resource-management"
+  ],
+  "222": [
+   "resource-management"
+  ],
+  "223": [
+   "resource-management"
+  ],
+  "224": [
+   "resource-management"
+  ],
+  "226": [
+   "resource-management"
+  ],
+  "228": [
+   "error-handling"
+  ],
+  "229": [
+   "error-handling"
+  ],
+  "230": [
+   "error-handling"
+  ],
+  "231": [
+   "error-handling"
+  ],
+  "232": [
+   "error-handling"
+  ],
+  "233": [
+   "error-handling"
+  ],
+  "234": [
+   "error-handling"
+  ],
+  "235": [
+   "error-handling"
+  ],
+  "236": [
+   "error-handling"
+  ],
+  "237": [
+   "error-handling"
+  ],
+  "238": [
+   "error-handling"
+  ],
+  "239": [
+   "error-handling"
+  ],
+  "240": [
+   "error-handling"
+  ],
+  "241": [
+   "error-handling"
+  ],
+  "243": [
+   "resource-management"
+  ],
+  "244": [
+   "resource-management"
+  ],
+  "248": [
+   "error-handling"
+  ],
+  "252": [
+   "error-handling"
+  ],
+  "253": [
+   "error-handling"
+  ],
+  "256": [
+   "resource-management"
+  ],
+  "257": [
+   "resource-management"
+  ],
+  "258": [
+   "resource-management"
+  ],
+  "260": [
+   "resource-management"
+  ],
+  "261": [
+   "resource-management"
+  ],
+  "262": [
+   "resource-management"
+  ],
+  "263": [
+   "resource-management"
+  ],
+  "273": [
+   "error-handling"
+  ],
+  "274": [
+   "error-handling"
+  ],
+  "276": [
+   "resource-management"
+  ],
+  "277": [
+   "resource-management"
+  ],
+  "278": [
+   "resource-management"
+  ],
+  "279": [
+   "resource-management"
+  ],
+  "280": [
+   "error-handling"
+  ],
+  "281": [
+   "resource-management"
+  ],
+  "298": [
+   "resource-management"
+  ],
+  "299": [
+   "resource-management"
+  ],
+  "312": [
+   "resource-management"
+  ],
+  "313": [
+   "resource-management"
+  ],
+  "314": [
+   "resource-management"
+  ],
+  "315": [
+   "resource-management"
+  ],
+  "316": [
+   "resource-management"
+  ],
+  "317": [
+   "resource-management"
+  ],
+  "318": [
+   "resource-management"
+  ],
+  "324": [
+   "resource-management"
+  ],
+  "333": [
+   "error-handling"
+  ],
+  "354": [
+   "error-handling"
+  ],
+  "359": [
+   "resource-management"
+  ],
+  "362": [
+   "concurrency-and-synchronization"
+  ],
+  "363": [
+   "concurrency-and-synchronization"
+  ],
+  "364": [
+   "concurrency-and-synchronization"
+  ],
+  "366": [
+   "concurrency-and-synchronization"
+  ],
+  "367": [
+   "concurrency-and-synchronization"
+  ],
+  "368": [
+   "concurrency-and-synchronization"
+  ],
+  "369": [
+   "arithmetic"
+  ],
+  "370": [
+   "resource-management"
+  ],
+  "372": [
+   "resource-management"
+  ],
+  "374": [
+   "resource-management"
+  ],
+  "375": [
+   "resource-management"
+  ],
+  "384": [
+   "resource-management"
+  ],
+  "385": [
+   "resource-management"
+  ],
+  "386": [
+   "resource-management"
+  ],
+  "390": [
+   "error-handling"
+  ],
+  "391": [
+   "error-handling"
+  ],
+  "392": [
+   "error-handling"
+  ],
+  "393": [
+   "error-handling"
+  ],
+  "394": [
+   "error-handling"
+  ],
+  "395": [
+   "error-handling"
+  ],
+  "396": [
+   "error-handling"
+  ],
+  "397": [
+   "error-handling"
+  ],
+  "400": [
+   "resource-management"
+  ],
+  "401": [
+   "memory-allocation-and-release"
+  ],
+  "402": [
+   "resource-management"
+  ],
+  "403": [
+   "resource-management"
+  ],
+  "404": [
+   "resource-management"
+  ],
+  "405": [
+   "resource-management"
+  ],
+  "406": [
+   "resource-management"
+  ],
+  "407": [
+   "resource-management"
+  ],
+  "408": [
+   "resource-management"
+  ],
+  "409": [
+   "resource-management"
+  ],
+  "410": [
+   "resource-management"
+  ],
+  "412": [
+   "concurrency-and-synchronization"
+  ],
+  "413": [
+   "concurrency-and-synchronization"
+  ],
+  "414": [
+   "concurrency-and-synchronization"
+  ],
+  "415": [
+   "memory-allocation-and-release"
+  ],
+  "416": [
+   "memory-allocation-and-release"
+  ],
+  "421": [
+   "concurrency-and-synchronization"
+  ],
+  "426": [
+   "resource-management"
+  ],
+  "427": [
+   "resource-management"
+  ],
+  "428": [
+   "resource-management"
+  ],
+  "432": [
+   "concurrency-and-synchronization"
+  ],
+  "433": [
+   "resource-management"
+  ],
+  "434": [
+   "resource-management"
+  ],
+  "441": [
+   "resource-management"
+  ],
+  "451": [
+   "resource-management"
+  ],
+  "453": [
+   "logic-and-data-flow"
+  ],
+  "454": [
+   "logic-and-data-flow"
+  ],
+  "455": [
+   "logic-and-data-flow"
+  ],
+  "456": [
+   "logic-and-data-flow"
+  ],
+  "457": [
+   "logic-and-data-flow"
+  ],
+  "459": [
+   "resource-management"
+  ],
+  "460": [
+   "error-handling",
+   "resource-management"
+  ],
+  "466": [
+   "resource-management"
+  ],
+  "467": [
+   "arithmetic"
+  ],
+  "468": [
+   "arithmetic"
+  ],
+  "469": [
+   "arithmetic"
+  ],
+  "470": [
+   "resource-management"
+  ],
+  "471": [
+   "resource-management"
+  ],
+  "472": [
+   "resource-management"
+  ],
+  "473": [
+   "resource-management"
+  ],
+  "476": [
+   "pointers"
+  ],
+  "477": [
+   "dead-irrelevant-and-obsolete-code"
+  ],
+  "479": [
+   "concurrency-and-synchronization"
+  ],
+  "480": [
+   "logic-and-data-flow"
+  ],
+  "481": [
+   "logic-and-data-flow"
+  ],
+  "482": [
+   "logic-and-data-flow"
+  ],
+  "483": [
+   "logic-and-data-flow"
+  ],
+  "484": [
+   "logic-and-data-flow"
+  ],
+  "487": [
+   "resource-management"
+  ],
+  "488": [
+   "resource-management"
+  ],
+  "491": [
+   "resource-management"
+  ],
+  "492": [
+   "resource-management"
+  ],
+  "493": [
+   "resource-management"
+  ],
+  "494": [
+   "resource-management"
+  ],
+  "495": [
+   "resource-management"
+  ],
+  "496": [
+   "resource-management"
+  ],
+  "497": [
+   "resource-management"
+  ],
+  "498": [
+   "resource-management"
+  ],
+  "499": [
+   "resource-management"
+  ],
+  "500": [
+   "resource-management"
+  ],
+  "501": [
+   "resource-management"
+  ],
+  "502": [
+   "resource-management"
+  ],
+  "514": [
+   "resource-management"
+  ],
+  "515": [
+   "resource-management"
+  ],
+  "522": [
+   "resource-management"
+  ],
+  "523": [
+   "resource-management"
+  ],
+  "524": [
+   "resource-management"
+  ],
+  "525": [
+   "resource-management"
+  ],
+  "526": [
+   "resource-management"
+  ],
+  "527": [
+   "resource-management"
+  ],
+  "528": [
+   "resource-management"
+  ],
+  "529": [
+   "resource-management"
+  ],
+  "530": [
+   "resource-management"
+  ],
+  "531": [
+   "resource-management"
+  ],
+  "532": [
+   "resource-management"
+  ],
+  "535": [
+   "error-handling"
+  ],
+  "536": [
+   "error-handling"
+  ],
+  "537": [
+   "error-handling"
+  ],
+  "538": [
+   "resource-management"
+  ],
+  "539": [
+   "resource-management"
+  ],
+  "540": [
+   "resource-management"
+  ],
+  "541": [
+   "resource-management"
+  ],
+  "543": [
+   "concurrency-and-synchronization"
+  ],
+  "544": [
+   "error-handling"
+  ],
+  "547": [
+   "hard-coded-configuration"
+  ],
+  "548": [
+   "resource-management"
+  ],
+  "549": [
+   "resource-management"
+  ],
+  "550": [
+   "error-handling"
+  ],
+  "552": [
+   "resource-management"
+  ],
+  "553": [
+   "resource-management"
+  ],
+  "555": [
+   "resource-management"
+  ],
+  "558": [
+   "concurrency-and-synchronization"
+  ],
+  "561": [
+   "dead-irrelevant-and-obsolete-code"
+  ],
+  "563": [
+   "dead-irrelevant-and-obsolete-code"
+  ],
+  "565": [
+   "resource-management"
+  ],
+  "567": [
+   "concurrency-and-synchronization"
+  ],
+  "568": [
+   "resource-management"
+  ],
+  "570": [
+   "logic-and-data-flow"
+  ],
+  "571": [
+   "logic-and-data-flow"
+  ],
+  "572": [
+   "concurrency-and-synchronization"
+  ],
+  "574": [
+   "concurrency-and-synchronization"
+  ],
+  "580": [
+   "resource-management"
+  ],
+  "582": [
+   "resource-management"
+  ],
+  "583": [
+   "resource-management"
+  ],
+  "585": [
+   "dead-irrelevant-and-obsolete-code"
+  ],
+  "588": [
+   "resource-management"
+  ],
+  "590": [
+   "memory-allocation-and-release"
+  ],
+  "591": [
+   "concurrency-and-synchronization"
+  ],
+  "593": [
+   "resource-management"
+  ],
+  "597": [
+   "logic-and-data-flow"
+  ],
+  "598": [
+   "resource-management"
+  ],
+  "600": [
+   "error-handling"
+  ],
+  "601": [
+   "resource-management"
+  ],
+  "605": [
+   "resource-management"
+  ],
+  "607": [
+   "resource-management"
+  ],
+  "608": [
+   "resource-management"
+  ],
+  "609": [
+   "concurrency-and-synchronization"
+  ],
+  "610": [
+   "resource-management"
+  ],
+  "611": [
+   "resource-management"
+  ],
+  "615": [
+   "resource-management"
+  ],
+  "619": [
+   "resource-management"
+  ],
+  "621": [
+   "resource-management"
+  ],
+  "627": [
+   "resource-management"
+  ],
+  "636": [
+   "error-handling"
+  ],
+  "642": [
+   "resource-management"
+  ],
+  "651": [
+   "resource-management"
+  ],
+  "662": [
+   "concurrency-and-synchronization"
+  ],
+  "663": [
+   "concurrency-and-synchronization"
+  ],
+  "664": [
+   "resource-management"
+  ],
+  "665": [
+   "logic-and-data-flow"
+  ],
+  "666": [
+   "resource-management"
+  ],
+  "667": [
+   "concurrency-and-synchronization"
+  ],
+  "668": [
+   "resource-management"
+  ],
+  "669": [
+   "resource-management"
+  ],
+  "670": [
+   "logic-and-data-flow"
+  ],
+  "672": [
+   "resource-management"
+  ],
+  "673": [
+   "resource-management"
+  ],
+  "680": [
+   "arithmetic"
+  ],
+  "681": [
+   "arithmetic"
+  ],
+  "682": [
+   "arithmetic"
+  ],
+  "689": [
+   "concurrency-and-synchronization"
+  ],
+  "690": [
+   "pointers"
+  ],
+  "698": [
+   "logic-and-data-flow"
+  ],
+  "703": [
+   "error-handling"
+  ],
+  "704": [
+   "resource-management"
+  ],
+  "706": [
+   "resource-management"
+  ],
+  "732": [
+   "resource-management"
+  ],
+  "754": [
+   "error-handling"
+  ],
+  "755": [
+   "error-handling"
+  ],
+  "756": [
+   "error-handling"
+  ],
+  "761": [
+   "resource-management"
+  ],
+  "762": [
+   "memory-allocation-and-release"
+  ],
+  "763": [
+   "resource-management"
+  ],
+  "764": [
+   "concurrency-and-synchronization"
+  ],
+  "765": [
+   "concurrency-and-synchronization"
+  ],
+  "766": [
+   "resource-management"
+  ],
+  "767": [
+   "resource-management"
+  ],
+  "770": [
+   "logic-and-data-flow",
+   "resource-management"
+  ],
+  "771": [
+   "resource-management"
+  ],
+  "772": [
+   "resource-management"
+  ],
+  "773": [
+   "resource-management"
+  ],
+  "774": [
+   "logic-and-data-flow",
+   "resource-management"
+  ],
+  "775": [
+   "resource-management"
+  ],
+  "776": [
+   "resource-management"
+  ],
+  "778": [
+   "resource-management"
+  ],
+  "779": [
+   "resource-management"
+  ],
+  "783": [
+   "logic-and-data-flow"
+  ],
+  "784": [
+   "resource-management"
+  ],
+  "785": [
+   "resource-management"
+  ],
+  "786": [
+   "resource-management"
+  ],
+  "787": [
+   "resource-management"
+  ],
+  "788": [
+   "resource-management"
+  ],
+  "789": [
+   "memory-allocation-and-release"
+  ],
+  "805": [
+   "resource-management"
+  ],
+  "806": [
+   "resource-management"
+  ],
+  "820": [
+   "concurrency-and-synchronization"
+  ],
+  "821": [
+   "concurrency-and-synchronization"
+  ],
+  "822": [
+   "resource-management"
+  ],
+  "823": [
+   "resource-management"
+  ],
+  "824": [
+   "pointers"
+  ],
+  "825": [
+   "pointers"
+  ],
+  "826": [
+   "resource-management"
+  ],
+  "827": [
+   "resource-management"
+  ],
+  "828": [
+   "concurrency-and-synchronization"
+  ],
+  "829": [
+   "resource-management"
+  ],
+  "830": [
+   "resource-management"
+  ],
+  "831": [
+   "concurrency-and-synchronization"
+  ],
+  "832": [
+   "concurrency-and-synchronization"
+  ],
+  "833": [
+   "concurrency-and-synchronization"
+  ],
+  "843": [
+   "resource-management"
+  ],
+  "908": [
+   "logic-and-data-flow"
+  ],
+  "909": [
+   "logic-and-data-flow"
+  ],
+  "910": [
+   "resource-management"
+  ],
+  "911": [
+   "resource-management"
+  ],
+  "913": [
+   "resource-management"
+  ],
+  "914": [
+   "resource-management"
+  ],
+  "915": [
+   "resource-management"
+  ],
+  "918": [
+   "resource-management"
+  ],
+  "920": [
+   "resource-management"
+  ],
+  "921": [
+   "resource-management"
+  ],
+  "922": [
+   "resource-management"
+  ],
+  "1004": [
+   "resource-management"
+  ],
+  "1007": [
+   "resource-management"
+  ],
+  "1021": [
+   "resource-management"
+  ],
+  "1042": [
+   "resource-management"
+  ],
+  "1046": [
+   "resource-management"
+  ],
+  "1049": [
+   "resource-management"
+  ],
+  "1050": [
+   "resource-management"
+  ],
+  "1051": [
+   "hard-coded-configuration"
+  ],
+  "1052": [
+   "hard-coded-configuration"
+  ],
+  "1058": [
+   "concurrency-and-synchronization"
+  ],
+  "1063": [
+   "resource-management"
+  ],
+  "1067": [
+   "resource-management"
+  ],
+  "1069": [
+   "dead-irrelevant-and-obsolete-code"
+  ],
+  "1071": [
+   "dead-irrelevant-and-obsolete-code"
+  ],
+  "1072": [
+   "resource-management"
+  ],
+  "1073": [
+   "resource-management"
+  ],
+  "1077": [
+   "logic-and-data-flow"
+  ],
+  "1084": [
+   "resource-management"
+  ],
+  "1088": [
+   "concurrency-and-synchronization"
+  ],
+  "1089": [
+   "resource-management"
+  ],
+  "1091": [
+   "resource-management"
+  ],
+  "1094": [
+   "resource-management"
+  ],
+  "1096": [
+   "concurrency-and-synchronization"
+  ],
+  "1164": [
+   "dead-irrelevant-and-obsolete-code"
+  ],
+  "1176": [
+   "resource-management"
+  ],
+  "1188": [
+   "logic-and-data-flow"
+  ],
+  "1189": [
+   "resource-management"
+  ],
+  "1221": [
+   "logic-and-data-flow"
+  ],
+  "1223": [
+   "concurrency-and-synchronization"
+  ],
+  "1229": [
+   "resource-management"
+  ],
+  "1232": [
+   "concurrency-and-synchronization"
+  ],
+  "1233": [
+   "concurrency-and-synchronization"
+  ],
+  "1234": [
+   "concurrency-and-synchronization"
+  ],
+  "1235": [
+   "resource-management"
+  ],
+  "1239": [
+   "resource-management"
+  ],
+  "1246": [
+   "resource-management"
+  ],
+  "1247": [
+   "error-handling"
+  ],
+  "1249": [
+   "resource-management"
+  ],
+  "1250": [
+   "resource-management"
+  ],
+  "1251": [
+   "resource-management"
+  ],
+  "1254": [
+   "resource-management"
+  ],
+  "1255": [
+   "resource-management"
+  ],
+  "1258": [
+   "resource-management"
+  ],
+  "1261": [
+   "error-handling"
+  ],
+  "1264": [
+   "concurrency-and-synchronization"
+  ],
+  "1265": [
+   "concurrency-and-synchronization"
+  ],
+  "1266": [
+   "resource-management"
+  ],
+  "1271": [
+   "logic-and-data-flow"
+  ],
+  "1272": [
+   "resource-management"
+  ],
+  "1273": [
+   "resource-management"
+  ],
+  "1277": [
+   "resource-management"
+  ],
+  "1279": [
+   "logic-and-data-flow"
+  ],
+  "1282": [
+   "resource-management"
+  ],
+  "1295": [
+   "resource-management"
+  ],
+  "1298": [
+   "concurrency-and-synchronization"
+  ],
+  "1300": [
+   "resource-management"
+  ],
+  "1301": [
+   "resource-management"
+  ],
+  "1303": [
+   "resource-management"
+  ],
+  "1310": [
+   "resource-management"
+  ],
+  "1321": [
+   "resource-management"
+  ],
+  "1325": [
+   "logic-and-data-flow",
+   "resource-management"
+  ],
+  "1329": [
+   "resource-management"
+  ],
+  "1330": [
+   "resource-management"
+  ],
+  "1331": [
+   "resource-management"
+  ],
+  "1332": [
+   "error-handling"
+  ],
+  "1333": [
+   "resource-management"
+  ],
+  "1335": [
+   "arithmetic"
+  ],
+  "1336": [
+   "resource-management"
+  ],
+  "1338": [
+   "error-handling"
+  ],
+  "1339": [
+   "arithmetic"
+  ],
+  "1342": [
+   "resource-management"
+  ],
+  "1351": [
+   "error-handling"
+  ],
+  "1384": [
+   "error-handling"
+  ],
+  "1386": [
+   "resource-management"
+  ],
+  "1389": [
+   "resource-management"
+  ],
+  "1419": [
+   "logic-and-data-flow"
+  ],
+  "1420": [
+   "resource-management"
+  ],
+  "1421": [
+   "resource-management"
+  ],
+  "1422": [
+   "resource-management"
+  ],
+  "1423": [
+   "resource-management"
+  ],
+  "1429": [
+   "resource-management"
+  ],
+  "1431": [
+   "resource-management"
+  ],
+  "1434": [
+   "logic-and-data-flow"
+  ],
+  "1472": [
+   "resource-management"
+  ],
+  "1473": [
+   "resource-management"
+  ],
+  "1474": [
+   "resource-management"
+  ],
+  "1475": [
+   "resource-management"
+  ]
+ }
+}

@@ -135,7 +135,12 @@ _TABLE_LISTS = {
     ("architecture", "merge_data_stores"),
     ("open_source", "exclude"),
 }
+# The security and reliability models whose CWE mappings ship with Spokeshave (SPEC §9.3.2).
+SECURITY_MODELS = ("owasp-top10-2021", "owasp-top10-2025", "cwe-top25", "iso-5055-security")
+RELIABILITY_MODELS = ("reliability-top10", "iso-5055-reliability")
 _CHOICES = {
+    ("security", "model"): SECURITY_MODELS,
+    ("reliability", "model"): RELIABILITY_MODELS,
     ("project", "deployment"): ("public-facing", "connected", "internal", "physical"),
     ("agent", "mode"): ("continue-once", "notify", "off"),
     ("open_source", "source"): ("all", "sbom"),

@@ -244,7 +244,7 @@ RULES: tuple[Rule, ...] = (
         "reliability",
         "mutable-default-argument",
         "A mutable default argument, shared between calls.",
-        (1188,),
+        (665,),
         "low",
         {
             PYTHON: _p(

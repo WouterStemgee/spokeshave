@@ -11,7 +11,7 @@ from typing import Any
 from spokeshave import git
 from spokeshave.architecture import PathNotFoundError
 from spokeshave.change import MODELS, detect_change, run_check
-from spokeshave.config import Config, load_config
+from spokeshave.config import RELIABILITY_MODELS, SECURITY_MODELS, Config, load_config
 from spokeshave.findings import Finding, severity_rank
 from spokeshave.languages import language_for
 from spokeshave.mcp import Tool, ToolError
@@ -27,6 +27,7 @@ from spokeshave.queries import (
 )
 from spokeshave.report import render_json
 from spokeshave.security import FINDINGS_MODELS, OPEN_STATUSES
+from spokeshave.security_models import categorize
 from spokeshave.system import analyse_repository
 from spokeshave.triage import (
     Decision,
@@ -291,10 +292,15 @@ FINDINGS_LIMIT = 100
 
 
 def _findings_model_tool(context: _Context, model: str) -> Tool:
+    choices = SECURITY_MODELS if model == "security" else RELIABILITY_MODELS
+
     def handler(arguments: dict[str, Any]) -> dict[str, Any]:
         minimum = arguments.get("severity_min") or "low"
         if minimum not in SEVERITY_LEVELS:
             raise ToolError(f"severity_min must be one of {', '.join(SEVERITY_LEVELS)}")
+        chosen = arguments.get("model") or str(context.config().get(model, "model"))
+        if chosen not in choices:
+            raise ToolError(f"model must be one of {', '.join(choices)}")
         statuses = arguments.get("status") or list(OPEN_STATUSES)
         prefix = (
             _relative(context.repo, arguments["path_prefix"])
@@ -312,11 +318,13 @@ def _findings_model_tool(context: _Context, model: str) -> Tool:
             and severity_rank(finding.severity) >= severity_rank(minimum)
             and (prefix is None or finding.location.path.startswith(prefix))
         ]
+        findings = categorize(findings, chosen)
         findings.sort(
             key=lambda f: (-severity_rank(f.severity), f.location.path, f.location.start_line)
         )
         return {
             "model": model,
+            "categories_from": chosen,
             "total": len(findings),
             "truncated": len(findings) > limit,
             "findings": [_finding_summary(finding) for finding in findings[:limit]],
@@ -325,15 +333,17 @@ def _findings_model_tool(context: _Context, model: str) -> Tool:
     schema = _schema(
         {
             "severity_min": {"type": "string", "enum": list(SEVERITY_LEVELS), "default": "low"},
+            "model": {"type": "string", "enum": list(choices)},
             "path_prefix": _STRING,
             "limit": {"type": "integer", "minimum": 1, "maximum": FINDINGS_LIMIT, "default": 25},
             "status": {"type": "array", "items": _STRING},
         }
     )
     description = (
-        f"Open {model} findings ranked by severity, with CWE and location: from Spokeshave's "
-        "built-in rules, the installed scanners and imported SARIF. Each has an id for "
-        "get_finding and update_finding."
+        f"Open {model} findings ranked by severity, with CWE, categories and location: from "
+        "Spokeshave's built-in rules, the installed scanners and imported SARIF. `model` picks "
+        f"the {model} model whose categories are shown (default: the configured one). Each has "
+        "an id for get_finding and update_finding."
     )
     return Tool(
         f"{model}_get_findings", f"{model.capitalize()} findings", description, schema, handler

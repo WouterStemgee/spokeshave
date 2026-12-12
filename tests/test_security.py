@@ -243,6 +243,9 @@ def test_mcp_security_findings_and_guardrails(git_repo: GitRepo) -> None:
     )
 
     assert [f["rule"] for f in listed["findings"]] == ["security/spokeshave/unsafe-deserialization"]
+    by_top25 = call("security_get_findings", {"model": "cwe-top25"})
+    assert by_top25["categories_from"] == "cwe-top25"
+    assert by_top25["findings"][0]["classification"]["categories"]
     assert guard["passed"] is False
     assert [f["rule"] for f in guard["security"]] == ["security/spokeshave/command-injection"]
 
@@ -250,3 +253,82 @@ def test_mcp_security_findings_and_guardrails(git_repo: GitRepo) -> None:
 def test_explain_knows_the_built_in_rules(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["explain", "security/spokeshave/sql-injection"]) == EXIT_OK
     assert "parameterised" in capsys.readouterr().out
+
+
+# -- security models and the CWE benchmark (SPEC §9.3.2, §9.3.3) ------------------------------
+
+
+def test_findings_get_categories_and_benchmark_severity(git_repo: GitRepo) -> None:
+    from spokeshave.findings_models import analyse  # noqa: PLC0415
+    from spokeshave.system import working_snapshot  # noqa: PLC0415
+
+    repo = git_repo({"app.py": "import hashlib\n\nA = hashlib.md5(b'x')\n"})
+    config = load_config(repo, environ={})
+    snapshot = working_snapshot(repo, config, load_model())
+
+    [finding] = analyse(repo, config, snapshot, "security", run_scanners=False).findings
+
+    assert finding.categories == ("A02:2021",)
+    assert finding.severity == "medium"
+    assert finding.measure is not None
+    assert finding.measure.metric == "cwe_benchmark_cvss"
+    assert finding.to_dict()["classification"]["references"][0] == (
+        "https://cwe.mitre.org/data/definitions/328.html"
+    )
+
+
+def test_the_deployment_type_chooses_the_attack_vector() -> None:
+    from spokeshave.security_models import benchmark_score  # noqa: PLC0415
+
+    network = benchmark_score((89,), "public-facing")
+    local = benchmark_score((89,), "internal")
+    assert network is not None
+    assert local is not None
+    assert network != local
+
+
+def test_secrets_stay_critical_whatever_the_benchmark() -> None:
+    from spokeshave.security_models import scored  # noqa: PLC0415
+
+    secret = Finding(
+        "sha256:s",
+        "security/secret",
+        "security",
+        None,
+        "critical",
+        Location("a.py", 1, 1),
+        "m",
+        cwe=(798,),
+    )
+    assert scored([secret], "internal")[0].severity == "critical"
+
+
+@pytest.mark.parametrize(
+    ("section", "name"), [("security", "pci-dss-4"), ("reliability", "owasp-top10-2021")]
+)
+def test_unknown_or_unavailable_models_are_configuration_errors(
+    git_repo: GitRepo, section: str, name: str
+) -> None:
+    from spokeshave.config import ConfigError  # noqa: PLC0415
+
+    repo = git_repo({"spokeshave.toml": f'[{section}]\nmodel = "{name}"\n'})
+    with pytest.raises(ConfigError):
+        load_config(repo, environ={})
+
+
+def test_every_shipped_model_maps_the_built_in_rules() -> None:
+    from spokeshave.builtin_rules import RULES  # noqa: PLC0415
+    from spokeshave.config import SECURITY_MODELS  # noqa: PLC0415
+    from spokeshave.security_models import categorize  # noqa: PLC0415
+
+    # CWE-489 (active debug code) is not in MITRE's OWASP Top Ten 2021 view: uncategorised there.
+    unmapped = {("owasp-top10-2021", "security/spokeshave/debug-enabled")}
+    for model in ("owasp-top10-2021", "owasp-top10-2025"):
+        for rule in (rule for rule in RULES if rule.model == "security"):
+            if (model, rule.rule_id) in unmapped:
+                continue
+            finding = Finding(
+                "x", rule.rule_id, "security", None, "low", Location("a", 1, 1), "m", cwe=rule.cwe
+            )
+            assert categorize([finding], model)[0].categories, (model, rule.rule_id)
+    assert "owasp-top10-2021" in SECURITY_MODELS

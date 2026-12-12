@@ -23,6 +23,13 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
   - the MCP tools `security_get_findings` and `reliability_get_findings`, and security findings
     in `guardrails_quality_check`.
   See `docs/security.md`.
+- Security models and severity (milestone M4, part 2):
+  - categories from MITRE's CWE views: OWASP Top 10 2021 and 2025, CWE Top 25 and ISO/IEC 5055
+    security and reliability, plus Spokeshave's reliability top 10;
+  - the CWE benchmark: severities before triage from the CVSS scores of 158,000 CVEs (2021 to
+    2025) per CWE and attack vector, following `project.deployment`;
+  - CWE references in findings;
+  - reproducible build scripts in `scripts/`.
 
 ### Changed
 
