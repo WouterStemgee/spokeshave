@@ -101,8 +101,11 @@ risks into `open_source.exclude` with a reason.
      advisory whose vulnerable code this system never calls. Propose an `open_source.exclude`
      entry with the package URL (or advisory, or license), the dimension and a reason.
 3. For each dependency to fix, ask the `dependency-researcher` agent for the smallest fixing
-   version, the upgrade size and breaking changes. Pass only the ecosystem, name, version and
-   risks. Never pass anything for packages that match `open_source.blocklist`.
+   version, the upgrade size and breaking changes. It searches the web, so ask it only when the
+   repository allows network access (`network.enabled = true` in `spokeshave.toml`) or the user
+   asked for the research in this conversation; otherwise list the upgrades to research and ask
+   the user. Pass only the ecosystem, name, version and risks. Never pass anything for packages
+   that match `open_source.blocklist`: check each name against its patterns first.
 4. Write a handover for `autofix` with the upgrades: package, from and to versions, the reason,
    and the sources the researcher cited.
 

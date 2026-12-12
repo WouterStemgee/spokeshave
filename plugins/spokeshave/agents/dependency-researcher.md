@@ -4,8 +4,9 @@ description: >
   Researches one third-party dependency from public sources: the versions that fix its known
   vulnerabilities, how big the upgrade is, whether the project is maintained, and alternatives.
   Gets only the package's ecosystem and name, its version and the risks to look into; has no
-  access to the repository. Use it from triage-findings or autofix to plan a dependency upgrade.
-  Never use it for internal packages (those matching open_source.blocklist).
+  access to the repository. Use it from triage-findings or autofix to plan a dependency upgrade,
+  only when the repository allows network access (network.enabled) or the user asked for the
+  research. Never use it for internal packages (those matching open_source.blocklist).
 tools: WebFetch, WebSearch
 ---
 
