@@ -1,8 +1,8 @@
 """Dependency extraction: from source files to the dependency graph (SPEC §8, §9.2.1).
 
-Languages with a resolver are Python, TypeScript, JavaScript, Java and Go. Production modules in
-other languages are listed as `partial`: they are measured for units and duplication but not for
-the properties that need the graph.
+Languages with a resolver are Python, TypeScript, JavaScript, Java, Kotlin and Go. Production
+modules in other languages are listed as `partial`: they are measured for units and duplication but
+not for the properties that need the graph.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from spokeshave.config import ConfigError
-from spokeshave.dependencies import golang, java, javascript, python
+from spokeshave.dependencies import golang, java, javascript, kotlin, python
 from spokeshave.dependencies.graph import (
     CODE_CALL,
     DependencyGraph,
@@ -22,7 +22,13 @@ from spokeshave.dependencies.graph import (
 from spokeshave.dependencies.syntax import ModuleSyntax, cached_syntax
 
 RESOLVED_LANGUAGES = frozenset(
-    {*python.LANGUAGES, *javascript.LANGUAGES, *java.LANGUAGES, *golang.LANGUAGES}
+    {
+        *python.LANGUAGES,
+        *javascript.LANGUAGES,
+        *java.LANGUAGES,
+        *kotlin.LANGUAGES,
+        *golang.LANGUAGES,
+    }
 )
 
 
@@ -55,6 +61,8 @@ def read_syntax(module: SourceModule) -> ModuleSyntax:
         return cached_syntax(grammar, module.text, lambda text: javascript.parse(grammar, text))
     if language in java.LANGUAGES:
         return cached_syntax("java", module.text, java.parse)
+    if language in kotlin.LANGUAGES:
+        return cached_syntax("kotlin", module.text, kotlin.parse)
     if language in golang.LANGUAGES:
         return cached_syntax("go", module.text, golang.parse)
     raise ValueError(f"no dependency resolver for {language}")
@@ -73,7 +81,7 @@ def build_graph(
     groups: dict[str, dict[str, ModuleSyntax]] = {
         "python": {},
         "javascript": {},
-        "java": {},
+        "jvm": {},
         "go": {},
     }
     for module in modules:
@@ -88,7 +96,8 @@ def build_graph(
             groups["javascript"],
             lambda: javascript.JavaScriptResolver(groups["javascript"], config_files),
         ),
-        (groups["java"], lambda: java.JavaResolver(groups["java"])),
+        # Java and Kotlin share one index: each can refer to the other's types.
+        (groups["jvm"], lambda: java.JavaResolver(groups["jvm"])),
         (groups["go"], lambda: golang.GoResolver(groups["go"], config_files)),
     ]
     for syntaxes, make in resolvers:
@@ -106,6 +115,8 @@ def build_graph(
 def _group(language: str) -> str:
     if language in javascript.LANGUAGES:
         return "javascript"
+    if language in (*java.LANGUAGES, *kotlin.LANGUAGES):
+        return "jvm"
     return "python" if language in python.LANGUAGES else language
 
 

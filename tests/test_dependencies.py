@@ -18,6 +18,7 @@ _LANGUAGES = {
     "js": "javascript",
     "mjs": "javascript",
     "java": "java",
+    "kt": "kotlin",
     "go": "go",
     "rb": "ruby",
 }
@@ -537,3 +538,84 @@ def test_re_export_cycles_terminate() -> None:
     files["pkg/user.py"] = "from pkg.m0 import missing\n" + "missing()\n" * 50
     graph = _graph(files)
     assert ("pkg/user.py", "pkg/m0.py") in _edges(graph)
+
+
+# -- Kotlin ------------------------------------------------------------------------------------
+
+
+def test_kotlin_imports_aliases_functions_and_same_package_declarations() -> None:
+    graph = _graph(
+        {
+            "src/core/Service.kt": (
+                "package com.acme.core\n\nclass Service {\n    fun run() = 1\n}\n\n"
+                "fun helper(x: Int): Int = x\n"
+            ),
+            "src/app/Model.kt": "package com.acme.app\n\ndata class Model(val id: Int)\n",
+            "src/app/Util.kt": 'package com.acme.app\n\nfun format(m: Model): String = ""\n',
+            "src/app/Main.kt": (
+                "package com.acme.app\n\n"
+                "import com.acme.core.Service as Engine\n"
+                "import com.acme.core.helper\n\n"
+                "class Main(private val engine: Engine) {\n"
+                "    fun go(): String {\n"
+                "        helper(2)\n"
+                "        return format(Model(1))\n"
+                "    }\n"
+                "}\n"
+            ),
+        }
+    )
+
+    assert _edges(graph) == {
+        ("src/app/Main.kt", "src/core/Service.kt"): 2,
+        ("src/app/Main.kt", "src/app/Util.kt"): 1,
+        ("src/app/Main.kt", "src/app/Model.kt"): 1,
+        ("src/app/Util.kt", "src/app/Model.kt"): 1,
+    }
+    assert _lines(graph, "src/app/Main.kt", "src/core/Service.kt") == {(6, 3), (8, 7)}
+
+
+def test_kotlin_star_imports_and_java_interop() -> None:
+    graph = _graph(
+        {
+            "src/legacy/Repo.java": "package com.acme.legacy;\npublic class Repo {}\n",
+            "src/legacy/Cache.kt": "package com.acme.legacy\n\nobject Cache\n",
+            "src/web/Handler.kt": (
+                "package com.acme.web\n\nimport com.acme.legacy.*\n\n"
+                "fun handle(repo: Repo) = Cache.toString()\n"
+            ),
+            "src/web/Old.java": (
+                "package com.acme.web;\nimport com.acme.legacy.Cache;\n"
+                "class Old { Object c = Cache.INSTANCE; }\n"
+            ),
+        }
+    )
+
+    assert _edges(graph) == {
+        ("src/web/Handler.kt", "src/legacy/Repo.java"): 1,
+        ("src/web/Handler.kt", "src/legacy/Cache.kt"): 1,
+        ("src/web/Old.java", "src/legacy/Cache.kt"): 1,
+    }
+
+
+def test_kotlin_shadowing_locals_and_external_packages() -> None:
+    graph = _graph(
+        {
+            "src/a/Thing.kt": "package com.acme.a\n\nclass Thing\n\nfun build() = Thing()\n",
+            "src/b/User.kt": (
+                "package com.acme.b\n\n"
+                "import com.acme.a.Thing\n"
+                "import com.acme.a.build\n"
+                "import kotlinx.coroutines.launch\n"
+                "import kotlin.math.max\n"
+                "import org.slf4j.LoggerFactory\n\n"
+                "class Box<Thing>(val t: Thing) {\n"
+                "    fun make(build: () -> Int) = build()\n"
+                "}\n"
+            ),
+        }
+    )
+
+    assert _edges(graph) == {}  # the type parameter and the parameter shadow both imports
+    assert graph.external["src/b/User.kt"] == {"kotlinx.coroutines", "org.slf4j"}
+    assert "src/b/User.kt" in graph.modules

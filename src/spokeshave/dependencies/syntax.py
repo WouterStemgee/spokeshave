@@ -111,6 +111,7 @@ def language(grammar: str) -> Language:
         "javascript": lambda: import_module("tree_sitter_javascript").language(),
         "java": lambda: import_module("tree_sitter_java").language(),
         "go": lambda: import_module("tree_sitter_go").language(),
+        "kotlin": lambda: import_module("tree_sitter_kotlin").language(),
     }
     if grammar not in loaders:
         raise ValueError(f"no grammar for {grammar}")
@@ -180,6 +181,7 @@ def _extractor() -> str:
             "tree-sitter-javascript",
             "tree-sitter-java",
             "tree-sitter-go",
+            "tree-sitter-kotlin",
         )
     )
     return f"spokeshave-{__version__}/syntax-{SYNTAX_SCHEMA}/{grammars}"
