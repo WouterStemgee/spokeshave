@@ -414,3 +414,40 @@ def test_repositories_that_share_a_name_stay_apart() -> None:
 
     assert sorted(by_repository([first, second])) == ["repo (11111111)", "repo (22222222)"]
     assert list(by_repository([first])) == ["repo"]
+
+
+def test_a_snapshot_has_open_source_objectives_and_dependencies(
+    git_repo: GitRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lock = {
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"dependencies": {"left-pad": "^1"}},
+            "node_modules/left-pad": {"version": "1.3.0", "license": "AGPL-3.0-only"},
+        },
+    }
+    repo = git_repo(
+        {
+            "package.json": '{"dependencies": {"left-pad": "^1"}}',
+            "package-lock.json": json.dumps(lock),
+            "app.js": "module.exports = 1;\n",
+            "spokeshave.toml": '[objectives]\nopen_source_max_license_risk = "medium"\n',
+        }
+    )
+
+    assert main(["-C", str(repo), "snapshot"]) == EXIT_OK
+    from spokeshave.snapshots import read  # noqa: PLC0415
+
+    data = read(Path(capsys.readouterr().out.strip().removeprefix("wrote ")))
+
+    objectives = data["objectives"]
+    assert objectives["open_source_max_severity"]["status"] == "unknown"  # no network
+    assert objectives["open_source_max_license_risk"] == {
+        "target": "medium",
+        "value": "critical",
+        "status": "not met",
+    }
+    assert data["dependencies"] == [
+        {"purl": "pkg:npm/left-pad@1.3.0", "direct": True, "manifests": ["package-lock.json"]}
+    ]
+    assert data["open_findings"]["open-source"]  # the license finding is open

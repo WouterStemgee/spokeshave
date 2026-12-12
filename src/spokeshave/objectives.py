@@ -52,7 +52,43 @@ def evaluate(config: Config, result: SystemResult) -> dict[str, dict[str, Any]]:
             worst = max(open_findings, key=SEVERITIES.index, default="none")
             status = "not met" if worst != "none" and above(worst, str(target)) else "met"
             found[f"{model}_max_severity"] = {"target": target, "value": worst, "status": status}
+    found |= _open_source(config, result)
     return found
+
+
+# The open-source objectives and the risk dimension each limits (SPEC §9.6.2).
+OPEN_SOURCE_OBJECTIVES = {
+    "open_source_max_severity": "vulnerability",
+    "open_source_max_license_risk": "license",
+    "open_source_max_freshness_risk": "freshness",
+}
+_RISKS = ("none", "low", "medium", "high", "critical")
+
+
+def _open_source(config: Config, result: SystemResult) -> dict[str, dict[str, Any]]:
+    """The worst counted risk of a dimension against its objective; `unknown` when nothing
+    in that dimension was measured (vulnerabilities: when OSV did not answer for every package)."""
+    health = result.open_source
+    found: dict[str, dict[str, Any]] = {}
+    for key, dimension in OPEN_SOURCE_OBJECTIVES.items():
+        target = config.values["objectives"].get(key)
+        if target is None:
+            continue
+        risks = [] if health is None else [item.counted(dimension) for item in health.assessments]
+        measured = [risk for risk in risks if risk is not None]
+        unknown = health is None or not measured
+        if dimension == "vulnerability":
+            unknown = health is None or not health.vulnerabilities_measured
+        worst = max(measured, key=_RISKS.index, default="none")
+        status = "unknown" if unknown else ("not met" if _beyond(worst, str(target)) else "met")
+        found[key] = {"target": target, "value": None if unknown else worst, "status": status}
+    return found
+
+
+def _beyond(risk: str, target: str) -> bool:
+    """A risk above an objective; a severity target `information` allows no risk."""
+    ceiling = 0 if target == "information" else _RISKS.index(target) if target in _RISKS else 0
+    return _RISKS.index(risk) > ceiling
 
 
 def _rating(target: float, value: float | None) -> dict[str, Any]:

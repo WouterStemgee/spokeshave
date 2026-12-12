@@ -14,6 +14,7 @@ from typing import Any
 
 from spokeshave import __version__, git
 from spokeshave.config import Config
+from spokeshave.findings import Finding
 from spokeshave.objectives import evaluate
 from spokeshave.queries import triaged
 from spokeshave.security import OPEN_STATUSES
@@ -37,7 +38,7 @@ def build(repo: Path, config: Config, result: SystemResult) -> dict[str, Any]:
     open_findings: dict[str, list[str]] = {}
     for finding in triaged(repo, result):
         counts.setdefault(finding.model, Counter())[(finding.status, finding.severity)] += 1
-        if finding.model in PROCESS_MODELS and finding.status in OPEN_STATUSES:
+        if finding.model in PROCESS_MODELS and _open(finding):
             open_findings.setdefault(finding.model, []).append(finding.fingerprint)
     return {
         "schema_version": SCHEMA_VERSION,
@@ -55,7 +56,32 @@ def build(repo: Path, config: Config, result: SystemResult) -> dict[str, Any]:
         "findings": {model: _nested(counter) for model, counter in sorted(counts.items())},
         "open_findings": {model: sorted(found) for model, found in sorted(open_findings.items())},
         "time_to_resolve_days": time_to_resolve(read_ledger(repo)),
+        "dependencies": _dependencies(result),
     }
+
+
+def _open(finding: Finding) -> bool:
+    """Open: a triage status that still needs work; open-source findings have no status, and
+    count while they are reported (SPEC §10.4)."""
+    return finding.status in OPEN_STATUSES or finding.model == "open-source"
+
+
+def _dependencies(result: SystemResult) -> list[dict[str, Any]]:
+    """The dependency inventory, for the library inventory of an overview (SPEC §9.6.3)."""
+    health = result.open_source
+    if health is None:
+        return []
+    return sorted(
+        (
+            {
+                "purl": item.dependency.purl,
+                "direct": item.dependency.direct,
+                "manifests": list(item.dependency.paths),
+            }
+            for item in health.assessments
+        ),
+        key=lambda entry: (str(entry["purl"]), str(entry["manifests"])),
+    )
 
 
 # Findings-based models whose process signals are tracked (SPEC §9.3.5).

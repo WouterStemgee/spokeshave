@@ -35,12 +35,16 @@ LOC times the change in its rating. Negative is worse.
 `.spokeshave/snapshots/<commit>.json` (or `--output FILE`). A snapshot holds:
 
 - the ratings and risk profiles of every model;
-- the objective statuses (`met`, `not met`, `unknown`);
+- the objective statuses (`met`, `not met`, `unknown`), the open-source ones included
+  (`unknown` when the dimension was not measured, for vulnerabilities without network access or an
+  offline OSV database);
 - finding counts per model, status and severity;
 - the open findings of the security, reliability and open-source models (by fingerprint), for
   process signals;
 - the median time to resolve per model, from the triage ledger;
 - the commits in the 90 days up to `HEAD`, for hotspots;
+- the dependency inventory (package URLs and the manifests that declare them), for the library
+  inventory of an overview;
 - `project.metadata`, for overviews.
 
 It also records whether there were uncommitted changes, and the repository's root commit, which
