@@ -117,7 +117,7 @@ These definitions are normative. Metrics in [§9](#9-quality-models) are defined
 | **Line of code (LOC)** | A physical line that contains at least one character that is neither whitespace nor part of a comment. Blank lines and comment-only lines are not LOC. A line with code and a trailing comment is one LOC. LOC is counted with the reference extractor's tokenizer ([§8](#8-language-support)), so comment markers inside strings are not comments, and standalone string literals used as documentation (Python docstrings) count as comments. |
 | **Unit** | The smallest separately invocable piece of code: a function, method, constructor or property accessor, including nested functions. Anonymous functions are separate units, named `(anonymous)`, where the reference extractor reports them (for example JavaScript and TypeScript function expressions and arrow functions); otherwise (for example Python lambdas) they belong to their enclosing unit. A nested unit's lines and decision points are not counted in the unit that encloses it, except the line on which the nested unit starts, which counts for both. Code outside any unit (module-level statements, field initialisers) belongs to no unit. A declaration without a body (an abstract or interface method, or a constructor that only declares its parameters, such as Dart's `Account(this.balance);` or a Kotlin primary constructor) is not a unit: it has no code of its own. |
 | **Module** | A source file. Language-specific nuances (for example several classes in one file) do not change this. |
-| **Component** | A directory together with everything below it. The *top-level components* used by component-level maintainability properties are the directories `maintainability.component_depth` levels below each source root, or the components defined explicitly in `architecture.components` ([§14](#14-configuration)). Files in a directory shallower than the component depth belong to a top-level component named after their own directory; files directly in a source root form the component `(root)`. |
+| **Component** | A directory together with everything below it, or a component defined in configuration ([§9.2.2](#922-components-and-roles)). The *top-level components* used by component-level maintainability properties are the directories `maintainability.component_depth` levels below each source root, counting only directories that `architecture.flatten` does not flatten, or the components defined explicitly in `architecture.components` ([§14](#14-configuration)). Files in a directory shallower than the component depth belong to a top-level component named after their own directory; files directly in a source root belong to a component named after the root (`(root)` for the repository root); with defined components, files that none of them includes form the component `(other)`. |
 | **System** | All `production` code in all source roots of the repository, as measured at one revision. |
 | **Dependency** | A reference from one module to a definition in another module that Spokeshave resolved to exactly one target module ([§9.2.1](#921-dependency-graph)). Dependencies are counted per referencing statement. |
 | **Risk category** | One of `low`, `moderate`, `high`, `very_high`, assigned to a unit or module by comparing a metric with the model's thresholds. |
@@ -504,14 +504,39 @@ The graph is exported with `spokeshave architecture graph` as JSON, CSV or Graph
 
 #### 9.2.2 Components and roles
 
-Every directory is an **architecture component**; components nest. Configuration can define
-components explicitly (`architecture.components`, each with a name and include and exclude globs;
-they also become the top-level components of the maintainability model), group them
-(`architecture.groups`), and flatten directories that add no structure (`architecture.flatten`).
+Every directory is an **architecture component**; components nest, below their source root.
+Configuration shapes the tree in three ways ([architecture.md](architecture.md) has examples):
 
-A component has the **utility role** when its path, or an ancestor's, matches
-`architecture.utility` (default: a path segment named `common`, `core`, `shared`, `util`, `utils`,
-`lib`, `libs`, `helper`, `helpers` or `framework`). Utility components are not rated on component
+- **Flatten** (`architecture.flatten`): a directory whose repository-relative path a pattern
+  names is not a component. Its files belong to the nearest ancestor that is one, and its
+  subdirectories become that ancestor's children. A pattern names the directory itself, not the
+  directories below it (`src/main` flattens `src/main` but not `src/main/java`). Source roots are
+  never flattened. Flattening applies to both models: `maintainability.component_depth` counts
+  only the directories that remain.
+- **Defined components** (`architecture.components`, each with a name and include and exclude
+  globs): they replace the directories. Each file belongs to the first defined component, in
+  configuration order, whose include patterns match it and whose exclude patterns do not; files
+  that none includes form the component `(other)`. The tree then has a single root, the
+  repository (`.`), whose children are the defined components; a defined component has no
+  subcomponents. Defined components are also the top-level components of the maintainability
+  model, and flattening does not apply to them.
+- **Groups** (`architecture.groups`, each with a name and include and exclude globs): a group is
+  a component between a source root and the top-level components it includes, matched on their
+  path (their name, for defined components); a component belongs to the first group that
+  includes it. A group is measured and rated like any other component and nests like a
+  directory: the far end of an edge between two groups is the other group. Groups shape the
+  architecture model only. A group's name may not be the path of a component, and its
+  components must share a source root; otherwise the configuration is invalid.
+
+Names of defined components and groups are unique, written as plain relative names (no leading,
+trailing or doubled slash, no `.` or `..` segment), and `.`, `(root)` and `(other)` are reserved.
+Group errors are reported as soon as the dependency graph is built, by every command.
+Architecture views report each component's `kind`: `directory`, `defined` or `group`.
+
+A component has the **utility role** when its path below the source root (its name, for a
+defined component), or an ancestor's, matches `architecture.utility` (default: a path segment
+named `common`, `core`, `shared`, `util`, `utils`, `lib`, `libs`, `helper`, `helpers` or
+`framework`). Source roots and groups never have it. Utility components are not rated on component
 coupling or component adjacency, and edges to them do not count towards other components' coupling
 or adjacency.
 
@@ -618,7 +643,7 @@ working tree and classifies every edge whose weight changed, in this order of pr
 | Qualification | When |
 |---|---|
 | `UNDESIRABLE` | the edge matches a rule |
-| `CYCLIC` | the edge is part of a cycle between top-level components (`maintainability.component_depth`) |
+| `CYCLIC` | the edge is part of a cycle between top-level components ([§4](#4-concepts-and-definitions)) |
 | `BYPASSED_GATEWAY` | at the base revision, the target component receives at least 80% of its incoming references (at least 5 of them) through at most 3 entry modules, and the edge targets a different module |
 | `NEW` | no edge existed between the two components, in that direction, at the base revision |
 
@@ -1255,9 +1280,9 @@ every result says which revision and whether uncommitted changes were included.
 | `opensource_get_vulnerabilities` | `severity_min` (default `medium`), `limit` | vulnerabilities ranked by CVSS, with affected, next and latest versions |
 | `get_finding` | `finding_id` | one finding with its full triage history |
 | `update_finding` | `finding_id`, `status`, `remark`, `evidence` (required for `ACCEPTED` and `FALSE_POSITIVE`), `impact` and `exploitability` (together) | records a triage decision ([§10.4](#104-statuses-and-triage)) |
-| `architecture_get_internal` | `path` (default: top-level components) | the children of `path`, their LOC, and the dependencies among them with counts |
-| `architecture_get_external_deps` | `path` (required), `direction` (`incoming`, `outgoing`, `all`) | one-hop dependencies across the boundary of a file or directory, with counts and example files; at most 50, with `truncated` |
-| `architecture_get_worst_dirs` | `path`, `min_volume`, `count` (≤ 20) | directories ranked by structure rating with their property ratings |
+| `architecture_get_internal` | `path` (default: top-level components) | the children of `path`, with their kind and LOC, and the dependencies among them with counts |
+| `architecture_get_external_deps` | `path` (required), `direction` (`incoming`, `outgoing`, `all`) | one-hop dependencies across the boundary of a file, directory, defined component or group, with counts and example files; at most 50, with `truncated` |
+| `architecture_get_worst_dirs` | `path`, `min_volume`, `count` (≤ 20) | components at or below `path` ranked by structure rating with their kind and property ratings |
 | `architecture_get_findings` | `path`, `limit` (default 25) | undesirable and cyclic file-to-file dependencies with the components they connect and the call-site lines; `total` and `truncated` |
 
 ### 12.7 Plugin: skills and agents
@@ -1407,7 +1432,7 @@ rules = []                       # [{ from = "^src/ui/", to = "^src/db/", reason
 layers = []                      # ["^src/ui/", "^src/services/", "^src/db/"]
 components = []                  # [{ name = "api", include = ["src/api/"], exclude = [] }]
 groups = []                      # [{ name = "frontend", include = ["web/", "mobile/"] }]
-flatten = []
+flatten = []                     # ["src/main", "src/main/java"]
 add_dependencies = []            # [{ source = "src/a.py", target = "src/b.py", count = 1 }]
 remove_dependencies = []
 merge_data_stores = []
@@ -1459,8 +1484,9 @@ enabled = false                  # §16
 ```
 
 **Pattern syntax.** Keys in `[scope]`, `security.include`, `security.exclude`,
-`reliability.include`, `reliability.exclude`, and the `include` and `exclude` lists of components
-and groups are gitignore-style globs ([§6.2](#62-categories)). `architecture.utility`,
+`reliability.include`, `reliability.exclude`, `architecture.flatten`, and the `include` and
+`exclude` lists of components and groups are gitignore-style globs ([§6.2](#62-categories)); a glob
+that does not compile is a configuration error. `architecture.utility`,
 `architecture.rules`, `architecture.layers` and `open_source.blocklist` are regular expressions
 matched against repository-relative paths (or package names, for the blocklist).
 

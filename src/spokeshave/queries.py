@@ -21,6 +21,7 @@ from spokeshave.change import Change, compare
 from spokeshave.config import Config
 from spokeshave.findings import Finding
 from spokeshave.findings_models import change_findings
+from spokeshave.layout import layout_of
 from spokeshave.maintainability import MaintainabilityRatings
 from spokeshave.model import Model
 from spokeshave.system import SystemResult
@@ -131,13 +132,13 @@ def guardrails_check(
     base_ref = git.resolve_base_ref(repo, config.get("project", "base") or None)
     base_commit = git.merge_base(repo, base_ref) if base_ref else None
     rules = scope_rules(config)
-    depth = int(config.get("maintainability", "component_depth"))
+    layout = layout_of(config)
     base_sources = revision_sources(repo, base_commit) if base_commit else {}
     old = base_sources.get(path)
     work_sources = {**base_sources, path: content.encode("utf-8")}
     fixes = corrections(config)
-    base = analyse_sources(base_sources, rules, model, depth, corrections=fixes)
-    work = analyse_sources(work_sources, rules, model, depth, corrections=fixes)
+    base = analyse_sources(base_sources, rules, model, layout, corrections=fixes)
+    work = analyse_sources(work_sources, rules, model, layout, corrections=fixes)
     status = "modified" if old is not None else "added"
     lines = changed_lines(old.decode("utf-8", "replace"), content) if old is not None else None
     change = Change(

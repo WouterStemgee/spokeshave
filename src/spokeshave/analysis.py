@@ -31,6 +31,7 @@ from spokeshave.duplication import (
 )
 from spokeshave.findings import Finding, Location, Measure, fingerprint, severity_for_risk
 from spokeshave.inventory import is_inventory_file, requirement_includes
+from spokeshave.layout import Layout, tree
 from spokeshave.maintainability import (
     METRIC_OF,
     CodeVolume,
@@ -50,7 +51,6 @@ from spokeshave.scope import (
     ClassifiedFile,
     ScopeRules,
     classify,
-    source_root_of,
 )
 from spokeshave.units import SourceFacts, Unit
 
@@ -95,7 +95,7 @@ class Snapshot:
     files: dict[str, AnalysedFile]
     duplication: DuplicationResult
     model: Model
-    component_depth: int = 1
+    layout: Layout = field(default_factory=Layout)
     source_roots: tuple[str, ...] = (".",)
     config_files: dict[str, bytes] = field(default_factory=dict, repr=False)
     corrections: Corrections = field(default_factory=Corrections)
@@ -165,6 +165,7 @@ class Snapshot:
                 add=self.corrections.add,
                 remove=self.corrections.remove,
             )
+            tree(self.layout, self._graph.modules)  # an invalid group fails every command alike
         return self._graph
 
     def module_loc(self) -> dict[str, int]:
@@ -214,14 +215,12 @@ class Snapshot:
         return grouped
 
     def component_of(self, path: str) -> str:
-        """The top-level component of a file (SPEC §4)."""
-        root = source_root_of(path, self.source_roots) or "."
-        relative = path if root == "." else path[len(root) + 1 :]
-        directories = PurePosixPath(relative).parts[:-1][: self.component_depth]
-        if not directories:
-            return "(root)" if root == "." else root
-        prefix = "" if root == "." else f"{root}/"
-        return prefix + "/".join(directories)
+        """The top-level component of a file (SPEC §4), remembered: it is asked for every
+        dependency, and defined components match globs."""
+        known: dict[str, str] = self._memo.setdefault("component_of", {})
+        if path not in known:
+            known[path] = self.layout.top_level(path)
+        return known[path]
 
 
 def scope_rules(config: Config) -> ScopeRules:
@@ -243,11 +242,12 @@ def analyse_sources(
     sources: Mapping[str, bytes],
     rules: ScopeRules,
     model: Model,
-    component_depth: int = 1,
+    layout: Layout | None = None,
     *,
     corrections: Corrections | None = None,
 ) -> Snapshot:
-    """Analyse file contents keyed by repository-relative path."""
+    """Analyse file contents keyed by repository-relative path. Without a layout, top-level
+    components are the directories directly below the source roots."""
     files = {path: _analyse_file(path, content, rules) for path, content in sorted(sources.items())}
     duplication = detect(_comparable_files(files))
     config_files = {
@@ -272,7 +272,7 @@ def analyse_sources(
         files,
         duplication,
         model,
-        component_depth,
+        layout or Layout(roots=rules.source_roots),
         rules.source_roots,
         config_files,
         corrections or Corrections(),

@@ -1,8 +1,9 @@
 """The architecture model: components, their properties and ratings (SPEC §9.2.2-§9.2.6).
 
 Every directory that holds production modules with dependency support is a component, and
-components nest. A component's own properties are measured on the component as a whole. Its rating
-per property is the mean of its own rating and the LOC-weighted mean of its subcomponents' ratings,
+components nest; configuration can flatten directories, define components and group them
+(`layout`). A component's own properties are measured on the component as a whole. Its rating per
+property is the mean of its own rating and the LOC-weighted mean of its subcomponents' ratings,
 applied bottom-up; sub-characteristic, architecture and structure ratings follow from those.
 """
 
@@ -18,11 +19,10 @@ from typing import Any
 
 from spokeshave.dependencies.graph import DependencyGraph
 from spokeshave.history import Commit
+from spokeshave.layout import DEFINED, DIRECTORY, GROUP, ROOT, Layout, tree
 from spokeshave.model import Model
 from spokeshave.rating import PERCENT, geometric_mean, mean
-from spokeshave.scope import source_root_of
 
-ROOT = "."
 GRAPH_PROPERTIES = (
     "code_breakdown",
     "component_coupling",
@@ -39,13 +39,16 @@ MONTHS_PER_YEAR = 12
 
 @dataclass
 class Component:
-    """A directory with production modules, and what is measured on it."""
+    """A directory with production modules (or a defined component or group), and what is
+    measured on it."""
 
-    path: str
-    files: list[str] = field(default_factory=list)  # modules directly in the directory
+    path: str  # the directory, or the name of a defined component or group
+    files: list[str] = field(default_factory=list)  # modules directly in the component
     children: set[str] = field(default_factory=set)
     loc: int = 0
     utility: bool = False
+    kind: str = DIRECTORY
+    level: int = 0  # how deep in the tree: 0 for a root
     values: dict[str, float | None] = field(default_factory=dict)
     own: dict[str, float] = field(default_factory=dict)  # ratings of the component as a whole
     ratings: dict[str, float] = field(default_factory=dict)  # with subcomponents taken in
@@ -91,42 +94,36 @@ class ArchitectureResult:
 # -- the component tree ------------------------------------------------------------------------
 
 
-def chain(path: str, roots: tuple[str, ...]) -> list[str]:
-    """The components containing a module, from its source root down to its directory."""
-    root = source_root_of(path, roots) or ROOT
-    directory = posixpath.dirname(path)
-    relative = directory if root == ROOT else directory[len(root) :]
-    components = [root]
-    for part in (part for part in relative.split("/") if part):
-        components.append(part if components[-1] == ROOT else f"{components[-1]}/{part}")
-    return components
-
-
 def _components(
-    loc: Mapping[str, int], roots: tuple[str, ...], utility: list[re.Pattern[str]]
+    loc: Mapping[str, int], layout: Layout, utility: list[re.Pattern[str]]
 ) -> tuple[dict[str, Component], dict[str, list[str]]]:
     components: dict[str, Component] = {}
-    chains: dict[str, list[str]] = {}
-    for module in sorted(loc):
-        path_chain = chains[module] = chain(module, roots)
+    placed = tree(layout, loc)
+    module_chains = placed.chains
+    for module, path_chain in module_chains.items():
+        for level, name in enumerate(path_chain):
+            if name not in components:
+                components[name] = Component(name, kind=placed.kind_of(name), level=level)
+            components[name].loc += loc[module]
         for parent, child in pairwise(path_chain):
-            components.setdefault(parent, Component(parent)).children.add(child)
-        for name in path_chain:
-            components.setdefault(name, Component(name)).loc += loc[module]
+            components[parent].children.add(child)
         components[path_chain[-1]].files.append(module)
-    for path_chain in chains.values():
+    for path_chain in module_chains.values():
         _mark_utility(components, path_chain, utility)
-    return components, chains
+    return components, module_chains
 
 
 def _mark_utility(
     components: Mapping[str, Component], path_chain: list[str], utility: list[re.Pattern[str]]
 ) -> None:
-    """A component is a utility when its path below the source root matches a utility pattern,
-    or when an ancestor is a utility. The source root itself never is (SPEC §9.2.2)."""
+    """A component is a utility when its path below the source root (its name, for a defined
+    component) matches a utility pattern, or when an ancestor is a utility. Source roots and
+    groups never are (SPEC §9.2.2)."""
     root = path_chain[0]
     inherited = False
     for name in path_chain[1:]:
+        if components[name].kind == GROUP:
+            continue
         relative = name if root == ROOT else name[len(root) + 1 :]
         inherited = inherited or any(pattern.search(relative) for pattern in utility)
         components[name].utility = inherited
@@ -305,19 +302,15 @@ def _weighted(pairs: list[tuple[float, int]]) -> float | None:
 
 
 def _bottom_up(components: Mapping[str, Component]) -> list[Component]:
-    """Children before parents: deepest first (the repository root has depth 0)."""
-    return sorted(components.values(), key=lambda component: -_depth(component.path))
-
-
-def _depth(path: str) -> int:
-    return 0 if path == ROOT else path.count("/") + 1
+    """Children before parents: deepest first (roots have level 0)."""
+    return sorted(components.values(), key=lambda component: (-component.level, component.path))
 
 
 @dataclass(frozen=True)
 class Settings:
     """The architecture configuration a run needs."""
 
-    roots: tuple[str, ...] = (ROOT,)
+    layout: Layout = field(default_factory=Layout)
     utility: tuple[str, ...] = ()
     process_metrics: bool = True
     history_months: int = 12
@@ -334,11 +327,11 @@ def analyse(
     """Measure and rate every component (SPEC §9.2.4-§9.2.6)."""
     utility = [re.compile(pattern) for pattern in settings.utility]
     modules = {path: loc.get(path, 0) for path in graph.modules}
-    components, chains = _components(modules, settings.roots, utility)
-    traffic = _traffic(module_weights(graph), chains, components)
+    components, module_chains = _components(modules, settings.layout, utility)
+    traffic = _traffic(module_weights(graph), module_chains, components)
     process = settings.process_metrics and commits is not None
     history = (
-        _process_values(components, chains, commits, settings.history_months)
+        _process_values(components, module_chains, commits, settings.history_months)
         if process and commits is not None
         else {}
     )
@@ -348,9 +341,11 @@ def analyse(
         component.values |= history.get(component.path, {})
     for component in _bottom_up(components):
         _rate(component, model, components)
-    roots = tuple(root for root in settings.roots if root in components) or (
-        (ROOT,) if ROOT in components else ()
-    )
+    roots = tuple(
+        root
+        for root in settings.layout.tree_roots
+        if root in components and components[root].level == 0
+    ) or ((ROOT,) if ROOT in components else ())
     system = _weighted(
         [
             (rating, components[root].loc)
@@ -358,7 +353,7 @@ def analyse(
             if (rating := components[root].architecture) is not None
         ]
     )
-    return ArchitectureResult(components, roots, chains, system, process)
+    return ArchitectureResult(components, roots, module_chains, system, process)
 
 
 class PathNotFoundError(ValueError):
@@ -370,10 +365,14 @@ def _normalised(path: str | None) -> str:
 
 
 def modules_under(result: ArchitectureResult, path: str | None) -> set[str]:
-    """The modules at or below a file or directory path (all of them for `.`)."""
+    """The modules at or below a file or directory path, or in a defined component or group
+    (all of them for `.`)."""
     prefix = _normalised(path)
     if prefix == ROOT:
         return set(result.chains)
+    named = result.components.get(prefix)
+    if named is not None and named.kind != DIRECTORY:
+        return {module for module, chain in result.chains.items() if prefix in chain}
     return {
         module for module in result.chains if module == prefix or module.startswith(f"{prefix}/")
     }
@@ -401,8 +400,14 @@ def _children_at(result: ArchitectureResult, path: str) -> list[Component]:
         if any(name == prefix or name.startswith(f"{prefix}/") for name in result.chains[module])
     }
     if not found:
-        raise PathNotFoundError(f"{path}: no production module with dependency support here")
+        raise PathNotFoundError(_not_found(result, path))
     return [result.components[name] for name in sorted(found)]
+
+
+def _not_found(result: ArchitectureResult, path: str) -> str:
+    if any(component.kind == DEFINED for component in result.components.values()):
+        return f"{path}: not a component; architecture.components defines them, so name one"
+    return f"{path}: no production module with dependency support here"
 
 
 def internal_view(
@@ -421,7 +426,8 @@ def internal_view(
             lines[(source_child, target_child)] += weight
     return {
         "components": [
-            {"path": child.path, "loc": child.loc, "utility": child.utility} for child in children
+            {"path": child.path, "kind": child.kind, "loc": child.loc, "utility": child.utility}
+            for child in children
         ],
         "dependencies": [
             {"source": source, "target": target, "count": count}
@@ -473,6 +479,7 @@ def ratings_of(component: Component, identities: Mapping[str, str] | None = None
     shown = {} if identities is None else {"authors": _authors(component, identities)}
     return shown | {
         "path": component.path,
+        "kind": component.kind,
         "loc": component.loc,
         "utility": component.utility,
         "architecture": component.architecture,
@@ -507,6 +514,21 @@ def iter_components(result: ArchitectureResult) -> Iterable[Component]:
 WORST_LIMIT = 20
 
 
+def _within(result: ArchitectureResult, path: str) -> set[str] | None:
+    """The components at or below a path: those whose directory is the path or below it (other
+    source roots included), and a group or defined component with its descendants. None for
+    the whole system."""
+    if path == ROOT:
+        return None
+    found = {name for name in result.components if name == path or name.startswith(f"{path}/")}
+    todo = [path] if path in result.components else []
+    while todo:
+        name = todo.pop()
+        found.add(name)
+        todo += result.components[name].children
+    return found
+
+
 def worst_view(
     result: ArchitectureResult,
     path: str | None,
@@ -516,13 +538,11 @@ def worst_view(
     identities: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Components ranked by structure rating, worst first (SPEC §9.2.6, §12.6)."""
-    prefix = posixpath.normpath(path) if path else None
+    within = _within(result, _normalised(path))
     ranked = [
         component
         for component in result.worst(min_volume / PERCENT, len(result.components))
-        if prefix in (None, ROOT)
-        or component.path == prefix
-        or component.path.startswith(f"{prefix}/")
+        if within is None or component.path in within
     ]
     limit = max(1, min(count, WORST_LIMIT))
     return {

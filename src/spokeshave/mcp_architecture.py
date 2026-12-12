@@ -94,8 +94,8 @@ def _internal(analysis: _Analysis) -> Tool:
 
     return _tool(
         ("architecture_get_internal", "Architecture: inside a directory"),
-        "The subcomponents of a directory (default: the top-level components), their LOC, and "
-        "the dependencies among them with reference counts.",
+        "The subcomponents of a directory, defined component or group (default: the top-level "
+        "components), their kind and LOC, and the dependencies among them with reference counts.",
         _schema({"path": _STRING}),
         handler,
     )
@@ -112,8 +112,9 @@ def _external(analysis: _Analysis) -> Tool:
 
     return _tool(
         ("architecture_get_external_deps", "Architecture: dependencies across a boundary"),
-        "One-hop dependencies across the boundary of a file or directory, grouped by the "
-        "directory at the other end, with counts and example files; at most 50, with truncated.",
+        "One-hop dependencies across the boundary of a file, directory, defined component or "
+        "group, grouped by the directory at the other end, with counts and example files; at "
+        "most 50, with truncated.",
         _schema(
             {
                 "path": _STRING,
@@ -137,8 +138,9 @@ def _worst(analysis: _Analysis) -> Tool:
 
     return _tool(
         ("architecture_get_worst_dirs", "Architecture: worst directories"),
-        "Directories ranked by structure rating, worst first, with their property values and "
-        "ratings; directories below min_volume percent of the system's LOC are left out.",
+        "Components (directories, defined components and groups) ranked by structure rating, "
+        "worst first, with their property values and ratings; components below min_volume "
+        "percent of the system's LOC are left out.",
         _schema(
             {
                 "path": _STRING,

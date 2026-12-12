@@ -8,6 +8,15 @@ contain breaking changes; they are called out under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- Explicit components, groups and flattening (`architecture.components`, `architecture.groups`,
+  `architecture.flatten`). Defined components replace the directories in both the architecture
+  and the maintainability model, and files that none includes form the component `(other)`.
+  Groups nest between a source root and its top-level components and are rated like any
+  component. Flattened directories are not components, and `component_depth` skips them.
+  Architecture views report each component's `kind`. See `docs/architecture.md`.
+
 ## [0.6.0] - 2026-12-12
 
 ### Added
