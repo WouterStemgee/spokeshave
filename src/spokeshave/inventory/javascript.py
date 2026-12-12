@@ -29,6 +29,12 @@ def _packages(path: str, packages: Mapping[str, Any]) -> Iterator[Dependency]:
             roots |= set(entry.get("dependencies") or {}) | set(
                 entry.get("optionalDependencies") or {}
             )
+    root_package = packages.get("")
+    root_package = root_package if isinstance(root_package, dict) else {}
+    # Only the root package's own: a workspace's count through its manifest, when it is in scope.
+    own_roots = set(root_package.get("dependencies") or {}) | set(
+        root_package.get("optionalDependencies") or {}
+    )
     for key, entry in packages.items():
         if "node_modules/" not in key or not isinstance(entry, dict):
             continue
@@ -39,14 +45,14 @@ def _packages(path: str, packages: Mapping[str, Any]) -> Iterator[Dependency]:
         installed = key.rsplit("node_modules/", 1)[1]
         name = str(entry.get("name") or installed)  # an alias records the real package name
         # The root's and workspaces' production dependencies, as the lockfile records them.
-        top = installed in roots and key.count("node_modules/") == 1
+        top = key.count("node_modules/") == 1
         yield Dependency(
             "npm",
             name,
             str(entry.get("version") or "") or None,
             path,
-            direct=top,
-            root=top,
+            direct=top and installed in roots,
+            root=key == f"node_modules/{installed}" and installed in own_roots,
             locked=True,
             license=license_of(entry.get("license")),
             requires=_names(entry, "dependencies", "optionalDependencies"),
@@ -142,6 +148,11 @@ def _aliased(target: str) -> str:
     return target[:at] if at > 0 else target
 
 
+# A pnpm version that names another package: `lodash@4.17.21`, `@scope/pkg@1.0.0`; not a git,
+# tarball or path specifier.
+_PNPM_ALIAS = re.compile(r"^/?((?:@[^/@\s]+/)?[^/@:\s]+)@(\d[^\s]*)$")
+
+
 def _yarn_dependency_name(line: str) -> str:
     if line.startswith('"'):
         return line[1:].split('"', 1)[0]
@@ -205,9 +216,9 @@ def _pnpm_importers(path: str, lines: list[tuple[int, str]]) -> Iterator[Depende
             version = unquoted(stripped.split(":", 1)[1]).split("(", 1)[0]
             if version.startswith(_INTERNAL):
                 continue
-            real = _aliased(version) if not version[:1].isdigit() else name  # `lodash@4.17.21`
-            if real != name:
-                version = version[len(real) + 1 :]
+            alias = _PNPM_ALIAS.match(version)  # `my-lodash: lodash@4.17.21`
+            real = alias.group(1) if alias else name
+            version = alias.group(2) if alias else version
             installed = name if real != name else None
             yield Dependency("npm", real, version, path, locked=True, installed_as=installed)
 
@@ -219,10 +230,8 @@ def _pnpm_needed(line: str) -> str:
     """The package a dependency line needs: its name, or the target of an alias
     (`my-lodash: lodash@4.17.21`)."""
     name, _, value = line.partition(":")
-    value = unquoted(value.strip())
-    return (
-        _aliased(value) if value and not value[0].isdigit() and "@" in value[1:] else unquoted(name)
-    )
+    alias = _PNPM_ALIAS.match(unquoted(value.strip()))
+    return alias.group(1) if alias else unquoted(name)
 
 
 def _pnpm_packages(lines: list[tuple[int, str]]) -> Iterator[_PnpmPackage]:

@@ -133,7 +133,7 @@ def snapshots(
 
 
 def _disk_reader(repo: Path) -> Callable[[str], bytes | None]:
-    return lambda path: read_file(repo / path)
+    return lambda path: read_file(repo / path, path)
 
 
 def _index_reader(repo: Path) -> Callable[[str], bytes | None]:

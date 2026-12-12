@@ -33,6 +33,9 @@ class Dependency:
     also_in: tuple[str, ...] = field(default=(), compare=False, repr=False)
     # The name it is installed under, when an alias differs from the package (`npm:lodash@4`).
     installed_as: str | None = field(default=None, compare=False, repr=False)
+    # A name the lockfile satisfies without a registry package (Composer `provide`/`replace`, a
+    # git gem): never a dependency itself, but a declaration of it is not missing from the lock.
+    provided: bool = field(default=False, compare=False, repr=False)
 
     @property
     def key(self) -> str:

@@ -58,6 +58,11 @@ def evaluate(expression: Expression, risk_of: Callable[[str], int]) -> int:
     return min(risks) if isinstance(expression, Choice) else max(risks)
 
 
+def normalised(text: str) -> str:
+    """A valid expression with its operators in upper case, as SPDX requires."""
+    return re.sub(r"\b(and|or|with)\b", lambda match: match.group(1).upper(), text, flags=re.I)
+
+
 def identifiers(text: str) -> list[str]:
     """The license identifiers of a valid expression, exceptions left out."""
     found: list[str] = []

@@ -104,11 +104,22 @@ def composer_lock(path: str, text: str) -> Iterator[Dependency]:
             license=license_of(package.get("license")),
             requires=tuple(name for name in package.get("require") or {} if "/" in name),
         )
+        for name in {**(package.get("provide") or {}), **(package.get("replace") or {})}:
+            yield Dependency("composer", name, None, path, locked=True, provided=True)
 
 
 _GEM = re.compile(r"""^\s*gem\s+['"]([^'"]+)['"](.*)$""")
 _BLOCK = re.compile(r"\bdo\s*(?:\|[^|]*\|)?\s*$")
 _GROUP_BLOCK = re.compile(r"^\s*group\s+(.+?)\s+do\b")
+# `if x then gem "y" end` on one line: the statement inside counts, no block opens.
+_ONE_LINE_IF = re.compile(r"^\s*(?:if|unless)\b.*?\bthen\b(.*)\bend\s*$")
+
+
+def _one_line_if(code: str) -> str:
+    match = _ONE_LINE_IF.match(code)
+    return match.group(1) if match else code
+
+
 # Statements that open a block closed by `end` (a modifier `gem "x" if y` does not).
 _STATEMENT = re.compile(r"^\s*(?:if|unless|case|while|until|begin)\b")
 _DEVELOPMENT = frozenset({"development", "test"})
@@ -119,7 +130,7 @@ def gemfile(path: str, text: str) -> Iterator[Dependency]:
     `:group =>` options). Gems from a local `path:` are left out."""
     blocks: list[set[str] | None] = []  # a set of groups for `group ... do`, None for other blocks
     for line in text.splitlines():
-        code = line.split("#", 1)[0].rstrip()
+        code = _one_line_if(line.split("#", 1)[0].rstrip())
         group = _GROUP_BLOCK.match(code)
         if group:
             blocks.append(set(re.findall(r":(\w+)", group.group(1))))
@@ -145,29 +156,15 @@ def gemfile(path: str, text: str) -> Iterator[Dependency]:
 
 def gemfile_lock(path: str, text: str) -> Iterator[Dependency]:
     """`Gemfile.lock`: gems under `specs:` of `GEM` (four spaces) with what they need (six
-    spaces); `DEPENDENCIES` marks the direct ones, of every group."""
-    section = ""
-    gems: dict[tuple[str, str], list[str]] = {}
-    current: tuple[str, str] | None = None
-    direct: set[str] = set()
-    gemspec_roots: set[str] = set()  # what this repository's own gem needs to run
+    spaces); `DEPENDENCIES` marks the direct ones, of every group. Gems of `GIT` and `PATH` come
+    from the repository or a git checkout: provided, not registry dependencies."""
+    lock = _GemLock()
     for line in text.splitlines():
-        if line and not line.startswith(" "):
-            section, current = line.strip(), None
-            continue
-        spec = re.match(r"^    ([^\s(]+) \(([^)]+)\)$", line)
-        if section == "PATH" and re.match(r"^      ([^\s(]+)", line):
-            gemspec_roots.add(line.split()[0])
-        if section == "GEM" and spec:
-            current = (spec.group(1), spec.group(2))
-            gems[current] = []
-        needed = re.match(r"^      ([^\s(]+)", line)
-        if section == "GEM" and needed and current is not None:
-            gems[current].append(needed.group(1))
-        declared = re.match(r"^  ([^\s(!]+)", line)
-        if section == "DEPENDENCIES" and declared:
-            direct.add(declared.group(1))
-    for (name, version), needed_names in gems.items():
+        lock.read(line)
+    yield from (
+        Dependency("gem", name, None, path, locked=True, provided=True) for name in lock.provided
+    )
+    for (name, version), needed_names in lock.gems.items():
         yield Dependency(
             "gem",
             name,
@@ -175,24 +172,75 @@ def gemfile_lock(path: str, text: str) -> Iterator[Dependency]:
             if re.search(r"-(?:x86|arm|aarch|java|universal)", version)
             else version,
             path,
-            direct=name in direct or name in gemspec_roots,
+            direct=name in lock.direct or name in lock.gemspec_roots,
             locked=True,
             requires=tuple(needed_names),
-            root=name in gemspec_roots,
+            root=name in lock.gemspec_roots,
         )
 
 
+class _GemLock:
+    """What a `Gemfile.lock` records, read line by line."""
+
+    def __init__(self) -> None:
+        self.section = ""
+        self.gems: dict[tuple[str, str], list[str]] = {}
+        self.current: tuple[str, str] | None = None
+        self.direct: set[str] = set()
+        self.gemspec_roots: set[str] = set()  # what this repository's own gem needs to run
+        self.provided: set[str] = set()
+
+    def read(self, line: str) -> None:
+        if line and not line.startswith(" "):
+            self.section, self.current = line.strip(), None
+        elif self.section in ("GIT", "PATH"):
+            self._source(line)
+        elif self.section == "GEM":
+            self._gem(line)
+        elif self.section == "DEPENDENCIES" and (declared := re.match(r"^  ([^\s(!]+)", line)):
+            self.direct.add(declared.group(1))
+
+    def _source(self, line: str) -> None:
+        spec = re.match(r"^    ([^\s(]+) \(", line)
+        if spec:
+            self.provided.add(spec.group(1))
+        needed = re.match(r"^      ([^\s(]+)", line)
+        if needed and self.section == "PATH":
+            self.gemspec_roots.add(needed.group(1))
+
+    def _gem(self, line: str) -> None:
+        spec = re.match(r"^    ([^\s(]+) \(([^)]+)\)$", line)
+        needed = re.match(r"^      ([^\s(]+)", line)
+        if spec:
+            self.current = (spec.group(1), spec.group(2))
+            self.gems[self.current] = []
+        elif needed and self.current is not None:
+            self.gems[self.current].append(needed.group(1))
+
+
 def csproj(path: str, text: str) -> Iterator[Dependency]:
-    """`PackageReference` items; build-time ones (`PrivateAssets="all"`) are left out."""
+    """`PackageReference Include` items (an `Update` item only changes one); build-time ones
+    (`PrivateAssets="all"`) and those under a condition on test projects are left out."""
     root = ET.fromstring(text)  # noqa: S314 - project files are data; entities are not expanded
-    for reference in root.iter():
-        if reference.tag.rsplit("}", 1)[-1] != "PackageReference":
+    for group in root.iter():
+        if _local(group.tag) != "ItemGroup" or _for_tests(group):
             continue
-        name = reference.get("Include") or reference.get("Update")
-        private = reference.get("PrivateAssets") or reference.findtext("PrivateAssets") or ""
-        if name and private.strip().lower() != "all":
-            version = reference.get("Version") or reference.findtext("Version")
-            yield Dependency("nuget", name, version, path)
+        for reference in group:
+            name = reference.get("Include")
+            if _local(reference.tag) != "PackageReference" or not name or _for_tests(reference):
+                continue
+            private = reference.get("PrivateAssets") or reference.findtext("PrivateAssets") or ""
+            if private.strip().lower() != "all":
+                version = reference.get("Version") or reference.findtext("Version")
+                yield Dependency("nuget", name, version, path)
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _for_tests(element: ET.Element) -> bool:
+    return "test" in (element.get("Condition") or "").lower()
 
 
 def nuget_lock(path: str, text: str) -> Iterator[Dependency]:

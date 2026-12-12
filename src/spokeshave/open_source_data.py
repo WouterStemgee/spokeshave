@@ -45,13 +45,15 @@ def enrich(
     blocklist: Sequence[re.Pattern[str]],
     osv_database: Path | None = None,
 ) -> Enrichment:
-    wanted = [dependency for dependency in dependencies if eligible(dependency, blocklist)]
+    every = list(dependencies)
+    wanted = [dependency for dependency in every if eligible(dependency, blocklist)]
     notes: list[str] = []
     advisories = _advisories(wanted, client, osv_database, notes)
-    # Measured only when OSV answered for every package it could: one unanswered ecosystem must
-    # not let a triaged vulnerability count as fixed.
-    asked = [item for item in wanted if item.ecosystem in osv.ECOSYSTEMS]
-    measured = advisories is not None and all(item.purl in advisories for item in asked)
+    # Measured only when OSV answered for every managed package of its ecosystems, ranges and
+    # blocklisted names included: otherwise a triaged vulnerability of a package that was not
+    # looked up could count as fixed.
+    could = [item for item in every if item.managed and item.ecosystem in osv.ECOSYSTEMS]
+    measured = advisories is not None and all(item.purl in advisories for item in could)
     packages = _packages(wanted, client, notes) if client.enabled else {}
     if not client.enabled:
         notes.append("not run: freshness and activity need network (" + _ALLOW + ")")
@@ -91,6 +93,7 @@ def _packages(
     wanted: list[Dependency], client: Client, notes: list[str]
 ) -> dict[tuple[str, str], Package]:
     packages: dict[tuple[str, str], Package] = {}
+    failures = 0
     versions: dict[tuple[str, str], set[str]] = defaultdict(set)
     for item in wanted:
         versions[(item.ecosystem, item.name)].add(item.exact_version or "")
@@ -98,12 +101,20 @@ def _packages(
         key = (dependency.ecosystem, dependency.name)
         try:
             found = registries.package(client, dependency, sorted(versions[key] - {""}))
-        except NetworkError as error:
-            notes.append(f"not run: release data failed: {error}")
-            return packages
+        except NetworkError as error:  # one registry or package failing stops only itself
+            notes.append(f"not run: release data for {dependency.name} failed: {error}")
+            failures += 1
+            if failures >= _FAILURES:
+                notes.append("not run: release data for the remaining packages (repeated failures)")
+                return packages
+            continue
+        failures = 0
         if found is not None:
             packages[(dependency.ecosystem, dependency.name)] = found
     return packages
+
+
+_FAILURES = 5  # consecutive failed registry lookups before the rest are given up
 
 
 # -- freshness and activity (SPEC §9.5.2), as of the committer date of HEAD ----------------------
@@ -156,9 +167,10 @@ def releases(dependency: Dependency, package: Package | None, reference: datetim
 def _activity(
     package: Package, released: Mapping[str, datetime], reference: datetime
 ) -> tuple[str | None, float | None]:
+    if package.deprecated:  # also without release dates
+        years = (reference - max(released.values())).days / YEAR_DAYS if released else None
+        return "critical", years
     if not released:
         return None, None
     years = (reference - max(released.values())).days / YEAR_DAYS
-    if package.deprecated:
-        return "critical", years
     return next((name for floor, name in ACTIVITY_LEVELS if years > floor), "none"), years

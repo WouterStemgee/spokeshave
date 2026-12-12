@@ -247,11 +247,11 @@ def _with_props(parsed: dict[str, list[Dependency]]) -> dict[str, list[Dependenc
 @dataclass(frozen=True)
 class _Known:
     """What the inventory read: dependencies per file, the inventory files it could not read, and
-    the names of the repository's own packages (workspace members)."""
+    the repository's own packages (workspace members) with the folders of their manifests."""
 
     parsed: Mapping[str, list[Dependency]]
     unread: set[str]
-    own: frozenset[str]
+    own: Mapping[str, frozenset[str]]
 
 
 def _resolved(known: _Known) -> list[Dependency]:
@@ -271,29 +271,36 @@ def _resolved(known: _Known) -> list[Dependency]:
         if PurePosixPath(path).name in _LOCK_NAMES:
             manifests = manifests_of.get(path)
             declared = [entry for manifest in manifests or [] for entry in known.parsed[manifest]]
+            packages = [entry for entry in entries if not entry.provided]
             flat = PurePosixPath(path).name in _FLAT
-            found += _production(entries, declared if manifests else None, flat=flat)
-            found += _unresolved(path, entries, (manifests or [], known))
+            found += _production(packages, declared if manifests else None, flat=flat)
+            found += _unresolved(path, entries, (declared, known))
     return merged(found)
 
 
 def _unresolved(
-    lock: str, locked: list[Dependency], context: tuple[list[str], _Known]
+    lock: str, locked: list[Dependency], context: tuple[list[Dependency], _Known]
 ) -> list[Dependency]:
-    """Dependencies declared in a nested project that the lockfile above it does not have: the
-    lockfile does not cover that project, so they count with their declared ranges. A manifest in
-    the lockfile's own folder is covered by it, and the repository's own packages never count."""
-    manifests, known = context
+    """Declared dependencies that the lockfile does not have, under any name (a manifest changed
+    since it was locked, or a nested project it does not cover): they count with their declared
+    ranges. Names the lockfile provides, and the repository's own packages, are not missing."""
+    declared, known = context
     names = {name.lower() for entry in locked for name in _names(entry)}
     folder = PurePosixPath(lock).parent
     return [
         entry
-        for manifest in manifests
-        if PurePosixPath(manifest).parent != folder
-        for entry in known.parsed[manifest]
+        for entry in declared
         if not names.intersection(name.lower() for name in _names(entry))
-        and entry.name.lower() not in known.own
+        and not _own(entry, known.own, folder)
     ]
+
+
+def _own(entry: Dependency, own: Mapping[str, frozenset[str]], folder: PurePosixPath) -> bool:
+    """Whether a declared dependency is a package of the repository under the lockfile's folder."""
+    return any(
+        PurePosixPath(place) == folder or folder in PurePosixPath(place).parents
+        for place in own.get(entry.name.lower(), ())
+    )
 
 
 def _names(entry: Dependency) -> set[str]:
@@ -312,48 +319,53 @@ def _production(
     locked: list[Dependency], declared: list[Dependency] | None, *, flat: bool
 ) -> list[Dependency]:
     """A lockfile's packages that production needs: reachable from the direct dependencies
-    through the lockfile's dependency lists, when it has them. The direct ones are the paired
-    manifests' production dependencies and the roots the lockfile records itself, or the
-    lockfile's own direct ones when no manifest is readable. A lockfile format without dependency
-    lists (`gradle.lockfile`, `Package.resolved`) counts whole: it cannot tell what needs what."""
+    through the lockfile's dependency lists. The direct ones are those installed under a name the
+    paired manifests declare, and the roots the lockfile records itself, or the lockfile's own
+    direct ones when no manifest is readable. A lockfile format without dependency lists
+    (`gradle.lockfile`, `Package.resolved`) counts whole: it cannot tell what needs what."""
     if declared is None:
-        roots = {name.lower() for entry in locked if entry.direct for name in _names(entry)}
+        roots = {entry.key.lower() for entry in locked if entry.direct}
     else:
-        roots = {name.lower() for entry in declared for name in _names(entry)} | {
-            name.lower() for entry in locked if entry.root for name in _names(entry)
+        roots = {entry.key.lower() for entry in declared} | {
+            entry.key.lower() for entry in locked if entry.root
         }
-    marked = [replace(entry, direct=bool(roots & _lowered(entry))) for entry in locked]
+    marked = [replace(entry, direct=entry.key.lower() in roots) for entry in locked]
     if flat:
         return marked
+    reached = _reachable(locked, roots)
+    return [item for item, entry in zip(marked, locked, strict=True) if id(entry) in reached]
+
+
+def _reachable(locked: list[Dependency], roots: set[str]) -> set[int]:
+    """The entries reachable from the roots: following each entry's dependency lists by any name
+    a package goes by, and the other records of the same package and version."""
     by_name: dict[str, list[Dependency]] = defaultdict(list)
+    same: dict[tuple[str, str | None], list[Dependency]] = defaultdict(list)
     for entry in locked:
-        for name in _lowered(entry):
-            by_name[name].append(entry)
-    reachable: set[int] = set()
-    pending = [entry for root in roots for entry in by_name.get(root, [])]
+        for name in _names(entry):
+            by_name[name.lower()].append(entry)
+        same[(entry.name.lower(), entry.version)].append(entry)
+    reached: set[int] = set()
+    pending = [entry for entry in locked if entry.key.lower() in roots]
     while pending:
         entry = pending.pop()
-        if id(entry) not in reachable:
-            reachable.add(id(entry))
-            pending += [
-                item for needed in entry.requires for item in by_name.get(needed.lower(), [])
-            ]
-    return [item for item, entry in zip(marked, locked, strict=True) if id(entry) in reachable]
+        if id(entry) in reached:
+            continue
+        reached.add(id(entry))
+        pending += same[(entry.name.lower(), entry.version)]
+        pending += [item for needed in entry.requires for item in by_name.get(needed.lower(), [])]
+    return reached
 
 
-def _lowered(entry: Dependency) -> set[str]:
-    return {name.lower() for name in _names(entry)}
-
-
-def _own_names(texts: Mapping[str, str]) -> frozenset[str]:
-    """The names of the repository's own packages, from their manifests: npm `name`, Cargo
-    `[package] name`, Python `[project] name`, Composer `name`, pub `name:`."""
-    names: set[str] = set()
+def _own_names(texts: Mapping[str, str]) -> dict[str, frozenset[str]]:
+    """The repository's own packages, from their manifests (npm `name`, Cargo `[package] name`,
+    Python `[project] name`, Composer `name`, pub `name:`), with the folders that declare them."""
+    places: dict[str, set[str]] = defaultdict(set)
     for path, text in texts.items():
         found = _own_name(PurePosixPath(path).name, text)
         if found:
-            names.add(found.lower())
-    return frozenset(names)
+            places[found.lower()].add(str(PurePosixPath(path).parent))
+    return {name: frozenset(folders) for name, folders in places.items()}
 
 
 def _own_name(file: str, text: str) -> str | None:

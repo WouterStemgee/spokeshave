@@ -89,8 +89,8 @@ def _judge(
     for dimension, key in OBJECTIVES.items():
         objective = config.get("objectives", key)
         risk = item.counted(dimension)
-        if objective is None:
-            continue
+        if objective is None or (dimension == "freshness" and not item.dependency.direct):
+            continue  # transitive dependencies count for vulnerability and license only
         if item.risks[dimension] is None:
             if not internal:  # internal packages are never looked up, by design
                 result.unmeasured.append(dimension)

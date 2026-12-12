@@ -51,8 +51,9 @@ works offline and cannot run install scripts.
   only development tools need stay out. A manifest that declares no production dependencies has
   none, whatever its lockfile holds; a gem library's own runtime dependencies (the `PATH` section
   of `Gemfile.lock`) count as direct. Declared dependencies that the lockfile does not have (a
-  nested project it does not cover) count with their declared ranges, unless they are the
-  repository's own packages (workspace members). Peer dependencies are not
+  manifest changed since it was locked, or a nested project it does not cover) count with their
+  declared ranges, unless the lockfile provides them otherwise (Composer `provide`, git gems) or
+  they are the repository's own packages (workspace members). Peer dependencies are not
   followed: whoever depends on the package provides them.
 - **One package in several manifests** is one dependency that keeps every manifest that declares
   it.

@@ -48,7 +48,11 @@ def test_package_lock_leaves_out_development_and_workspace_packages() -> None:
             "packages/shared/node_modules/zod": {"version": "3.22.4"},
         },
     }
-    files = {"package.json": PACKAGE_JSON, "package-lock.json": json.dumps(lock)}
+    files = {
+        "package.json": PACKAGE_JSON,
+        "package-lock.json": json.dumps(lock),
+        "packages/shared/package.json": '{"name": "shared", "dependencies": {"zod": "^3"}}',
+    }
 
     # `devOptional`: optional for a production package as well as a development one, so kept.
     assert _purls(files) == {

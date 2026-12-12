@@ -176,9 +176,9 @@ def query(client: Client, dependencies: Iterable[Dependency]) -> dict[str, list[
         records = []
         for identifier in ids.get(dependency.purl, []):
             record = client.get(f"{API}/vulns/{quote(identifier, safe='')}")
-            if not isinstance(record, dict):
-                raise NetworkError(f"OSV did not return {identifier}")
-            if not record.get("withdrawn"):
+            # A record OSV no longer has (removed, or withdrawn since the batch answer) does not
+            # count; an unreachable OSV raises NetworkError in the client.
+            if isinstance(record, dict) and not record.get("withdrawn"):
                 records.append(record)
         ecosystem = ECOSYSTEMS[dependency.ecosystem]
         found[dependency.purl] = [

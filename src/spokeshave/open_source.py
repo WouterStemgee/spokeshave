@@ -204,17 +204,26 @@ def _license_like(expression: str) -> bool:
 
 
 def _identifier_like(name: str) -> bool:
+    """A known license: a permissive one by name, a versioned member of a license family, or a
+    `LicenseRef-`. Anything else, even well-formed, is shown quoted."""
     return (
-        any(char.isdigit() for char in name)
-        or name.startswith(("LicenseRef-", "DocumentRef-"))
-        or name in PERMISSIVE
+        name in PERMISSIVE
         or name in _KNOWN_NAMES
-        or any(name.upper().startswith(prefix.upper()) for prefix, _ in LICENSE_CLASSES)
+        or bool(_FAMILY.fullmatch(name))
+        or bool(re.fullmatch(r"(?:DocumentRef-[\w.-]{1,40}:)?LicenseRef-[\w.-]{1,40}", name))
     )
 
 
 _KNOWN_NAMES = frozenset(
     {"Unlicense", "WTFPL", "PostgreSQL", "Ruby", "Vim", "JSON", "Beerware", "NCSA", "curl"}
+)
+# Versioned members of the license families the policy classifies, and other common ones.
+_FAMILY = re.compile(
+    r"(?:A|L)?GPL-[1-3]\.\d(?:-only|-or-later|\+)?"
+    r"|(?:MPL|EPL|CDDL|EUPL|OSL|AFL|APSL|CPL|LPPL|OFL|Artistic|Python|PSF|ZPL|UPL|MS-PL|MS-RL)"
+    r"-\d(?:\.\d+)*(?:-no-copyleft-exception|-RFN)?"
+    r"|CC(?:0|-BY(?:-NC)?(?:-ND|-SA)?)-\d\.\d"
+    r"|(?:Apache|BSD|BSL)-\d(?:\.\d)?(?:-Clause(?:-[A-Za-z]+)?)?"
 )
 
 

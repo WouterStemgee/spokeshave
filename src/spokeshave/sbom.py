@@ -366,12 +366,14 @@ def _release_properties(history: Any) -> list[dict[str, str]]:
 
 def _declared(license_: str) -> str:
     """An SPDX `licenseDeclared` value: the expression, when it is a valid one."""
-    return license_ if license_ and expressions.is_valid(license_) else "NOASSERTION"
+    if license_ and expressions.is_valid(license_):
+        return expressions.normalised(license_)
+    return "NOASSERTION"
 
 
 def _license_entry(license_: str) -> dict[str, Any]:
     if expressions.is_valid(license_.strip()):
-        return {"expression": license_.strip()}
+        return {"expression": expressions.normalised(license_.strip())}
     return {"license": {"name": license_.strip()}}
 
 
@@ -444,6 +446,7 @@ def spdx(
                 **({} if dependency.direct else {"comment": "transitive dependency"}),
             }
         )
+    relationships += _spdx_edges(items)
     namespace = f"https://spdx.org/spdxdocs/spokeshave-{_identity(revision, packages)}"
     return {
         "spdxVersion": "SPDX-2.3",
@@ -463,6 +466,17 @@ def utc(committed: str | None) -> str:
     if committed is None:
         return "1970-01-01T00:00:00Z"
     return datetime.fromisoformat(committed).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _spdx_edges(items: Sequence[Any]) -> list[dict[str, str]]:
+    """`DEPENDS_ON` between packages, as their lockfiles record what each needs."""
+    identifiers = [f"SPDXRef-Package-{index}" for index in range(1, len(items) + 1)]
+    edges = _graph(items, identifiers)
+    return [
+        {"spdxElementId": edge["ref"], "relationshipType": "DEPENDS_ON", "relatedSpdxElement": to}
+        for edge in edges
+        for to in edge["dependsOn"]
+    ]
 
 
 def _identity(revision: str | None, content: Any) -> uuid.UUID:

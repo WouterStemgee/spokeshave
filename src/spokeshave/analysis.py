@@ -257,12 +257,12 @@ def analyse_sources(
     }
     # Files that requirement files include with `-r`, under the same scope rules: never from
     # tests, vendored code or excluded paths.
-    texts = {
-        path: content
-        for path, content in sources.items()
-        if path.endswith((".txt", ".in")) and _config_category(path, content, rules)
+    in_scope = {
+        path: sources[path]
+        for path, item in files.items()
+        if item.file.category not in (Category.EXCLUDED, Category.VENDORED, Category.TEST)
     }
-    config_files |= {path: texts[path] for path in requirement_includes(texts)}
+    config_files |= {path: in_scope[path] for path in requirement_includes(in_scope)}
     script_heads = {
         path: sources[path][:SCRIPT_HEAD_BYTES]
         for path, item in files.items()
@@ -374,20 +374,22 @@ def size_limit(path: str) -> int:
     return MAX_INVENTORY_BYTES if is_inventory_file(path) else MAX_FILE_BYTES
 
 
-def read_file(file: Path) -> bytes | None:
-    """A working-tree file's content as git would store it, without reading oversized files."""
+def read_file(file: Path, path: str | None = None) -> bytes | None:
+    """A working-tree file's content as git would store it, without reading oversized files.
+    `path` is its repository path, which decides the size limit (the file name otherwise)."""
     if file.is_symlink():
         return os.readlink(file).encode()  # git stores the link target
     if not file.is_file():
         return None
-    return TOO_LARGE if file.stat().st_size > size_limit(str(file)) else file.read_bytes()
+    limit = size_limit(path or file.name)
+    return TOO_LARGE if file.stat().st_size > limit else file.read_bytes()
 
 
 def working_tree_sources(repo: Path) -> dict[str, bytes]:
     """Read every tracked and untracked, non-ignored file of the working tree."""
     sources: dict[str, bytes] = {}
     for path in git.list_files(repo):
-        content = read_file(repo / path)
+        content = read_file(repo / path, path)
         if content is not None:
             sources[path] = content
     return sources
