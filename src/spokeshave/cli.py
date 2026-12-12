@@ -14,6 +14,7 @@ from spokeshave import (
     ai_inventory,
     cli_agent,
     cli_architecture,
+    cli_delta,
     cli_findings,
     git,
     open_source,
@@ -90,6 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_simple(commands, "doctor", "show configuration, languages and available capabilities")
     _COMMANDS.update(cli_agent.register(commands))
     cli_architecture.add_parsers(commands)
+    cli_delta.add_parsers(commands)
     return parser
 
 
@@ -448,4 +450,5 @@ _COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "open-source": _cmd_open_source,
     "sbom": _cmd_sbom,
     **cli_architecture.COMMANDS,
+    **cli_delta.COMMANDS,
 }

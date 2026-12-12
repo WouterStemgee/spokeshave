@@ -158,6 +158,11 @@ def default_remote_branch(repo: Path) -> str | None:
     return ref or None
 
 
+def resolve(repo: Path, rev: str) -> str:
+    """The commit a revision names; raises ``GitError`` when it names none."""
+    return _text(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").strip()
+
+
 def resolve_base_ref(repo: Path, configured: str | None) -> str | None:
     """Resolve the base branch (SPEC §7.1). An explicit base that does not exist is an error."""
     if configured:
